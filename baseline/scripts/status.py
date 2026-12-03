@@ -12,7 +12,10 @@ import sys
 import tomllib
 from pathlib import Path
 
-import yaml
+try:
+    import yaml  # PyYAML: only the settings column needs it
+except ImportError:
+    yaml = None
 
 BASE = Path(__file__).resolve().parent.parent  # the baseline/ folder
 BRANCH = "main"
@@ -79,6 +82,8 @@ def protection(repo):
 
 def settings_cell(repo):
     """ok, drift: <fields>, or n/a when settings.yml or live protection cannot be read."""
+    if yaml is None:
+        return "n/a (pip install pyyaml)"
     try:
         text = gh(["api", "-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/.github/settings.yml"])
         live = live_protection(repo)
