@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: khmoiz/agent-review-gate
-          ref: v0.1.0  # pinned gate tag; a pin change is a reviewed PR
+          ref: v0.2.0  # pinned gate tag (callers in production pin the full sha); a pin change is a reviewed PR
           path: gate
           persist-credentials: false
       - name: Set severity label
