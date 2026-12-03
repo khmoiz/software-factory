@@ -1,0 +1,25 @@
+# Registry of repos under the baseline. One [[project]] entry per repo.
+# Adding a repo is a PR that adds one entry.
+# baseline: the baseline tag the repo runs; "" means not adopted yet.
+# board: the project board or tracker for the repo; "" means none.
+
+[[project]]
+repo = "khmoiz/loopview"
+languages = ["rust"]
+private = false
+baseline = ""
+board = ""
+
+[[project]]
+repo = "khmoiz/software-factory"
+languages = ["python"]
+private = false
+baseline = ""
+board = ""
+
+[[project]]
+repo = "khmoiz/job-hunter"
+languages = ["python"]
+private = true
+baseline = ""
+board = ""
