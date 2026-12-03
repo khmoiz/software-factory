@@ -123,6 +123,34 @@ class GateMainTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("role Security: CHANGES", out)
 
+    def test_owner_override_passes(self):
+        extra = [comment(900, "Orchestrator: gate override Security finding is accepted for this doc fix")]
+        rc, out = gate_run(pr41(extra + [comment(901, "Security: CHANGES\nB: a.rs:1 bad")]), OK_STATUS)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("override by reviewer: Security finding is accepted for this doc fix", out)
+
+    def test_override_in_json(self):
+        extra = [comment(900, "Orchestrator: gate override accepted risk")]
+        rc, out = gate_run(
+            pr41(extra + [comment(901, "Security: CHANGES\nB: a.rs:1 bad")]),
+            OK_STATUS,
+            argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks", "--json"),
+        )
+        data = json.loads(out)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["override"]["reason"], "accepted risk")
+        self.assertEqual(data["override"]["login"], "reviewer")
+
+    def test_untrusted_override_is_ignored(self):
+        extra = [
+            comment(900, "Orchestrator: gate override accepted risk", login="stranger", association="NONE"),
+            comment(901, "Security: CHANGES\nB: a.rs:1 bad"),
+        ]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("ignored override from stranger (NONE)", out)
+        self.assertNotIn("override by", out)
+
     def test_missing_local_checks_exits_one(self):
         rc, out = gate_run(pr41(), [])
         self.assertEqual(rc, 1)

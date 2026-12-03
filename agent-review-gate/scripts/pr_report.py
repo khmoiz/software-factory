@@ -199,6 +199,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         ignored.extend({"kind": k, "login": login, "association": association} for k in kinds)
 
     verdicts = {}  # role -> list of verdict dicts, oldest first
+    override = None  # latest trusted `Orchestrator: gate override <reason>`
     worker_lines = []  # (index, line) for every non-verdict comment
     orchestrator = []  # (line, link)
     followups = []  # (role, text, link)
@@ -224,6 +225,11 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         else:
             worker_lines.extend((idx, ln.strip()) for ln in lines)
         orchestrator.extend((ln.strip(), link) for ln in lines if ln.strip().startswith("Orchestrator:"))
+        for ln in lines:
+            m = OVERRIDE_RE.match(ln)
+            if m:
+                login = (c.get("user") or {}).get("login", "")
+                override = {"login": login, "reason": m.group(1), "link": link}
 
     roles = []
     blockers_out = []
@@ -312,6 +318,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         "blockers": blockers_out,
         "followups": followups,
         "ignored": ignored,
+        "override": override,
         "orchestrator": orchestrator,
         "checks": check_rows,
         "bad_titles": bad_titles,

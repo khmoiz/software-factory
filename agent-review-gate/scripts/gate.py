@@ -101,14 +101,24 @@ def main(argv=None):
         return 1
 
     lines = unmet(summary, statuses, require)
+    override = summary["override"]
+    passed = override is not None or not lines
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
     if args.json:
-        print(json.dumps({"pr": args.pr, "head": head, "pass": not lines, "unmet": lines, "ignored": notes}, indent=2))
-    elif lines:
-        print("\n".join(notes + lines))
+        print(
+            json.dumps(
+                {"pr": args.pr, "head": head, "pass": passed, "unmet": lines, "override": override, "ignored": notes},
+                indent=2,
+            )
+        )
     else:
-        print("\n".join(notes + [f"review gate: pass (PR #{args.pr} at {head[:7]})"]))
-    return 1 if lines else 0
+        out = notes + lines
+        if override:
+            out.append(f"override by {override['login']}: {override['reason']}")
+        if passed:
+            out.append(f"review gate: pass (PR #{args.pr} at {head[:7]})")
+        print("\n".join(out))
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
