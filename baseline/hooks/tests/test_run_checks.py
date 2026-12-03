@@ -115,13 +115,14 @@ def fake_git(*args):
 
 
 class PrePushTests(unittest.TestCase):
-    def run_pre_push(self, ok=True):
+    def run_pre_push(self, ok=True, gh_problem=None):
         popen = mock.Mock()
         with (
             mock.patch.object(rc, "git", side_effect=fake_git),
             mock.patch.object(rc.os, "chdir"),
             mock.patch.object(rc.os.path, "isfile", side_effect=lambda p: p == rc.CONFIG),
             mock.patch.object(rc, "load_checks", return_value=CHECKS),
+            mock.patch.object(rc, "gh_ready", return_value=gh_problem),
             mock.patch.object(rc, "run_check", return_value=(ok, 0.0, "boom")),
             mock.patch.object(rc.subprocess, "Popen", popen),
             mock.patch.object(rc.subprocess, "run") as run,
@@ -147,6 +148,25 @@ class PrePushTests(unittest.TestCase):
         code, popen, _ = self.run_pre_push(ok=False)
         self.assertEqual(code, 1)
         self.assertEqual(popen.call_args.args[0][5:], ["failure", "0 passed, 2 failed"])
+
+    def test_gh_missing_blocks_push_before_spawn(self):
+        code, popen, _ = self.run_pre_push(gh_problem="gh is not installed; install gh and run gh auth login")
+        self.assertEqual(code, 1)
+        popen.assert_not_called()
+
+    def test_gh_not_logged_in_blocks_push(self):
+        code, popen, _ = self.run_pre_push(gh_problem="gh is not logged in; run gh auth login")
+        self.assertEqual(code, 1)
+        popen.assert_not_called()
+
+    def test_gh_ready_reports_missing_and_logged_out(self):
+        with mock.patch.object(rc.subprocess, "run", side_effect=FileNotFoundError("gh")):
+            self.assertIn("not installed", rc.gh_ready())
+        with mock.patch.object(rc.subprocess, "run", return_value=done(1, "", "not logged in")):
+            self.assertIn("not logged in", rc.gh_ready())
+        with mock.patch.object(rc.subprocess, "run", return_value=done(0)) as run:
+            self.assertIsNone(rc.gh_ready())
+        self.assertEqual(run.call_args.args[0], ["gh", "auth", "status"])
 
 
 class PostStatusTests(unittest.TestCase):

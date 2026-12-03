@@ -204,6 +204,17 @@ def post_status_main(args):
     return 0
 
 
+def gh_ready():
+    """Checked in the parent before any poster spawns: without gh the status can never post."""
+    try:
+        proc = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, check=False)
+    except OSError:
+        return "gh is not installed; install gh and run gh auth login"
+    if proc.returncode != 0:
+        return "gh is not logged in; run gh auth login"
+    return None
+
+
 def spawn_poster(repo, sha, state, description, log):
     """Detached child: the push goes on, the status lands once GitHub has the commit."""
     with open(log, "ab") as fh:
@@ -242,6 +253,10 @@ def main(argv=None):
             if not pushes:
                 print("local checks: nothing pushed (deletion only)")
                 return 0
+            problem = gh_ready()
+            if problem:
+                print(f"local checks: {problem}; push blocked")
+                return 1
             files = set()
             levels = []
             for local_sha, _, remote_sha in pushes:
