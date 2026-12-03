@@ -48,6 +48,9 @@ class DryRunTest(unittest.TestCase):
         self.assertIn("  .github/settings.yml", lines)
         self.assertIn("  .github/workflows/drift.yml", lines)
         self.assertIn("  .github/workflows/secrets.yml", lines)
+        self.assertIn("  .github/workflows/pr-report.yml", lines)
+        self.assertIn("  .github/workflows/triage.yml", lines)
+        self.assertIn("  .github/review-rules.toml", lines)
 
     def test_dry_run_still_validates_name(self):
         with mock.patch.object(adopt.subprocess, "run") as run:
@@ -125,6 +128,38 @@ class AdoptRunTest(unittest.TestCase):
         for text in written.values():
             self.assertIn(FAKE_SHA, text)
             self.assertNotIn(adopt.PLACEHOLDER_SHA, text)
+
+
+class StarterRulesTest(unittest.TestCase):
+    def test_starter_rules_only_when_repo_has_none(self):
+        for has_rules in (False, True):
+            with self.subTest(has_rules=has_rules):
+                written = []
+                real_write = Path.write_text
+
+                def spy(self, data, *a, **k):
+                    if str(self).endswith("/.github/review-rules.toml"):
+                        written.append(data)
+                    return real_write(self, data, *a, **k)
+
+                def run(cmd, **kw):
+                    result = fake_run(cmd, **kw)
+                    if has_rules and cmd[:3] == ["gh", "repo", "clone"]:
+                        (Path(cmd[4]) / ".github").mkdir()
+                        (Path(cmd[4]) / ".github/review-rules.toml").open("w").write("mine")
+                    return result
+
+                with (
+                    mock.patch.object(adopt.subprocess, "run", side_effect=run),
+                    mock.patch.object(Path, "write_text", spy),
+                ):
+                    self.assertEqual(adopt.main(["khmoiz/job-hunter"]), 0)
+                if has_rules:
+                    self.assertEqual(written, [])
+                else:
+                    self.assertEqual(len(written), 1)
+                    self.assertIn("[levels.S0]", written[0])
+                    self.assertIn("[areas]", written[0])
 
 
 class SettingsCheckTest(unittest.TestCase):
