@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime
 
 MARKER = "<!-- pr-report -->"
 ROUND_CAP = 3
@@ -119,6 +120,22 @@ def trusted(comment):
     return comment.get("author_association") in TRUSTED_ASSOCIATIONS
 
 
+def parse_time(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+
+
+def last_push(commits):
+    """Committer date of the head commit (the newest push), or None."""
+    if not commits:
+        return None
+    return parse_time(((commits[-1].get("commit") or {}).get("committer") or {}).get("date"))
+
+
+def find_role(roles, name):
+    """Exact, case-insensitive role match: `Not Security` is not `Security`."""
+    return next((r for r in roles if r["role"].casefold() == name.casefold()), None)
+
+
 def tagged(lines, tag):
     rx = re.compile(TAG_LINE_RE.format(tag=re.escape(tag)))
     out = []
@@ -200,6 +217,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
                     "verdict": verdict,
                     "blockers": tagged(lines, "B"),
                     "link": link,
+                    "created_at": c.get("created_at"),
                 }
             )
             followups.extend((role, t, link) for t in notes)
@@ -209,6 +227,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
 
     roles = []
     blockers_out = []
+    pushed = last_push(commits)
     for role in sorted(verdicts):
         history = verdicts[role]
         latest = history[-1]
@@ -216,6 +235,16 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         if latest["verdict"] == "CHANGES":
             later = [ln for idx, ln in worker_lines if idx > latest["index"]]
             open_list = open_blockers(latest["blockers"], later)
+        # A role that once asked for CHANGES needs a PASS after the last push; PASS-only roles keep theirs.
+        # shortcut: a level rise after a PASS is not detected, upgrade by storing the level per verdict.
+        passed_at = parse_time(latest.get("created_at"))
+        stale = bool(
+            latest["verdict"] == "PASS"
+            and any(v["verdict"] == "CHANGES" for v in history)
+            and pushed
+            and passed_at
+            and passed_at < pushed
+        )
         roles.append(
             {
                 "role": role,
@@ -224,6 +253,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
                 "link": latest["link"],
                 "open": open_list,
                 "changes_asked": latest["verdict"] == "CHANGES",
+                "stale": stale,
             }
         )
         blockers_out.extend((role, text, latest["link"]) for text in open_list)
@@ -262,7 +292,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         status = "Waiting on CI"
     elif not roles or missing:
         status = "Waiting on review"
-    elif any(r["changes_asked"] for r in roles):
+    elif any(r["changes_asked"] or r["stale"] for r in roles):
         status = "Waiting on re-review"
     else:
         status = "Ready"

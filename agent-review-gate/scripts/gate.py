@@ -51,6 +51,8 @@ def unmet(summary, statuses, require):
         role = row["role"]
         rounds = next((r["round"] for r in summary["roles"] if role.casefold() in r["role"].casefold()), 0)
         if row["status"] == "PASS":
+            if (pr_report.find_role(summary["roles"], role) or {}).get("stale"):
+                lines.append(f"role {role}: PASS before last push")
             continue
         if row["status"] == "CHANGES" and rounds >= pr_report.ROUND_CAP:
             lines.append(f"role {role}: {ROUND_CAP_TEXT}")

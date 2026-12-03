@@ -36,6 +36,18 @@ def pr41(extra_comments=(), extra_checks=()):
     }
 
 
+def pushed(data, when):
+    """Make the head commit's committer date `when` (the last push)."""
+    data["commits"] = [{"commit": {"message": "fix(gate): push", "committer": {"date": when}}}]
+    return data
+
+
+def timed(cid, body, when, login="reviewer"):
+    c = comment(cid, body, login=login)
+    c["created_at"] = when
+    return c
+
+
 def gate_run(
     data, statuses, argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks")
 ):
@@ -115,6 +127,19 @@ class GateMainTests(unittest.TestCase):
         rc, out = gate_run(pr41(), [])
         self.assertEqual(rc, 1)
         self.assertIn("status local/checks: missing", out)
+
+    def test_changes_role_with_pass_before_last_push_fails(self):
+        rc, out = gate_run(pushed(pr41(), "2026-12-03T08:00:00Z"), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role AI dev: PASS before last push", out)
+        self.assertIn("role UI/UX: PASS before last push", out)
+        self.assertNotIn("Security", out)
+
+    def test_pass_only_role_kept_across_fix_push(self):
+        # Security and Software dev only ever said PASS: they keep it. AI dev and UI/UX re-pass after the push.
+        extra = [timed(900, "AI dev: PASS", "2026-12-03T08:30:00Z"), timed(901, "UI/UX: PASS", "2026-12-03T08:31:00Z")]
+        rc, out = gate_run(pushed(pr41(extra), "2026-12-03T08:00:00Z"), OK_STATUS)
+        self.assertEqual(rc, 0, out)
 
     def test_status_not_success_exits_one(self):
         rc, out = gate_run(pr41(), [{"id": 1, "context": "local/checks", "state": "failure"}])
