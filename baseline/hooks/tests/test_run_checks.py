@@ -1,0 +1,280 @@
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import run_checks as rc  # noqa: E402
+
+CHECKS = [
+    {"name": "fmt", "run": ["cargo", "fmt", "--check"], "paths": ["*.rs"], "stage": "pre-commit"},
+    {"name": "gitleaks", "run": ["gitleaks", "git"], "paths": ["**"], "stage": "pre-commit"},
+    {"name": "actionlint", "run": ["actionlint"], "paths": [".github/workflows/**"], "stage": "pre-commit"},
+    {"name": "clippy", "run": ["cargo", "clippy"], "paths": ["*.rs", "Cargo.*"], "stage": "pre-push"},
+    {"name": "test", "run": ["cargo", "test", "--locked"], "paths": ["*.rs", "Cargo.*"], "stage": "pre-push"},
+]
+
+
+def names(checks):
+    return [c["name"] for c in checks]
+
+
+def done(rc_code=0, stdout="", stderr=""):
+    return subprocess.CompletedProcess(["x"], rc_code, stdout=stdout, stderr=stderr)
+
+
+class GlobTests(unittest.TestCase):
+    def test_name_pattern_matches_any_depth(self):
+        self.assertTrue(rc.path_matches("src/a.rs", "*.rs"))
+        self.assertTrue(rc.path_matches("a.rs", "*.rs"))
+        self.assertFalse(rc.path_matches("a.md", "*.rs"))
+        self.assertTrue(rc.path_matches("crates/x/Cargo.lock", "Cargo.*"))
+
+    def test_slash_pattern_is_anchored(self):
+        self.assertTrue(rc.path_matches(".github/workflows/ci.yml", ".github/workflows/**"))
+        self.assertFalse(rc.path_matches(".github/ci.yml", ".github/workflows/**"))
+        self.assertFalse(rc.path_matches("src/a/b.rs", "src/*.rs"))
+
+
+class SelectTests(unittest.TestCase):
+    def test_stage_filter(self):
+        self.assertEqual(names(rc.select(CHECKS, "pre-push", ["src/a.rs"], None)), ["clippy", "test"])
+        self.assertEqual(names(rc.select(CHECKS, "pre-commit", ["src/a.rs"], None)), ["fmt", "gitleaks"])
+
+    def test_paths_decide_without_severity(self):
+        got = rc.select(CHECKS, "pre-commit", [".github/workflows/ci.yml"], None)
+        self.assertEqual(names(got), ["gitleaks", "actionlint"])
+        self.assertEqual(rc.select(CHECKS, "pre-push", ["README.md"], "S2"), [])
+
+    def test_s4_and_s3_run_every_check_of_the_stage(self):
+        self.assertEqual(names(rc.select(CHECKS, "pre-push", [], "S4")), ["clippy", "test"])
+        self.assertEqual(names(rc.select(CHECKS, "pre-commit", ["README.md"], "S3")), ["fmt", "gitleaks", "actionlint"])
+
+
+class RunTests(unittest.TestCase):
+    def test_argv_only_no_shell(self):
+        runner = mock.Mock(return_value=done(0))
+        ok, _, _ = rc.run_check(CHECKS[0], runner)
+        self.assertTrue(ok)
+        self.assertEqual(runner.call_args.args[0], ["cargo", "fmt", "--check"])
+        self.assertNotIn("shell", runner.call_args.kwargs)
+
+    def test_failure_keeps_output(self):
+        ok, _, detail = rc.run_check(CHECKS[0], mock.Mock(return_value=done(1, "diff", "err")))
+        self.assertFalse(ok)
+        self.assertIn("diff", detail)
+
+    def test_missing_binary_is_a_fail_not_a_crash(self):
+        ok, _, detail = rc.run_check(CHECKS[0], mock.Mock(side_effect=FileNotFoundError("nope")))
+        self.assertFalse(ok)
+        self.assertIn("cannot start cargo", detail)
+
+    def test_parse_pushed_skips_deletions(self):
+        z = "0" * 40
+        lines = [f"refs/heads/a {'a' * 40} refs/heads/a {z}", f"(delete) {z} refs/heads/b {'b' * 40}"]
+        self.assertEqual(rc.parse_pushed(lines), [("a" * 40, "refs/heads/a", z)])
+
+    def test_diff_base_uses_remote_sha_from_stdin(self):
+        with mock.patch.object(rc, "git", side_effect=AssertionError("no git call")):
+            self.assertEqual(rc.diff_base("origin", "b" * 40, "c" * 40), "c" * 40)
+
+    def test_diff_base_new_branch_is_merge_base_with_default(self):
+        calls = []
+
+        def fake(*args):
+            calls.append(args)
+            return "origin/main\n" if args[0] == "symbolic-ref" else "mb1234\n"
+
+        with mock.patch.object(rc, "git", side_effect=fake):
+            self.assertEqual(rc.diff_base("origin", "b" * 40, "0" * 40), "mb1234")
+        self.assertEqual(calls[1], ("merge-base", "origin/main", "b" * 40))
+
+    def test_default_branch_falls_back_to_main(self):
+        with mock.patch.object(rc, "git", side_effect=rc.HookError("no origin/HEAD")):
+            self.assertEqual(rc.default_branch("origin"), "origin/main")
+
+
+SHA = "a" * 40
+NO_COMMIT = "gh: No commit found for SHA: " + SHA + " (HTTP 422)"
+
+
+def fake_git(*args):
+    if "--show-toplevel" in args:
+        return "/repo\n"
+    if args[0] == "rev-parse":
+        return "/repo/.git\n"
+    if args[0] == "remote":
+        return "git@github.com:khmoiz/x.git\n"
+    return "src/a.rs\n"
+
+
+class PrePushTests(unittest.TestCase):
+    def run_pre_push(self, ok=True, gh_problem=None):
+        popen = mock.Mock()
+        with (
+            mock.patch.object(rc, "git", side_effect=fake_git),
+            mock.patch.object(rc.os, "chdir"),
+            mock.patch.object(rc.os.path, "isfile", side_effect=lambda p: p == rc.CONFIG),
+            mock.patch.object(rc, "load_checks", return_value=CHECKS),
+            mock.patch.object(rc, "gh_ready", return_value=gh_problem),
+            mock.patch.object(rc, "run_check", return_value=(ok, 0.0, "boom")),
+            mock.patch.object(rc.subprocess, "Popen", popen),
+            mock.patch.object(rc.subprocess, "run") as run,
+            mock.patch("builtins.open", mock.mock_open()),
+            mock.patch("sys.stdin", io.StringIO(f"refs/heads/a {SHA} refs/heads/a {'0' * 40}\n")),
+            redirect_stdout(io.StringIO()),
+        ):
+            code = rc.main(["pre-push", "origin"])
+        return code, popen, run
+
+    def test_spawns_poster_and_skips_inline_gh(self):
+        code, popen, run = self.run_pre_push(ok=True)
+        self.assertEqual(code, 0)
+        popen.assert_called_once()
+        self.assertEqual(
+            popen.call_args.args[0],
+            [sys.executable, rc.SELF, "post-status", "khmoiz/x", SHA, "success", "2 passed, 0 failed"],
+        )
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        run.assert_not_called()
+
+    def test_failed_check_still_blocks(self):
+        code, popen, _ = self.run_pre_push(ok=False)
+        self.assertEqual(code, 1)
+        self.assertEqual(popen.call_args.args[0][5:], ["failure", "0 passed, 2 failed"])
+
+    def test_gh_missing_blocks_push_before_spawn(self):
+        code, popen, _ = self.run_pre_push(gh_problem="gh is not installed; install gh and run gh auth login")
+        self.assertEqual(code, 1)
+        popen.assert_not_called()
+
+    def test_gh_not_logged_in_blocks_push(self):
+        code, popen, _ = self.run_pre_push(gh_problem="gh is not logged in; run gh auth login")
+        self.assertEqual(code, 1)
+        popen.assert_not_called()
+
+    def test_gh_ready_reports_missing_and_logged_out(self):
+        with mock.patch.object(rc.subprocess, "run", side_effect=FileNotFoundError("gh")):
+            self.assertIn("not installed", rc.gh_ready())
+        with mock.patch.object(rc.subprocess, "run", return_value=done(1, "", "not logged in")):
+            self.assertIn("not logged in", rc.gh_ready())
+        with mock.patch.object(rc.subprocess, "run", return_value=done(0)) as run:
+            self.assertIsNone(rc.gh_ready())
+        self.assertEqual(run.call_args.args[0], ["gh", "auth", "status"])
+
+
+class PostStatusTests(unittest.TestCase):
+    def test_payload(self):
+        with mock.patch.object(rc.subprocess, "run", return_value=done(0)) as run, redirect_stdout(io.StringIO()):
+            rc.post_status("khmoiz/x", "abc123", "success", "2 passed, 0 failed")
+        self.assertEqual(
+            run.call_args.args[0],
+            [
+                "gh",
+                "api",
+                "repos/khmoiz/x/statuses/abc123",
+                "-f",
+                "state=success",
+                "-f",
+                "context=local/checks",
+                "-f",
+                "description=2 passed, 0 failed",
+            ],
+        )
+
+    def test_retries_422_then_succeeds(self):
+        with (
+            mock.patch.object(rc.subprocess, "run", side_effect=[done(1, "", NO_COMMIT), done(0)]) as run,
+            mock.patch.object(rc.time, "sleep") as sleep,
+            redirect_stdout(io.StringIO()),
+        ):
+            rc.post_status("khmoiz/x", SHA, "success", "d")
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once_with(3)
+
+    def test_stops_on_403(self):
+        with (
+            mock.patch.object(
+                rc.subprocess, "run", return_value=done(1, "", "gh: Must have admin rights (HTTP 403)")
+            ) as run,
+            mock.patch.object(rc.time, "sleep") as sleep,
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(rc.HookError, "403"):
+                rc.post_status("khmoiz/x", SHA, "success", "d")
+        self.assertEqual(run.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_gives_up_after_ten(self):
+        with (
+            mock.patch.object(rc.subprocess, "run", return_value=done(1, "", NO_COMMIT)) as run,
+            mock.patch.object(rc.time, "sleep") as sleep,
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(rc.HookError, "gave up after 10"):
+                rc.post_status("khmoiz/x", SHA, "success", "d")
+        self.assertEqual(run.call_count, 10)
+        self.assertEqual(sleep.call_count, 9)
+
+    def test_missing_gh_fails(self):
+        with mock.patch.object(rc.subprocess, "run", side_effect=FileNotFoundError("gh")):
+            with self.assertRaisesRegex(rc.HookError, "gh cannot run"):
+                rc.post_status("khmoiz/x", SHA, "success", "d")
+
+    def test_remote_repo_from_url(self):
+        for url in ("git@github.com:khmoiz/software-factory.git", "https://github.com/khmoiz/software-factory"):
+            with mock.patch.object(rc, "git", return_value=url + "\n"):
+                self.assertEqual(rc.remote_repo("origin"), "khmoiz/software-factory")
+
+
+class TriageTests(unittest.TestCase):
+    def test_level_from_json(self):
+        with mock.patch.object(rc.subprocess, "run", return_value=done(0, json.dumps({"level": "S2"}))):
+            self.assertEqual(rc.triage_level("origin/main", "t.py"), "S2")
+
+    def test_failure_runs_all(self):
+        out = io.StringIO()
+        with mock.patch.object(rc.subprocess, "run", return_value=done(2, "", "bad rules")), redirect_stdout(out):
+            self.assertEqual(rc.triage_level("origin/main", "t.py"), "S4")
+        self.assertIn("running all checks", out.getvalue())
+
+
+class LoadTests(unittest.TestCase):
+    def test_bad_stage_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            path.write_text('[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["*"]\nstage = "always"\n')
+            with self.assertRaisesRegex(rc.HookError, "stage must be"):
+                rc.load_checks(path)
+
+    def test_shell_string_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            path.write_text('[[checks]]\nname = "a"\nrun = "cargo fmt"\npaths = ["*"]\nstage = "pre-push"\n')
+            with self.assertRaisesRegex(rc.HookError, "argv"):
+                rc.load_checks(path)
+
+
+class MinLevelTest(unittest.TestCase):
+    def test_min_level_runs_without_a_path_match(self):
+        checks = [
+            {"name": "test", "run": ["true"], "paths": ["*.rs"], "stage": "pre-push", "min_level": "S1"},
+            {"name": "render", "run": ["true"], "paths": ["*.rs"], "stage": "pre-push", "min_level": "S2"},
+        ]
+
+        def names(level):
+            return [c["name"] for c in rc.select(checks, "pre-push", ["README.md"], level)]
+
+        self.assertEqual(names("S0"), [])
+        self.assertEqual(names("S1"), ["test"])
+        self.assertEqual(names("S2"), ["test", "render"])
+
+
+if __name__ == "__main__":
+    unittest.main()
