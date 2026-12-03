@@ -161,7 +161,7 @@ class ReasonTests(unittest.TestCase):
         result = triage.triage(["README.md", "src/actions.rs"], RULES)
         by_level = {m["level"]: m for m in result["matched_levels"]}
         self.assertEqual(sorted(by_level), ["S0", "S4"])
-        self.assertEqual(by_level["S0"]["roles"], ["alignment"])
+        self.assertEqual(by_level["S0"]["reviewers"], ["alignment"])
         self.assertEqual(by_level["S0"]["qa"], ["ste-lint", "links"])
         self.assertEqual(by_level["S0"]["models"], {"alignment": "haiku"})
         self.assertEqual(by_level["S4"]["models"]["security"], "opus")

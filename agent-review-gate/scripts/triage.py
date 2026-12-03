@@ -118,7 +118,7 @@ def triage(files, rules, base=None):
         {
             "level": name,
             "name": levels[name]["name"],
-            "roles": levels[name]["reviewers"],
+            "reviewers": levels[name]["reviewers"],
             "qa": levels[name]["qa"],
             "models": levels[name]["models"],
         }
