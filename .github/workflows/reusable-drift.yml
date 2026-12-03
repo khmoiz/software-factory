@@ -41,7 +41,19 @@ jobs:
       - name: Check tool versions against mise.toml
         run: python3 factory/baseline/scripts/check_versions.py
       - name: Check live settings against settings.yml
-        if: inputs.check_settings && hashFiles('.github/settings.yml') != ''
+        # Live settings follow the default branch. A PR compares against the BASE branch file, because a PR
+        # that edits settings.yml cannot be live before it merges. Pushes compare against their own file.
+        if: inputs.check_settings
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          if [ -n "$BASE_REF" ]; then
+            git fetch --quiet --depth=1 origin "$BASE_REF"
+            git show "FETCH_HEAD:.github/settings.yml" > "$RUNNER_TEMP/settings.yml" 2>/dev/null || { echo "The base branch has no .github/settings.yml. Skipping."; exit 0; }
+          else
+            [ -f .github/settings.yml ] || { echo "No .github/settings.yml. Skipping."; exit 0; }
+            cp .github/settings.yml "$RUNNER_TEMP/settings.yml"
+          fi
           python3 -m pip install --quiet pyyaml==6.0.2
-          python3 factory/baseline/scripts/check_settings.py "$GITHUB_REPOSITORY" --branch "${{ github.event.repository.default_branch }}"
+          python3 factory/baseline/scripts/check_settings.py "$GITHUB_REPOSITORY" --branch "$DEFAULT_BRANCH" --settings "$RUNNER_TEMP/settings.yml"
