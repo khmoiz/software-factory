@@ -1,0 +1,17 @@
+# Copy to .github/dependabot.yml in the repo.
+# Dependabot opens one PR per action bump. It moves the sha pin and keeps the "# vX" comment.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Uncomment the block for the repo's language. Keep one block per ecosystem.
+  # - package-ecosystem: cargo
+  #   directory: /
+  #   schedule:
+  #     interval: weekly
+  # - package-ecosystem: pip
+  #   directory: /
+  #   schedule:
+  #     interval: weekly
