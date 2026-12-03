@@ -1,0 +1,11 @@
+# Hermes Kanban quirks (verified 2026-11-16, Hermes 0.23.x)
+
+- **Children auto-start.** A child in `todo` moves to ready and is dispatched the moment its last parent is done, before you can post instructions or run the resource check. Create children with `--initial-status blocked` and never unblock a child while a parent is open; release it yourself after the parent finishes.
+- **Stale quota text parks a card forever.** After a rate-limited run, `tasks.last_failure_error` keeps the quota text. When a later run ends normally, the respawn guard matches it as `blocker_auth` and never respawns. `reassign` clears it only when the profile changes. Fix: `kanban block <id> --kind transient ...` then `kanban unblock <id>` (unblock resets the field).
+- **Triage has no CLI exit** except `kanban specify`, which runs an LLM rewrite. To move a card triage -> todo unchanged, call `hermes_cli.kanban_db.specify_triage_task(conn, id, author=...)` with `kanban_db_connect.connect_closing()` from `~/.hermes/hermes-agent` (Hermes's own python). It may land in `review`: check the assignee so a worker is not spawned as its own reviewer.
+- **A card in review cannot be blocked**; `request-changes` needs an active review run. Reassigning a review card keeps status `review`, so the new assignee runs as reviewer.
+- **Board events carry no author.** Resolve actors from `task_runs` (profile, `metadata.worker_session_id`), not `tasks.created_by`.
+- **Plugins share one host process.** Never pass a per-profile label through `os.environ` in a plugin wrapper (first loaded profile wins). Pass the profile as an argument in that profile's own config, or resolve it from the session id.
+- **`~/.hermes/agent-hooks/file_lock.py`** reads only backticked paths on a line that STARTS with `Your files only:` or `Files add:`. Plain paths or a list on the same line as `Goal:` give an empty list and disable the lock. Verify with `file_lock.card_files(db, id)` after creating a card.
+- **Codex quota:** `hermes -p <profile> usage --provider openai-codex` shows the 5h window and reset time; a quota exit is requeued without counting a failure.
+- **Profile fallbacks change the served model** (e.g. haiku -> sonnet). Judge reviewer tier by the served model (hook session record), not the profile name.
