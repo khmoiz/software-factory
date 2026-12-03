@@ -25,7 +25,7 @@ factory_ref = "<40-hex sha>"
 
 `--ref` takes a tag or branch (resolved with `git ls-remote`) or a 40-hex sha (used as is). The installer fetches that sha once into `~/.cache/software-factory/<sha>/`, and each hook stub calls `python3 ~/.cache/software-factory/<sha>/baseline/hooks/run_checks.py <stage>`. The stub's comment records the ref and sha. A pin change is a reviewed PR in the repo, because it changes which code runs on every push.
 
-Hooks go in `core.hooksPath` when the repo sets it (relative paths are taken from the worktree top), else in the common git dir, so all worktrees share them. A hook that is not a local-checks stub is kept. Rerun with `--force` to replace it.
+Hooks go in `core.hooksPath` when the repo sets it. A relative `core.hooksPath` starts at the worktree top. Without it, hooks go in the common git dir, so all worktrees share them. The installer keeps a hook that is not a local-checks stub. Rerun with `--force` to replace it.
 
 Each repo keeps its check list in `.github/local-checks.toml`. Copy `checks.toml` as a start. Each check has `name`, `run` (an argv list, no shell), `paths` (globs), and `stage` (`pre-commit` or `pre-push`).
 
@@ -41,7 +41,7 @@ Each repo keeps its check list in `.github/local-checks.toml`. Copy `checks.toml
 
 The owner's repos are on the free plan. Private repos on the free plan have no branch protection, so GitHub cannot require checks before a merge. Commit statuses do work on free private repos. The merge gate reads `local/checks` and CI. It merges only when both are green on the head sha.
 
-`git push --no-verify` skips the hook. Then no `local/checks` status exists for the sha, and the merge gate blocks the merge. Skipping the hooks therefore cannot get work merged.
+`git push --no-verify` skips the hook. Then no `local/checks` status exists for the sha, and the merge gate blocks the merge. Skipping the hooks therefore cannot put work on main.
 
 ## Checks
 
