@@ -83,6 +83,34 @@ class GateMainTests(unittest.TestCase):
         rc, out = gate_run(pr41(extra_checks=extra), OK_STATUS)
         self.assertEqual(rc, 0, out)
 
+    def test_untrusted_verdicts_are_ignored_and_listed(self):
+        extra = [
+            comment(900, "Security: CHANGES\nB: a.rs:1 bad", login="stranger", association="NONE"),
+            comment(901, "Security: CHANGES\nB: a.rs:1 bad", login="dev2", association="CONTRIBUTOR"),
+        ]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ignored verdict from stranger (NONE)", out)
+        self.assertIn("ignored verdict from dev2 (CONTRIBUTOR)", out)
+
+    def test_untrusted_pass_does_not_clear_owner_changes(self):
+        extra = [
+            comment(900, "Security: CHANGES\nB: a.rs:1 bad"),
+            comment(901, "Security: PASS", login="stranger", association="NONE"),
+        ]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: CHANGES", out)
+
+    def test_untrusted_fixed_in_does_not_clear_blocker(self):
+        extra = [
+            comment(900, "Security: CHANGES\nB: a.rs:1 bad"),
+            comment(901, "B1 (a.rs:1): fixed in abc1234", login="stranger", association="NONE"),
+        ]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: CHANGES", out)
+
     def test_missing_local_checks_exits_one(self):
         rc, out = gate_run(pr41(), [])
         self.assertEqual(rc, 1)

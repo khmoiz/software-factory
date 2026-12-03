@@ -99,12 +99,13 @@ def main(argv=None):
         return 1
 
     lines = unmet(summary, statuses, require)
+    notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
     if args.json:
-        print(json.dumps({"pr": args.pr, "head": head, "pass": not lines, "unmet": lines}, indent=2))
+        print(json.dumps({"pr": args.pr, "head": head, "pass": not lines, "unmet": lines, "ignored": notes}, indent=2))
     elif lines:
-        print("\n".join(lines))
+        print("\n".join(notes + lines))
     else:
-        print(f"review gate: pass (PR #{args.pr} at {head[:7]})")
+        print("\n".join(notes + [f"review gate: pass (PR #{args.pr} at {head[:7]})"]))
     return 1 if lines else 0
 
 

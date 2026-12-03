@@ -24,11 +24,12 @@ def meta(number=1, body="Closes #5", sha="abcdef1234567"):
     return {"number": number, "body": body, "base": {"ref": "dev"}, "head": {"sha": sha}}
 
 
-def comment(cid, body, login="reviewer", kind="User"):
+def comment(cid, body, login="reviewer", kind="User", association="OWNER"):
     return {
         "id": cid,
         "body": body,
         "user": {"login": login, "type": kind},
+        "author_association": association,
         "html_url": f"https://example.test/c/{cid}",
         "created_at": "2026-01-01T00:00:00Z",
     }

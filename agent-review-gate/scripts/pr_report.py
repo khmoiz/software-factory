@@ -15,6 +15,8 @@ Parsing rules (heuristics, documented so reviewers can check them):
 - A reviewer verdict is a comment whose first non-empty line is
   `<Role>: PASS` or `<Role>: CHANGES`. Bot comments and any comment that
   contains the marker are not parsed.
+- Only comments whose `author_association` is OWNER, MEMBER or COLLABORATOR count.
+  Other verdicts and overrides are listed as `ignored` and never counted.
 - `B:` lines of a CHANGES verdict are blockers, numbered 1..n in order.
   Blocker i is cleared by a later worker line that starts with `B<i>` and
   contains `fixed in`, or that names the blocker's `file:line` and contains
@@ -47,8 +49,10 @@ CONVENTIONAL_RE = re.compile(
     r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"
     r"(\([^()\r\n]+\))?!?: \S"
 )
+OVERRIDE_RE = re.compile(r"^\s*Orchestrator: gate override\s+(.*\S)\s*$")
 CLOSES_RE = re.compile(r"(?i)\b(?:closes|fixes|resolves)\s+#(\d+)")
 FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
+TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 
 class GhError(RuntimeError):
@@ -111,6 +115,10 @@ def is_bot(comment):
     return user.get("type") == "Bot" or user.get("login", "").endswith("[bot]")
 
 
+def trusted(comment):
+    return comment.get("author_association") in TRUSTED_ASSOCIATIONS
+
+
 def tagged(lines, tag):
     rx = re.compile(TAG_LINE_RE.format(tag=re.escape(tag)))
     out = []
@@ -158,13 +166,27 @@ def required_rows(plan, roles):
 def summarise(meta, comments, files, commits, checks, plan=None):
     """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result."""
     humans = [c for c in comments if not is_bot(c) and MARKER not in (c.get("body") or "")]
+    ignored = []  # untrusted verdicts and overrides: listed, never counted
+    kept = []
+    for c in humans:
+        if trusted(c):
+            kept.append(c)
+            continue
+        lines = (c.get("body") or "").splitlines()
+        first = next((ln for ln in lines if ln.strip()), "")
+        kinds = (["verdict"] if VERDICT_RE.match(first) else []) + (
+            ["override"] if any(OVERRIDE_RE.match(ln) for ln in lines) else []
+        )
+        login = (c.get("user") or {}).get("login", "")
+        association = c.get("author_association") or "none"
+        ignored.extend({"kind": k, "login": login, "association": association} for k in kinds)
 
     verdicts = {}  # role -> list of verdict dicts, oldest first
     worker_lines = []  # (index, line) for every non-verdict comment
     orchestrator = []  # (line, link)
     followups = []  # (role, text, link)
 
-    for idx, c in enumerate(humans):
+    for idx, c in enumerate(kept):
         lines = (c.get("body") or "").splitlines()
         link = c.get("html_url", "")
         first = next((ln for ln in lines if ln.strip()), "")
@@ -259,6 +281,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         "roles": roles,
         "blockers": blockers_out,
         "followups": followups,
+        "ignored": ignored,
         "orchestrator": orchestrator,
         "checks": check_rows,
         "bad_titles": bad_titles,
