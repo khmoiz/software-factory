@@ -49,6 +49,7 @@ def row_routes(protection, settings):
     }
 
 
+@unittest.skipIf(status.yaml is None, "PyYAML not installed")
 class StatusRowTest(unittest.TestCase):
     def test_full_row(self):
         routes = row_routes(gh_reply(PROTECTED), gh_reply(SETTINGS))
@@ -94,6 +95,7 @@ class StatusRowTest(unittest.TestCase):
             self.assertEqual(status.drift_result("khmoiz/loopview"), "none")
 
 
+@unittest.skipIf(status.yaml is None, "PyYAML not installed")
 class SettingsCellTest(unittest.TestCase):
     def cell(self, protection, settings=None):
         routes = {

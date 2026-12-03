@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install PyYAML
-        run: python3 -m pip install --quiet pyyaml
+        run: python3 -m pip install --quiet pyyaml==6.0.2
       - name: Unit tests
         run: |
           python3 -m unittest discover agent-review-gate/scripts/tests
