@@ -135,13 +135,5 @@ class SettingsCheckTest(unittest.TestCase):
         self.assertEqual(adopt.settings_check(text, private=False), text)
 
 
-class GateStatusTest(unittest.TestCase):
-    def test_private_repo_requires_local_checks(self):
-        text = (adopt.HERE / "workflows" / "review-gate.yml").read_text()
-        self.assertIn('require_status: ""', text)
-        self.assertIn('require_status: "local/checks"', adopt.gate_status(text, private=True))
-        self.assertEqual(adopt.gate_status(text, private=False), text)
-
-
 if __name__ == "__main__":
     unittest.main()

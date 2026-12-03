@@ -35,5 +35,3 @@ jobs:
       checks: read
       statuses: write
     uses: khmoiz/software-factory/.github/workflows/reusable-review-gate.yml@0000000000000000000000000000000000000000
-    with:
-      require_status: ""  # unused by the roles-only gate; the orchestrator passes --require-status locally
