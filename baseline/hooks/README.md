@@ -33,7 +33,7 @@ Each repo keeps its check list in `.github/local-checks.toml`. Copy `checks.toml
 
 - **pre-commit**: the checks of stage `pre-commit` whose `paths` match the staged files.
 - **pre-push**: the checks of stage `pre-push` whose `paths` match the files between the pushed remote sha and the pushed local sha. For a new branch (no remote sha), the base is the merge-base with the remote's default branch.
-- **Severity**: if the repo has `.github/review-rules.toml`, pre-push asks the gate's `triage.py --base` for the level. At S3 or S4 the run covers every check of the stage, whatever the paths. If triage fails, the run covers every check. Pre-commit does not run triage, because triage reads a branch diff, not the index. Pre-commit uses paths only.
+- **Severity**: if the repo has `.github/review-rules.toml`, pre-push asks the gate's `triage.py --base` for the level. At S3 or S4 the run covers every check of the stage, whatever the paths. Below that, a check with `min_level` also runs when the level is at or above it (for example tests at S1, render tests at S2). If triage fails, the run covers every check. Pre-commit does not run triage, because triage reads a branch diff, not the index. Pre-commit uses paths only.
 - **Result**: one line per check (`PASS` or `FAIL`, with seconds). The hook exits non-zero when any check fails.
 - **Status**: after a pre-push run, the hook posts commit status `local/checks` on the pushed sha. The description is `<n> passed, <m> failed`. If `gh` is missing or not logged in, the hook prints a line and exits non-zero.
 

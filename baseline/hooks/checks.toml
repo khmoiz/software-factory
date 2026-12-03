@@ -1,6 +1,8 @@
 # Example for a Rust repo. Copy to .github/local-checks.toml in that repo.
 # run is an argv list (no shell). mise exec pins each tool to the version in the repo's mise.toml.
 # paths are globs. A pattern with no slash matches the file name at any depth.
+# min_level (optional): also run the check when the PR level is at or above it, even with no path match.
+# S3 and S4 run every check.
 
 [[checks]]
 name = "fmt"
@@ -31,3 +33,4 @@ name = "test"
 run = ["mise", "exec", "--", "cargo", "test", "--locked"]
 paths = ["*.rs", "Cargo.*"]
 stage = "pre-push"
+min_level = "S1"

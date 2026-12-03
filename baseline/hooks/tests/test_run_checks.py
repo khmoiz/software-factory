@@ -261,5 +261,20 @@ class LoadTests(unittest.TestCase):
                 rc.load_checks(path)
 
 
+class MinLevelTest(unittest.TestCase):
+    def test_min_level_runs_without_a_path_match(self):
+        checks = [
+            {"name": "test", "run": ["true"], "paths": ["*.rs"], "stage": "pre-push", "min_level": "S1"},
+            {"name": "render", "run": ["true"], "paths": ["*.rs"], "stage": "pre-push", "min_level": "S2"},
+        ]
+
+        def names(level):
+            return [c["name"] for c in rc.select(checks, "pre-push", ["README.md"], level)]
+
+        self.assertEqual(names("S0"), [])
+        self.assertEqual(names("S1"), ["test"])
+        self.assertEqual(names("S2"), ["test", "render"])
+
+
 if __name__ == "__main__":
     unittest.main()

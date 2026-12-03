@@ -19,6 +19,7 @@ CONFIG = ".github/local-checks.toml"
 RULES = ".github/review-rules.toml"
 TRIAGE = "agent-review-gate/scripts/triage.py"
 STAGES = ("pre-commit", "pre-push")
+LEVELS = ("S0", "S1", "S2", "S3", "S4")
 ALL_LEVELS = ("S3", "S4")
 CONTEXT = "local/checks"
 ZERO_SHA = re.compile(r"0+")
@@ -80,15 +81,24 @@ def load_checks(path):
             raise HookError(f"{where}: paths must be a non-empty list of globs")
         if c.get("stage") not in STAGES:
             raise HookError(f"{where}: stage must be pre-commit or pre-push")
+        if "min_level" in c and c["min_level"] not in LEVELS:
+            raise HookError(f"{where}: min_level must be one of {', '.join(LEVELS)}")
     return checks
 
 
 def select(checks, stage, files, level):
-    """Stage filter first. S3 and S4 take every check of the stage; otherwise the paths decide."""
+    """Stage filter first. S3 and S4 take every check of the stage. Otherwise a check runs when its
+    paths match, or when the PR level is at or above its `min_level` (e.g. tests at S1, render at S2)."""
     picked = [c for c in checks if c["stage"] == stage]
     if level in ALL_LEVELS:
         return picked
-    return [c for c in picked if any(path_matches(f, p) for f in files for p in c["paths"])]
+    rank = LEVELS.index(level) if level in LEVELS else -1
+    return [
+        c
+        for c in picked
+        if any(path_matches(f, p) for f in files for p in c["paths"])
+        or ("min_level" in c and rank >= LEVELS.index(c["min_level"]))
+    ]
 
 
 def run_check(check, runner=None):
