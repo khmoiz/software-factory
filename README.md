@@ -9,8 +9,8 @@ Review tooling for pull requests: severity triage, a sticky PR status report, an
 - `scripts/heatmap.py`: ranks the changed files a reviewer should read first.
 - `scripts/visual_qa.py`: diffs terminal screenshots of a base and a head build, cell by cell.
 - `scripts/corner_check.py`: checks banner frame corners in a terminal screenshot for gaps.
+- `.github/workflows/secrets.yml`: secret scan with gitleaks and trufflehog (both free, both fail on a finding).
 - `templates/reviewer-brief.md`: brief for a reviewer agent.
-- `gitleaks.toml`: secret-scan rules that add key formats gitleaks misses today.
 
 ## Use in a repo
 
