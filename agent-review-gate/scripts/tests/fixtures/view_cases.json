@@ -1,0 +1,518 @@
+{
+ "merged_followups": {
+  "meta": {
+   "number": 30,
+   "title": "feat(view): PR view layout",
+   "body": "Closes #18",
+   "created_at": "2026-12-01T09:00:00Z",
+   "merged_at": "2026-12-02T10:00:00Z",
+   "base": {
+    "ref": "main"
+   },
+   "head": {
+    "sha": "1234567890abcdef"
+   }
+  },
+  "comments": [
+   {
+    "id": 1,
+    "body": "UI/UX: PASS\nF: Trim the bar legend on 80 columns.",
+    "user": {
+     "login": "ui-bot",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-1",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 2,
+    "body": "Software dev: PASS\nF: Split render() in two.",
+    "user": {
+     "login": "dev-bot",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-2",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 3,
+    "body": "Ticket alignment: PASS",
+    "user": {
+     "login": "align-bot",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-3",
+    "created_at": "2026-12-01T09:00:00Z"
+   }
+  ],
+  "files": [
+   {
+    "filename": "src/ui.rs",
+    "status": "modified",
+    "additions": 40,
+    "deletions": 6
+   },
+   {
+    "filename": "tests/ui_test.rs",
+    "status": "added",
+    "additions": 25,
+    "deletions": 0
+   },
+   {
+    "filename": "README.md",
+    "status": "modified",
+    "additions": 4,
+    "deletions": 1
+   }
+  ],
+  "commits": [
+   {
+    "sha": "a1",
+    "commit": {
+     "message": "feat(view): PR view layout",
+     "committer": {
+      "date": "2026-12-01T09:00:00Z"
+     }
+    }
+   }
+  ],
+  "checks": [
+   {
+    "id": 1,
+    "name": "ci",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/1"
+   },
+   {
+    "id": 2,
+    "name": "review-gate",
+    "status": "completed",
+    "conclusion": "failure",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/2"
+   }
+  ],
+  "titles": {
+   "18": "feat(report): approved PR view layout"
+  },
+  "now": "2026-12-01T12:30:00Z"
+ },
+ "open_waiting": {
+  "meta": {
+   "number": 31,
+   "title": "feat(view): PR view layout",
+   "body": "Refs #18",
+   "created_at": "2026-12-01T09:00:00Z",
+   "merged_at": null,
+   "base": {
+    "ref": "main"
+   },
+   "head": {
+    "sha": "1234567890abcdef"
+   }
+  },
+  "comments": [
+   {
+    "id": 1,
+    "body": "UI/UX: PASS",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-1",
+    "created_at": "2026-12-01T09:00:00Z"
+   }
+  ],
+  "files": [
+   {
+    "filename": "src/ui.rs",
+    "status": "modified",
+    "additions": 40,
+    "deletions": 6
+   },
+   {
+    "filename": "tests/ui_test.rs",
+    "status": "added",
+    "additions": 25,
+    "deletions": 0
+   },
+   {
+    "filename": "README.md",
+    "status": "modified",
+    "additions": 4,
+    "deletions": 1
+   }
+  ],
+  "commits": [
+   {
+    "sha": "a1",
+    "commit": {
+     "message": "feat(view): PR view layout",
+     "committer": {
+      "date": "2026-12-01T09:00:00Z"
+     }
+    }
+   }
+  ],
+  "checks": [
+   {
+    "id": 1,
+    "name": "ci",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/1"
+   },
+   {
+    "id": 2,
+    "name": "review-gate",
+    "status": "completed",
+    "conclusion": "failure",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/2"
+   }
+  ],
+  "titles": {
+   "18": "feat(report): approved PR view layout"
+  },
+  "now": "2026-12-01T12:30:00Z"
+ },
+ "open_blocker": {
+  "meta": {
+   "number": 32,
+   "title": "feat(view): PR view layout",
+   "body": "Closes #18",
+   "created_at": "2026-12-01T09:00:00Z",
+   "merged_at": null,
+   "base": {
+    "ref": "main"
+   },
+   "head": {
+    "sha": "1234567890abcdef"
+   }
+  },
+  "comments": [
+   {
+    "id": 1,
+    "body": "UI/UX: CHANGES\nB: src/ui.rs:12 wrong colour.\nB: src/ui.rs:40 text wraps.",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-1",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 2,
+    "body": "B2 (src/ui.rs:40): fixed in abc1234",
+    "user": {
+     "login": "author",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-2",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 3,
+    "body": "Software dev: PASS",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-3",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 4,
+    "body": "Ticket alignment: PASS",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-4",
+    "created_at": "2026-12-01T09:00:00Z"
+   }
+  ],
+  "files": [
+   {
+    "filename": "src/ui.rs",
+    "status": "modified",
+    "additions": 40,
+    "deletions": 6
+   },
+   {
+    "filename": "tests/ui_test.rs",
+    "status": "added",
+    "additions": 25,
+    "deletions": 0
+   },
+   {
+    "filename": "README.md",
+    "status": "modified",
+    "additions": 4,
+    "deletions": 1
+   }
+  ],
+  "commits": [
+   {
+    "sha": "a1",
+    "commit": {
+     "message": "feat(view): PR view layout",
+     "committer": {
+      "date": "2026-12-01T09:00:00Z"
+     }
+    }
+   }
+  ],
+  "checks": [
+   {
+    "id": 1,
+    "name": "ci",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/1"
+   },
+   {
+    "id": 2,
+    "name": "review-gate",
+    "status": "completed",
+    "conclusion": "failure",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/2"
+   }
+  ],
+  "titles": {
+   "18": "feat(report): approved PR view layout"
+  },
+  "now": "2026-12-01T12:30:00Z"
+ },
+ "round_cap": {
+  "meta": {
+   "number": 33,
+   "title": "feat(view): PR view layout",
+   "body": "Closes #18",
+   "created_at": "2026-12-01T09:00:00Z",
+   "merged_at": null,
+   "base": {
+    "ref": "main"
+   },
+   "head": {
+    "sha": "1234567890abcdef"
+   }
+  },
+  "comments": [
+   {
+    "id": 1,
+    "body": "Software dev: CHANGES\nB: src/ui.rs:3 x",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-1",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 2,
+    "body": "Software dev: CHANGES\nB: src/ui.rs:3 x",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-2",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 3,
+    "body": "Software dev: CHANGES\nB: src/ui.rs:3 x",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-3",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 4,
+    "body": "Software dev: CHANGES\nB: src/ui.rs:3 x",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-4",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 10,
+    "body": "UI/UX: PASS",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-10",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 11,
+    "body": "Ticket alignment: PASS",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-11",
+    "created_at": "2026-12-01T09:00:00Z"
+   }
+  ],
+  "files": [
+   {
+    "filename": "src/ui.rs",
+    "status": "modified",
+    "additions": 40,
+    "deletions": 6
+   },
+   {
+    "filename": "tests/ui_test.rs",
+    "status": "added",
+    "additions": 25,
+    "deletions": 0
+   },
+   {
+    "filename": "README.md",
+    "status": "modified",
+    "additions": 4,
+    "deletions": 1
+   }
+  ],
+  "commits": [
+   {
+    "sha": "a1",
+    "commit": {
+     "message": "feat(view): PR view layout",
+     "committer": {
+      "date": "2026-12-01T09:00:00Z"
+     }
+    }
+   }
+  ],
+  "checks": [
+   {
+    "id": 1,
+    "name": "ci",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/1"
+   },
+   {
+    "id": 2,
+    "name": "review-gate",
+    "status": "completed",
+    "conclusion": "failure",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/2"
+   }
+  ],
+  "titles": {
+   "18": "feat(report): approved PR view layout"
+  },
+  "now": "2026-12-01T12:30:00Z"
+ },
+ "override": {
+  "meta": {
+   "number": 34,
+   "title": "feat(view): PR view layout",
+   "body": "Closes #18",
+   "created_at": "2026-12-01T09:00:00Z",
+   "merged_at": null,
+   "base": {
+    "ref": "main"
+   },
+   "head": {
+    "sha": "1234567890abcdef"
+   }
+  },
+  "comments": [
+   {
+    "id": 1,
+    "body": "UI/UX: CHANGES\nB: src/ui.rs:3 x",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-1",
+    "created_at": "2026-12-01T09:00:00Z"
+   },
+   {
+    "id": 2,
+    "body": "Orchestrator: gate override accepted risk",
+    "user": {
+     "login": "reviewer",
+     "type": "User"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/khmoiz/loopview/pull/1#issuecomment-2",
+    "created_at": "2026-12-01T09:00:00Z"
+   }
+  ],
+  "files": [
+   {
+    "filename": "src/ui.rs",
+    "status": "modified",
+    "additions": 40,
+    "deletions": 6
+   },
+   {
+    "filename": "tests/ui_test.rs",
+    "status": "added",
+    "additions": 25,
+    "deletions": 0
+   },
+   {
+    "filename": "README.md",
+    "status": "modified",
+    "additions": 4,
+    "deletions": 1
+   }
+  ],
+  "commits": [
+   {
+    "sha": "a1",
+    "commit": {
+     "message": "feat(view): PR view layout",
+     "committer": {
+      "date": "2026-12-01T09:00:00Z"
+     }
+    }
+   }
+  ],
+  "checks": [
+   {
+    "id": 1,
+    "name": "ci",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/1"
+   },
+   {
+    "id": 2,
+    "name": "review-gate",
+    "status": "completed",
+    "conclusion": "failure",
+    "html_url": "https://github.com/khmoiz/loopview/actions/runs/2"
+   }
+  ],
+  "titles": {
+   "18": "feat(report): approved PR view layout"
+  },
+  "now": "2026-12-01T12:30:00Z"
+ }
+}

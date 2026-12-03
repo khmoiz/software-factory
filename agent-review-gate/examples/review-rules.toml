@@ -5,6 +5,16 @@
 default = "S2"
 release_base = "release/*"
 
+# Areas for the PR view table: first matching regex wins, the last one catches the rest.
+[areas]
+"CI and automation" = '^\.github/workflows/'
+"Repo settings" = '^\.github/'
+"Toolchain and deps" = '(^|/)(Cargo\.(toml|lock)|deny\.toml|mise\.toml|rust-toolchain\.toml|pyproject\.toml)$'
+"Product code" = '^src/'
+"Tests" = '^tests/|_test\.|/tests/'
+"Docs" = '\.md$|^docs/'
+"Other" = '.'
+
 [levels.S0]
 name = "docs"
 paths = ["**/*.md", "docs/**"]

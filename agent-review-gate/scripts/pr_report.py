@@ -32,11 +32,10 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 MARKER = "<!-- pr-report -->"
 ROUND_CAP = 3
-TOP_FILES = 15
 GITHUB_BODY_LIMIT = 65000
 
 PR_NUMBER_RE = re.compile(r"[0-9]{1,9}")
@@ -46,14 +45,34 @@ TAG_LINE_RE = r"^\s*{tag}:\s*(.*\S)\s*$"
 FIXED_RE = re.compile(r"fixed in\s+[0-9a-f]{7,40}", re.IGNORECASE)
 BLOCKER_TAG_RE = re.compile(r"^\s*B(\d+)\b")
 LOCATION_RE = re.compile(r"[\w./-]+\.\w+:\d+")
+OVERRIDE_RE = re.compile(r"^\s*Orchestrator: gate override\s+(.*\S)\s*$")
+FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
+TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
+TICKET_RE = re.compile(r"(?i)(?:closes|fixes|resolves|refs)\s+#(\d+)")
+# Checks that never count as CI: the gate itself and the report and label jobs.
+IGNORED_CHECKS = {"review-gate", "report", "label"}
+# Defaults for review-rules.toml: `[areas]` (ordered, first match wins) and `levels.<L>.name`.
+DEFAULT_AREAS = {
+    "CI and automation": r"^\.github/workflows/",
+    "Repo settings": r"^\.github/",
+    "Toolchain and deps": r"(^|/)(Cargo\.(toml|lock)|deny\.toml|mise\.toml|rust-toolchain\.toml|pyproject\.toml)$",
+    "Product code": r"^src/",
+    "Tests": r"^tests/|_test\.|/tests/",
+    "Docs": r"\.md$|^docs/",
+    "Other": r".",
+}
 CONVENTIONAL_RE = re.compile(
     r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"
     r"(\([^()\r\n]+\))?!?: \S"
 )
-OVERRIDE_RE = re.compile(r"^\s*Orchestrator: gate override\s+(.*\S)\s*$")
-CLOSES_RE = re.compile(r"(?i)\b(?:closes|fixes|resolves)\s+#(\d+)")
-FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
-TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
+
+DEFAULT_LEVEL_MEANS = {
+    "S0": "docs only",
+    "S1": "tests or config",
+    "S2": "product code",
+    "S3": "data or format",
+    "S4": "runs commands or CI",
+}
 
 
 class GhError(RuntimeError):
@@ -99,16 +118,45 @@ def gh_list(path, key=None):
 def fetch(repo, pr):
     base = f"repos/{repo}"
     meta = json.loads(gh_api(f"{base}/pulls/{pr}"))
+    titles = {}  # ticket number -> title; None when the lookup fails (the report shows the number only)
+    for n in ticket_numbers(meta.get("body")):
+        try:
+            titles[n] = json.loads(gh_api(f"{base}/issues/{n}"))["title"]
+        except (GhError, KeyError, ValueError):
+            titles[n] = None
     return {
         "meta": meta,
         "comments": gh_list(f"{base}/issues/{pr}/comments"),
         "files": gh_list(f"{base}/pulls/{pr}/files"),
         "commits": gh_list(f"{base}/pulls/{pr}/commits"),
         "checks": gh_list(f"{base}/commits/{meta['head']['sha']}/check-runs", key="check_runs"),
+        "titles": titles,
     }
 
 
 # ---------- parsing (pure, tested) ----------
+
+
+def ticket_numbers(body):
+    """Issue numbers a PR body closes, fixes, resolves or refs, in order, no repeats."""
+    return list(dict.fromkeys(int(n) for n in TICKET_RE.findall(body or "")))
+
+
+def check_key(name):
+    """Caller jobs show as `caller / job`. The job name is the last part."""
+    return name.rsplit(" / ", 1)[-1]
+
+
+def area_table(rules=None):
+    """Ordered (name, regex) pairs from review-rules.toml `[areas]`, else the defaults."""
+    return list((rules or {}).get("areas", DEFAULT_AREAS).items())
+
+
+def level_meaning(rules, level):
+    """`levels.<L>.means` from review-rules.toml, else the default meaning, else the level name."""
+    # Rule names are short codes (`exec`); a reader needs the meaning, so `means` and the defaults win.
+    spec = rules["levels"][level]
+    return spec.get("means") or DEFAULT_LEVEL_MEANS.get(level) or spec.get("name", "")
 
 
 def is_bot(comment):
@@ -153,10 +201,10 @@ def tagged(lines, tag):
 
 
 def quote(text):
-    """Neutralise user text: no mentions, no marker or HTML, no table breaks."""
+    """Neutralise user text: no mentions, no marker or HTML, no table breaks, no fake links or images."""
     text = text.replace("`", "'").replace("@", "@\u200b")
     text = text.replace("<", "&lt;").replace(">", "&gt;").replace("|", "\\|")
-    return text
+    return text.replace("[", "\\[").replace("]", "\\]").replace("!", "\\!")
 
 
 def open_blockers(blockers, later_lines):
@@ -186,8 +234,9 @@ def required_rows(plan, roles):
     return rows
 
 
-def summarise(meta, comments, files, commits, checks, plan=None):
+def summarise(meta, comments, files, commits, checks, plan=None, titles=None, now=None):
     """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result."""
+    checks = [r for r in checks if check_key(r.get("name", "")) not in IGNORED_CHECKS]
     humans = [c for c in comments if not is_bot(c) and MARKER not in (c.get("body") or "")]
     ignored = []  # untrusted verdicts and overrides: listed, never counted
     kept = []
@@ -262,6 +311,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
                 "role": role,
                 "verdict": latest["verdict"],
                 "round": len(history),
+                "trail": [v["verdict"] for v in history],
                 "link": latest["link"],
                 "open": open_list,
                 "changes_asked": latest["verdict"] == "CHANGES",
@@ -285,16 +335,15 @@ def summarise(meta, comments, files, commits, checks, plan=None):
             state = run.get("conclusion") or "unknown"
         check_rows.append({"name": name, "state": state, "link": run.get("html_url", "")})
 
-    bad_titles = [
-        c["commit"]["message"].splitlines()[0]
-        for c in commits
-        if not CONVENTIONAL_RE.match(c["commit"]["message"].splitlines()[0])
-    ]
-
     max_round = max((r["round"] for r in roles), default=0)
     failed = [c for c in check_rows if c["state"] in FAILED_CONCLUSIONS]
     pending = [c for c in check_rows if c["state"] == "pending"]
-    required = required_rows(plan, roles) if plan else []
+    # Without a plan (no rules), every role that spoke counts as required.
+    required = (
+        required_rows(plan, roles)
+        if plan
+        else [{"role": r["role"], "model": None, "status": r["verdict"]} for r in roles]
+    )
     missing = [r for r in required if r["status"] == "missing"]
 
     if max_round > ROUND_CAP:
@@ -310,14 +359,24 @@ def summarise(meta, comments, files, commits, checks, plan=None):
     else:
         status = "Ready"
 
-    closes = CLOSES_RE.search(meta.get("body") or "")
     return {
         "number": meta["number"],
+        "title": meta.get("title", ""),
+        "created_at": meta.get("created_at"),
+        "merged_at": meta.get("merged_at"),
+        "additions": sum(f["additions"] for f in files),
+        "deletions": sum(f["deletions"] for f in files),
+        "changed_files": len(files),
+        "commit_count": len(commits),
+        "now": now or datetime.now(timezone.utc),
+        "tickets": [(n, (titles or {}).get(n)) for n in ticket_numbers(meta.get("body"))],
         "base": meta["base"]["ref"],
         "head": meta["head"]["sha"][:7],
-        "closes": closes.group(1) if closes else None,
         "level": plan["level"] if plan else None,
-        "level_name": plan["name"] if plan else None,
+        "level_name": (plan.get("means") or plan["name"]) if plan else None,
+        "reason": plan.get("reason") if plan else None,
+        "level_of": {p: L for L, ps in plan.get("files", {}).items() for p in ps} if plan else {},
+        "areas": plan.get("areas", area_table()) if plan else area_table(),
         "required": required,
         "status": status,
         "max_round": max_round,
@@ -325,92 +384,182 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         "blockers": blockers_out,
         "followups": followups,
         "ignored": ignored,
+        "bad_titles": [
+            c["commit"]["message"].splitlines()[0]
+            for c in commits
+            if not CONVENTIONAL_RE.match(c["commit"]["message"].splitlines()[0])
+        ],
         "override": override,
         "orchestrator": orchestrator,
         "checks": check_rows,
-        "bad_titles": bad_titles,
-        "files": sorted(files, key=lambda f: (-(f["additions"] + f["deletions"]), f["filename"])),
+        "files": files,
     }
 
 
 # ---------- rendering ----------
 
+MARK = {"PASS": "✅", "CHANGES": "❌"}
+
+
+def rank(level):
+    return int(level[1:])
+
+
+def ago(a, b):
+    m = int((b - a).total_seconds() // 60)
+    return f"{m} min" if m < 120 else f"{m // 60} h" if m < 2880 else f"{m // 1440} days"
+
+
+def area_of(path, areas):
+    return next((name for name, rx in areas if re.search(rx, path)), "Other")
+
+
+def next_action(s):
+    """Icon and one line: what happens next, and who does it."""
+    missing = [r["role"] for r in s["required"] if r["status"] not in ("PASS", "CHANGES")]
+    # A role that asked for changes must look again once its blockers are cleared, so it is due too.
+    stale = [r["role"] for r in s["roles"] if r["stale"] or (r["changes_asked"] and not r["open"])]
+    failing = [c["name"] for c in s["checks"] if c["state"] not in ("success", "neutral", "skipped", "pending")]
+    pending = [c["name"] for c in s["checks"] if c["state"] == "pending"]
+    names = ", ".join(quote(x) for x in missing + stale)
+    if s["merged_at"]:
+        links = {r["link"] for r in s["roles"]}
+        nfu = len({(r, x) for r, x, link in s["followups"] if link in links})
+        tail = f" {nfu} follow-ups to file as tickets (**orchestrator**)." if nfu else " Nothing left to do."
+        return "🟣", f"Merged {s['merged_at'][:10]}.{tail}"
+    if s["override"]:
+        return "🟢", f"Owner override ({quote(s['override']['reason'])}). **Orchestrator** merges."
+    if s["status"] == "Round cap reached":
+        return "🔴", "Round cap reached. **Owner** decides: merge, or split the ticket."
+    if s["blockers"]:
+        n = len(s["blockers"])
+        who = ", ".join(dict.fromkeys(role for role, _, _ in s["blockers"]))
+        return (
+            "🔴",
+            f"**Worker** fixes {n} blocker{'s' * (n != 1)} below, then {who} look{'s' * (who.count(',') == 0)} again.",
+        )
+    if failing:
+        return "🔴", f"**Worker** fixes failing checks: {', '.join(quote(x) for x in failing)}."
+    if pending:
+        waiting = f"Waiting on CI ({', '.join(quote(x) for x in pending)})"
+        return "🟡", waiting + (
+            f", then **orchestrator** runs {len(missing + stale)} reviewers." if missing or stale else "."
+        )
+    if missing or stale or s["status"] == "Waiting on review":
+        return "🟡", f"**Orchestrator** runs reviewers: {names or 'the required roles'}."
+    return "🟢", "All reviewers pass and CI is green. **Orchestrator** merges."
+
+
+def bar(a, dd, mx, width=16):
+    n = max(1, round((a + dd) / mx * width))
+    na = round(n * a / (a + dd)) if a + dd else 0
+    return "`" + "█" * na + "░" * (n - na) + "`"  # code span: monospace, so bar length = line count
+
 
 def render(s):
-    out = [MARKER]
-    extra = []
-    if s["closes"]:
-        extra.append(f"closes #{s['closes']}")
-    extra.append(f"base `{s['base']}`")
-    extra.append(f"head `{s['head']}`")
+    icon, nxt = next_action(s)
+    o = [MARKER, f"## {icon} {nxt}", ""]
+
+    # what changed and why
+    tickets = (
+        " · ".join(f"#{n}" + (f" {quote(t)}" if t and t != s["title"] else "") for n, t in s["tickets"])
+        or "no ticket linked"
+    )
+    merged = bool(s["merged_at"])
+    end = parse_time(s["merged_at"]) if merged else s["now"]
+    o += [
+        f"**{quote(s['title'])}**",
+        "",
+        f"**Why** · {tickets}  ",
+        f"**Size** · {s['changed_files']} files · +{s['additions']} −{s['deletions']} · "
+        f"{s['commit_count']} commit{'s' * (s['commit_count'] != 1)} · "
+        f"{'merged after ' if merged else 'open '}{ago(parse_time(s['created_at']) or end, end)}  ",
+    ]
     if s["level"]:
-        extra.insert(0, f"level {s['level']} {s['level_name']}")
-    out.append(f"**Status: {s['status']}** (PR #{s['number']}, {', '.join(extra)})")
-    if s["bad_titles"]:
-        out.append("")
-        out.append(f"Commit titles not Conventional: {len(s['bad_titles'])}")
-        out.extend(f"- {quote(t)}" for t in s["bad_titles"])
+        risk = f"**Risk** · **{s['level']}** {quote(s['level_name'])}"
+        if s["reason"] and s["reason"].get("file"):
+            risk += f", set by `{quote(s['reason']['file'])}`"
+        o.append(risk)
+    o.append("")
 
-    if s["required"]:
-        out += ["", "**Required roles**", "", "| Role | Model | Status |", "|---|---|---|"]
-        out += [f"| {quote(r['role'])} | {r['model']} | {r['status']} |" for r in s["required"]]
-
-    out += ["", "**Reviewers**", "", "| Role | Latest | Round | Comment |", "|---|---|---|---|"]
-    if s["roles"]:
-        for r in s["roles"]:
-            out.append(f"| {quote(r['role'])} | {r['verdict']} | {r['round']} | [link]({r['link']}) |")
-    else:
-        out.append("| none yet | - | - | - |")
-
-    out += ["", "**Open blockers**", ""]
-    if s["blockers"]:
-        for role, text, link in s["blockers"]:
-            out.append(f"- {quote(role)}: {quote(text)} ([link]({link}))")
-    else:
-        out.append("None.")
-
-    out += ["", "<details>", f"<summary>Follow-ups: {len(s['followups'])}</summary>", ""]
-    out += [f"- {quote(role)}: {quote(text)}" for role, text, _ in s["followups"]] or ["None."]
-    out += ["", "</details>", "", "**CI**", ""]
-    if s["checks"]:
-        out += [f"- `{quote(c['name'])}`: {c['state']}" for c in s["checks"]]
-    else:
-        out.append("No checks reported.")
-
-    files = s["files"]
-    total_add = sum(f["additions"] for f in files)
-    total_del = sum(f["deletions"] for f in files)
-    out += [
+    groups = {}
+    for f in s["files"]:
+        g = groups.setdefault(area_of(f["filename"], s["areas"]), {"a": 0, "d": 0, "f": []})
+        g["a"] += f["additions"]
+        g["d"] += f["deletions"]
+        g["f"].append(f)
+    mx = max((g["a"] + g["d"] for g in groups.values()), default=0) or 1
+    o += ["| Area | Lines | Share | Files |", "|:--|--:|:--|:--|"]
+    for name, g in sorted(groups.items(), key=lambda kv: -(kv[1]["a"] + kv[1]["d"])):
+        names = ", ".join(
+            f"`{quote(f['filename'].rsplit('/', 1)[-1])}`" + ("&nbsp;(new)" if f["status"] == "added" else "")
+            for f in g["f"]
+        )
+        o.append(f"| {quote(name)} | +{g['a']}&nbsp;−{g['d']} | {bar(g['a'], g['d'], mx)} | {names} |")
+    lv = s["level_of"]
+    first = sorted(s["files"], key=lambda f: (-rank(lv.get(f["filename"], "S0")), -(f["additions"] + f["deletions"])))
+    o += [
         "",
-        "<details>",
-        f"<summary>Files: {len(files)} changed, +{total_add} -{total_del}</summary>",
+        "█ added · ░ removed",
         "",
-        "| File | Lines |",
-        "|---|---|",
-    ]
-    for f in files[:TOP_FILES]:
-        out.append(f"| `{quote(f['filename'])}` | +{f['additions']} -{f['deletions']} |")
-    if len(files) > TOP_FILES:
-        out.append(f"| ... {len(files) - TOP_FILES} more files | |")
-    out += [
-        "",
-        "</details>",
-        "",
-        "<details>",
-        f"<summary>Orchestrator decisions: {len(s['orchestrator'])}</summary>",
+        "**Read first** · " + " · ".join(f"`{quote(f['filename'])}` {lv.get(f['filename'], 'S0')}" for f in first[:3]),
         "",
     ]
-    out += [f"- {quote(line)} ([link]({link}))" for line, link in s["orchestrator"]] or ["None."]
-    out += ["", "</details>", ""]
 
-    body = "\n".join(out)
+    # review: one row per required role, rounds with the verdict trail
+    o += ["### Review", "", "| Reviewer | Rounds | Now | Open blocker |", "|:--|:--|:--|:--|"]
+    for req in s["required"]:
+        row = find_role(s["roles"], req["role"])
+        if not row:
+            o.append(f"| {quote(req['role'])} | 0 | ⏳ not run | — |")
+            continue
+        marks = f"{len(row['trail'])}&nbsp;·&nbsp;" + "&nbsp;".join(MARK[v] for v in row["trail"])  # nbsp: no wrap
+        now = "⚠️ re-review" if row["stale"] else MARK[row["verdict"]] + " " + row["verdict"].lower()
+        blocker = "<br>".join(quote(b) for b in row["open"]) or "—"
+        o.append(f"| [{quote(row['role'])}]({row['link']}) | {marks} | {now} | {blocker} |")
+    latest_links = {r["link"] for r in s["roles"]}
+    fu = [(role, text, link) for role, text, link in s["followups"] if link in latest_links]
+    if fu:
+        o += ["", f"<details><summary>{len(fu)} follow-up{'s' * (len(fu) != 1)} (not blocking)</summary>", ""]
+        o += [f"- **{quote(role)}** · {quote(text)} [↗]({link})" for role, text, link in fu]
+        o += ["", "</details>"]
+    o.append("")
+
+    # evidence
+    ok = [c for c in s["checks"] if c["state"] in ("success", "neutral", "skipped")]
+    bad = [c for c in s["checks"] if c not in ok]
+    o += [
+        "### Evidence",
+        "",
+        f"**CI** · {len(ok)} of {len(s['checks'])} checks pass"
+        + (
+            ""
+            if not bad
+            else " · "
+            + " · ".join(f"[{quote(c['name'])}]({c['link']}) {c['state'].replace('pending', 'running')}" for c in bad)
+        ),
+    ]
+    if s["ignored"]:
+        n = len(s["ignored"])
+        o.append(f"  \n**Ignored** · {n} verdict{'s' * (n != 1)} from untrusted authors")
+    if s.get("bad_titles"):
+        o.append(
+            "  \n**Commit titles** · not Conventional Commits: " + " · ".join(f"`{quote(t)}`" for t in s["bad_titles"])
+        )
+    o += [
+        "",
+        f"<sub>head `{s['head']}` · level {s['level'] or '-'} · reviewers from `review-rules.toml` · "
+        "updated on each push and comment</sub>",
+    ]
+
+    body = "\n".join(o)
     if len(body) > GITHUB_BODY_LIMIT:
         body = body[: GITHUB_BODY_LIMIT - 200] + "\n\n_Report cut: too long for one comment._\n"
     return body
 
 
-def build_report(meta, comments, files, commits, checks, plan=None):
-    return render(summarise(meta, comments, files, commits, checks, plan))
+def build_report(meta, comments, files, commits, checks, plan=None, titles=None, now=None):
+    return render(summarise(meta, comments, files, commits, checks, plan, titles, now))
 
 
 # ---------- posting ----------
@@ -471,7 +620,9 @@ def main(argv=None):
         plan = triage.build_result(
             args.pr, data["meta"]["base"]["ref"], triage.changed_paths(data["files"]), triage.load_rules(rules_path)
         )
-        body = build_report(data["meta"], data["comments"], data["files"], data["commits"], data["checks"], plan)
+        body = build_report(
+            data["meta"], data["comments"], data["files"], data["commits"], data["checks"], plan, data["titles"]
+        )
         print(body)
         if args.post:
             action = post(args.repo, args.pr, body, data["comments"])
