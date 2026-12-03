@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import gate  # noqa: E402
 import pr_report  # noqa: E402
 from test_pr_report import check, comment, load  # noqa: E402
+from test_triage import RULES  # noqa: E402
 
 ROLES = ["AI dev", "Security", "Software dev", "Ticket alignment", "UI/UX"]
 PLAN = {
@@ -55,6 +56,7 @@ def gate_run(
     with (
         mock.patch.object(gate.pr_report, "fetch", return_value=data),
         mock.patch.object(gate.pr_report, "gh_list", return_value=statuses),
+        mock.patch.object(gate.pr_report, "gh_api", return_value='{"files": []}'),
         mock.patch.object(gate.triage, "build_result", return_value=PLAN),
         mock.patch.object(gate.triage, "load_rules", return_value={}),
         mock.patch.object(gate.triage, "changed_paths", return_value=[]),
@@ -225,6 +227,27 @@ class PureTests(unittest.TestCase):
     def test_latest_states(self):
         s = [{"id": 1, "context": "a", "state": "pending"}, {"id": 3, "context": "a", "state": "success"}]
         self.assertEqual(gate.latest_states(s), {"a": "success"})
+
+
+class LevelRiseTests(unittest.TestCase):
+    def commits(self):
+        return [
+            {"sha": "a", "commit": {"committer": {"date": "2026-12-03T08:00:00Z"}}},
+            {"sha": "b", "commit": {"committer": {"date": "2026-12-03T09:00:00Z"}}},
+        ]
+
+    def summary(self):
+        return {"roles": [{"role": "Security", "verdict": "PASS", "stale": False, "at": "2026-12-03T08:30:00Z"}]}
+
+    def test_push_after_pass_that_raises_level_expires_it(self):
+        s = self.summary()
+        gate.mark_level_rise(s, self.commits(), {"a": ["README.md"], "b": ["src/actions.rs"]}, RULES)
+        self.assertTrue(s["roles"][0]["stale"])
+
+    def test_push_after_pass_at_same_level_keeps_it(self):
+        s = self.summary()
+        gate.mark_level_rise(s, self.commits(), {"a": ["src/actions.rs"], "b": ["README.md"]}, RULES)
+        self.assertFalse(s["roles"][0]["stale"])
 
 
 if __name__ == "__main__":

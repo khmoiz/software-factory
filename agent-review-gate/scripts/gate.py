@@ -44,6 +44,27 @@ def latest_states(statuses):
     return {ctx: s.get("state", "") for ctx, s in latest.items()}
 
 
+def level_rose(rules, before, after):
+    """Pure: True when files pushed after a PASS triage higher than the files the PASS saw."""
+    if not after:
+        return False
+    return triage.rank(triage.triage(after, rules)["level"]) > triage.rank(triage.triage(before, rules)["level"])
+
+
+def mark_level_rise(summary, commits, commit_files, rules):
+    """A PASS-only role keeps its PASS across pushes unless a push after it raises the level (#78 item 2)."""
+    for role in summary["roles"]:
+        at = pr_report.parse_time(role.get("at"))
+        if role["verdict"] != "PASS" or role["stale"] or not at:
+            continue
+        before, after = set(), set()
+        for c in commits:
+            when = pr_report.parse_time(((c.get("commit") or {}).get("committer") or {}).get("date"))
+            (after if when and when > at else before).update(commit_files.get(c.get("sha"), ()))
+        if level_rose(rules, sorted(before), sorted(after)):
+            role["stale"] = True
+
+
 def unmet(summary, statuses, require):
     """Pure: return one line per unmet condition."""
     lines = []
@@ -52,7 +73,7 @@ def unmet(summary, statuses, require):
         rounds = (pr_report.find_role(summary["roles"], role) or {}).get("round", 0)
         if row["status"] == "PASS":
             if (pr_report.find_role(summary["roles"], role) or {}).get("stale"):
-                lines.append(f"role {role}: PASS before last push")
+                lines.append(f"role {role}: PASS before last push (fix asked, or level rose)")
             continue
         if row["status"] == "CHANGES" and rounds >= pr_report.ROUND_CAP:
             lines.append(f"role {role}: {ROUND_CAP_TEXT}")
@@ -89,12 +110,25 @@ def main(argv=None):
     try:
         data = pr_report.fetch(args.repo, args.pr)
         head = data["meta"]["head"]["sha"]
-        plan = triage.build_result(
-            args.pr, data["meta"]["base"]["ref"], triage.changed_paths(data["files"]), triage.load_rules(rules_path)
-        )
+        rules = triage.load_rules(rules_path)
+        plan = triage.build_result(args.pr, data["meta"]["base"]["ref"], triage.changed_paths(data["files"]), rules)
         summary = pr_report.summarise(
             data["meta"], data["comments"], data["files"], data["commits"], data["checks"], plan
         )
+        last = pr_report.last_push(data["commits"])
+        if last and any(
+            r["verdict"] == "PASS" and not r["stale"] and (pr_report.parse_time(r.get("at")) or last) < last
+            for r in summary["roles"]
+        ):
+            commit_files = {
+                c["sha"]: [
+                    f["filename"]
+                    for f in json.loads(pr_report.gh_api(f"repos/{args.repo}/commits/{c['sha']}")).get("files", [])
+                ]
+                for c in data["commits"]
+                if c.get("sha")
+            }
+            mark_level_rise(summary, data["commits"], commit_files, rules)
         statuses = latest_states(pr_report.gh_list(f"repos/{args.repo}/commits/{head}/statuses"))
     except (pr_report.GhError, ValueError) as exc:
         print(str(exc), file=sys.stderr)

@@ -248,7 +248,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
             later = [ln for idx, ln in worker_lines if idx > latest["index"]]
             open_list = open_blockers(latest["blockers"], later)
         # A role that once asked for CHANGES needs a PASS after the last push; PASS-only roles keep theirs.
-        # shortcut: a level rise after a PASS is not detected, upgrade by storing the level per verdict.
+        # gate.py also expires a PASS-only role when a later push raises the triage level.
         passed_at = parse_time(latest.get("created_at"))
         stale = bool(
             latest["verdict"] == "PASS"
@@ -266,6 +266,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
                 "open": open_list,
                 "changes_asked": latest["verdict"] == "CHANGES",
                 "stale": stale,
+                "at": latest.get("created_at"),
             }
         )
         blockers_out.extend((role, text, latest["link"]) for text in open_list)
