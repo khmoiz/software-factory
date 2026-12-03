@@ -120,11 +120,18 @@ def parse_pushed(lines):
     return out
 
 
-def base_for(remote, remote_ref, remote_sha):
-    """Diff base for a push: the remote branch, or remote main when the branch is new."""
-    if ZERO_SHA.fullmatch(remote_sha):
-        return f"{remote}/main"
-    return f"{remote}/{remote_ref.removeprefix('refs/heads/')}"
+def default_branch(remote):
+    try:
+        return git("symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD").strip()
+    except HookError:
+        return f"{remote}/main"  # shortcut: origin/HEAD unset, assume main; upgrade to ls-remote --symref if this bites
+
+
+def diff_base(remote, local_sha, remote_sha):
+    """Diff base for one pushed ref: the remote sha git passes on stdin; for a new branch, the merge-base with the default branch."""
+    if not ZERO_SHA.fullmatch(remote_sha):
+        return remote_sha
+    return git("merge-base", default_branch(remote), local_sha).strip()
 
 
 def triage_level(base, triage_path):
@@ -237,8 +244,8 @@ def main(argv=None):
                 return 0
             files = set()
             levels = []
-            for local_sha, remote_ref, remote_sha in pushes:
-                base = base_for(args.remote, remote_ref, remote_sha)
+            for local_sha, _, remote_sha in pushes:
+                base = diff_base(args.remote, local_sha, remote_sha)
                 files.update(git("diff", "--name-only", "--no-renames", f"{base}...{local_sha}").splitlines())
                 if os.path.isfile(RULES):
                     levels.append(triage_level(base, os.path.join(root, args.triage)))

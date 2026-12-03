@@ -80,9 +80,24 @@ class RunTests(unittest.TestCase):
         lines = [f"refs/heads/a {'a' * 40} refs/heads/a {z}", f"(delete) {z} refs/heads/b {'b' * 40}"]
         self.assertEqual(rc.parse_pushed(lines), [("a" * 40, "refs/heads/a", z)])
 
-    def test_base_for_new_branch_is_remote_main(self):
-        self.assertEqual(rc.base_for("origin", "refs/heads/feat/x", "0" * 40), "origin/main")
-        self.assertEqual(rc.base_for("origin", "refs/heads/feat/x", "c" * 40), "origin/feat/x")
+    def test_diff_base_uses_remote_sha_from_stdin(self):
+        with mock.patch.object(rc, "git", side_effect=AssertionError("no git call")):
+            self.assertEqual(rc.diff_base("origin", "b" * 40, "c" * 40), "c" * 40)
+
+    def test_diff_base_new_branch_is_merge_base_with_default(self):
+        calls = []
+
+        def fake(*args):
+            calls.append(args)
+            return "origin/main\n" if args[0] == "symbolic-ref" else "mb1234\n"
+
+        with mock.patch.object(rc, "git", side_effect=fake):
+            self.assertEqual(rc.diff_base("origin", "b" * 40, "0" * 40), "mb1234")
+        self.assertEqual(calls[1], ("merge-base", "origin/main", "b" * 40))
+
+    def test_default_branch_falls_back_to_main(self):
+        with mock.patch.object(rc, "git", side_effect=rc.HookError("no origin/HEAD")):
+            self.assertEqual(rc.default_branch("origin"), "origin/main")
 
 
 SHA = "a" * 40
