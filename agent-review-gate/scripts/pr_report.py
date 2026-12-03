@@ -15,6 +15,8 @@ Parsing rules (heuristics, documented so reviewers can check them):
 - A reviewer verdict is a comment whose first non-empty line is
   `<Role>: PASS` or `<Role>: CHANGES`. Bot comments and any comment that
   contains the marker are not parsed.
+- Only comments whose `author_association` is OWNER, MEMBER or COLLABORATOR count.
+  Other verdicts and overrides are listed as `ignored` and never counted.
 - `B:` lines of a CHANGES verdict are blockers, numbered 1..n in order.
   Blocker i is cleared by a later worker line that starts with `B<i>` and
   contains `fixed in`, or that names the blocker's `file:line` and contains
@@ -30,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime
 
 MARKER = "<!-- pr-report -->"
 ROUND_CAP = 3
@@ -47,8 +50,10 @@ CONVENTIONAL_RE = re.compile(
     r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"
     r"(\([^()\r\n]+\))?!?: \S"
 )
+OVERRIDE_RE = re.compile(r"^\s*Orchestrator: gate override\s+(.*\S)\s*$")
 CLOSES_RE = re.compile(r"(?i)\b(?:closes|fixes|resolves)\s+#(\d+)")
 FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
+TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 
 class GhError(RuntimeError):
@@ -111,6 +116,32 @@ def is_bot(comment):
     return user.get("type") == "Bot" or user.get("login", "").endswith("[bot]")
 
 
+def trusted(comment):
+    return comment.get("author_association") in TRUSTED_ASSOCIATIONS
+
+
+def parse_time(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+
+
+def last_push(commits):
+    """Committer date of the head commit (the newest push), or None."""
+    if not commits:
+        return None
+    return parse_time(((commits[-1].get("commit") or {}).get("committer") or {}).get("date"))
+
+
+# Reviewer comments use the display name from the reviewer brief; rules use the short role key.
+# shortcut: fixed alias table, move it into review-rules.toml when a repo needs its own names.
+ROLE_ALIASES = {"alignment": ("ticket alignment",)}
+
+
+def find_role(roles, name):
+    """Exact, case-insensitive role match (`Not Security` is not `Security`), plus the known aliases."""
+    names = {name.casefold(), *ROLE_ALIASES.get(name.casefold(), ())}
+    return next((r for r in roles if r["role"].casefold() in names), None)
+
+
 def tagged(lines, tag):
     rx = re.compile(TAG_LINE_RE.format(tag=re.escape(tag)))
     out = []
@@ -150,7 +181,7 @@ def required_rows(plan, roles):
     """One row per required role: the model, and PASS / CHANGES / missing from its latest verdict."""
     rows = []
     for role in plan["reviewers"]:
-        found = next((r for r in roles if role.casefold() in r["role"].casefold()), None)
+        found = find_role(roles, role)
         rows.append({"role": role, "model": plan["models"][role], "status": found["verdict"] if found else "missing"})
     return rows
 
@@ -158,13 +189,28 @@ def required_rows(plan, roles):
 def summarise(meta, comments, files, commits, checks, plan=None):
     """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result."""
     humans = [c for c in comments if not is_bot(c) and MARKER not in (c.get("body") or "")]
+    ignored = []  # untrusted verdicts and overrides: listed, never counted
+    kept = []
+    for c in humans:
+        if trusted(c):
+            kept.append(c)
+            continue
+        lines = (c.get("body") or "").splitlines()
+        first = next((ln for ln in lines if ln.strip()), "")
+        kinds = (["verdict"] if VERDICT_RE.match(first) else []) + (
+            ["override"] if any(OVERRIDE_RE.match(ln) for ln in lines) else []
+        )
+        login = (c.get("user") or {}).get("login", "")
+        association = c.get("author_association") or "none"
+        ignored.extend({"kind": k, "login": login, "association": association} for k in kinds)
 
     verdicts = {}  # role -> list of verdict dicts, oldest first
+    override = None  # latest trusted `Orchestrator: gate override <reason>`
     worker_lines = []  # (index, line) for every non-verdict comment
     orchestrator = []  # (line, link)
     followups = []  # (role, text, link)
 
-    for idx, c in enumerate(humans):
+    for idx, c in enumerate(kept):
         lines = (c.get("body") or "").splitlines()
         link = c.get("html_url", "")
         first = next((ln for ln in lines if ln.strip()), "")
@@ -178,15 +224,22 @@ def summarise(meta, comments, files, commits, checks, plan=None):
                     "verdict": verdict,
                     "blockers": tagged(lines, "B"),
                     "link": link,
+                    "created_at": c.get("created_at"),
                 }
             )
             followups.extend((role, t, link) for t in notes)
         else:
             worker_lines.extend((idx, ln.strip()) for ln in lines)
         orchestrator.extend((ln.strip(), link) for ln in lines if ln.strip().startswith("Orchestrator:"))
+        for ln in lines:
+            m = OVERRIDE_RE.match(ln)
+            if m:
+                login = (c.get("user") or {}).get("login", "")
+                override = {"login": login, "reason": m.group(1), "link": link}
 
     roles = []
     blockers_out = []
+    pushed = last_push(commits)
     for role in sorted(verdicts):
         history = verdicts[role]
         latest = history[-1]
@@ -194,6 +247,16 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         if latest["verdict"] == "CHANGES":
             later = [ln for idx, ln in worker_lines if idx > latest["index"]]
             open_list = open_blockers(latest["blockers"], later)
+        # A role that once asked for CHANGES needs a PASS after the last push; PASS-only roles keep theirs.
+        # gate.py also expires a PASS-only role when a later push raises the triage level.
+        passed_at = parse_time(latest.get("created_at"))
+        stale = bool(
+            latest["verdict"] == "PASS"
+            and any(v["verdict"] == "CHANGES" for v in history)
+            and pushed
+            and passed_at
+            and passed_at < pushed
+        )
         roles.append(
             {
                 "role": role,
@@ -202,6 +265,8 @@ def summarise(meta, comments, files, commits, checks, plan=None):
                 "link": latest["link"],
                 "open": open_list,
                 "changes_asked": latest["verdict"] == "CHANGES",
+                "stale": stale,
+                "at": latest.get("created_at"),
             }
         )
         blockers_out.extend((role, text, latest["link"]) for text in open_list)
@@ -240,7 +305,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         status = "Waiting on CI"
     elif not roles or missing:
         status = "Waiting on review"
-    elif any(r["changes_asked"] for r in roles):
+    elif any(r["changes_asked"] or r["stale"] for r in roles):
         status = "Waiting on re-review"
     else:
         status = "Ready"
@@ -259,6 +324,8 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         "roles": roles,
         "blockers": blockers_out,
         "followups": followups,
+        "ignored": ignored,
+        "override": override,
         "orchestrator": orchestrator,
         "checks": check_rows,
         "bad_titles": bad_titles,

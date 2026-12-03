@@ -1,0 +1,254 @@
+"""Tests for agent-review-gate/scripts/gate.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
+
+import contextlib
+import io
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+
+import gate  # noqa: E402
+import pr_report  # noqa: E402
+from test_pr_report import check, comment, load  # noqa: E402
+from test_triage import RULES  # noqa: E402
+
+ROLES = ["AI dev", "Security", "Software dev", "Ticket alignment", "UI/UX"]
+PLAN = {
+    "pr": 41,
+    "base": "dev",
+    "level": "S3",
+    "name": "data",
+    "reviewers": ROLES,
+    "models": {r: "opus" for r in ROLES},
+}
+
+
+def pr41(extra_comments=(), extra_checks=()):
+    return {
+        "meta": load("pr41_meta.json"),
+        "comments": load("pr41_comments.json") + list(extra_comments),
+        "files": load("pr41_files.json"),
+        "commits": load("pr41_commits.json"),
+        "checks": load("pr41_checks.json") + list(extra_checks),
+    }
+
+
+def pushed(data, when):
+    """Make the head commit's committer date `when` (the last push)."""
+    data["commits"] = [{"commit": {"message": "fix(gate): push", "committer": {"date": when}}}]
+    return data
+
+
+def timed(cid, body, when, login="reviewer"):
+    c = comment(cid, body, login=login)
+    c["created_at"] = when
+    return c
+
+
+def gate_run(
+    data, statuses, argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks")
+):
+    out = io.StringIO()
+    with (
+        mock.patch.object(gate.pr_report, "fetch", return_value=data),
+        mock.patch.object(gate.pr_report, "gh_list", return_value=statuses),
+        mock.patch.object(gate.pr_report, "gh_api", return_value='{"files": []}'),
+        mock.patch.object(gate.triage, "build_result", return_value=PLAN),
+        mock.patch.object(gate.triage, "load_rules", return_value={}),
+        mock.patch.object(gate.triage, "changed_paths", return_value=[]),
+        mock.patch.object(gate.os.path, "isfile", return_value=True),
+        contextlib.redirect_stdout(out),
+    ):
+        rc = gate.main(list(argv))
+    return rc, out.getvalue()
+
+
+OK_STATUS = [{"id": 1, "context": "local/checks", "state": "success"}]
+
+
+class GateMainTests(unittest.TestCase):
+    def test_all_pass_exits_zero(self):
+        rc, out = gate_run(pr41(), OK_STATUS)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("review gate: pass", out)
+
+    def test_one_changes_prints_role_line(self):
+        extra = [comment(900, "Security: CHANGES\nB: src/a.rs:1 bad name.")]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: CHANGES", out)
+        self.assertEqual(len(out.strip().splitlines()), 1)
+
+    def test_failing_check_exits_one(self):
+        rc, out = gate_run(pr41(extra_checks=[check(999, "lint", conclusion="failure")]), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("check lint: failure", out)
+
+    def test_own_gate_and_report_checks_are_ignored(self):
+        extra = [
+            check(998, "review-gate", conclusion="failure"),
+            check(997, "gate / review-gate", conclusion="failure"),
+            check(996, "report", conclusion="failure"),
+        ]
+        rc, out = gate_run(pr41(extra_checks=extra), OK_STATUS)
+        self.assertEqual(rc, 0, out)
+
+    def test_untrusted_verdicts_are_ignored_and_listed(self):
+        extra = [
+            comment(900, "Security: CHANGES\nB: a.rs:1 bad", login="stranger", association="NONE"),
+            comment(901, "Security: CHANGES\nB: a.rs:1 bad", login="dev2", association="CONTRIBUTOR"),
+        ]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ignored verdict from stranger (NONE)", out)
+        self.assertIn("ignored verdict from dev2 (CONTRIBUTOR)", out)
+
+    def test_untrusted_pass_does_not_clear_owner_changes(self):
+        extra = [
+            comment(900, "Security: CHANGES\nB: a.rs:1 bad"),
+            comment(901, "Security: PASS", login="stranger", association="NONE"),
+        ]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: CHANGES", out)
+
+    def test_untrusted_fixed_in_does_not_clear_blocker(self):
+        extra = [
+            comment(900, "Security: CHANGES\nB: a.rs:1 bad"),
+            comment(901, "B1 (a.rs:1): fixed in abc1234", login="stranger", association="NONE"),
+        ]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: CHANGES", out)
+
+    def test_owner_override_passes(self):
+        extra = [comment(900, "Orchestrator: gate override Security finding is accepted for this doc fix")]
+        rc, out = gate_run(pr41(extra + [comment(901, "Security: CHANGES\nB: a.rs:1 bad")]), OK_STATUS)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("override by reviewer: Security finding is accepted for this doc fix", out)
+
+    def test_override_in_json(self):
+        extra = [comment(900, "Orchestrator: gate override accepted risk")]
+        rc, out = gate_run(
+            pr41(extra + [comment(901, "Security: CHANGES\nB: a.rs:1 bad")]),
+            OK_STATUS,
+            argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks", "--json"),
+        )
+        data = json.loads(out)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["override"]["reason"], "accepted risk")
+        self.assertEqual(data["override"]["login"], "reviewer")
+
+    def test_untrusted_override_is_ignored(self):
+        extra = [
+            comment(900, "Orchestrator: gate override accepted risk", login="stranger", association="NONE"),
+            comment(901, "Security: CHANGES\nB: a.rs:1 bad"),
+        ]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("ignored override from stranger (NONE)", out)
+        self.assertNotIn("override by", out)
+
+    def test_missing_local_checks_exits_one(self):
+        rc, out = gate_run(pr41(), [])
+        self.assertEqual(rc, 1)
+        self.assertIn("status local/checks: missing", out)
+
+    def test_changes_role_with_pass_before_last_push_fails(self):
+        rc, out = gate_run(pushed(pr41(), "2026-12-03T08:00:00Z"), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role AI dev: PASS before last push", out)
+        self.assertIn("role UI/UX: PASS before last push", out)
+        self.assertNotIn("Security", out)
+
+    def test_pass_only_role_kept_across_fix_push(self):
+        # Security and Software dev only ever said PASS: they keep it. AI dev and UI/UX re-pass after the push.
+        extra = [timed(900, "AI dev: PASS", "2026-12-03T08:30:00Z"), timed(901, "UI/UX: PASS", "2026-12-03T08:31:00Z")]
+        rc, out = gate_run(pushed(pr41(extra), "2026-12-03T08:00:00Z"), OK_STATUS)
+        self.assertEqual(rc, 0, out)
+
+    def test_status_not_success_exits_one(self):
+        rc, out = gate_run(pr41(), [{"id": 1, "context": "local/checks", "state": "failure"}])
+        self.assertEqual(rc, 1)
+        self.assertIn("status local/checks: failure", out)
+
+    def test_newest_status_wins(self):
+        old_fail = {"id": 1, "context": "local/checks", "state": "failure"}
+        new_ok = {"id": 2, "context": "local/checks", "state": "success"}
+        rc, _ = gate_run(pr41(), [new_ok, old_fail])
+        self.assertEqual(rc, 0)
+
+    def test_round_cap_line(self):
+        extra = [comment(900 + i, "Security: CHANGES\nB: a.rs:1 x") for i in range(3)]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: round cap: orchestrator decides", out)
+
+    def test_json_output(self):
+        rc, out = gate_run(
+            pr41(),
+            [],
+            argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks", "--json"),
+        )
+        data = json.loads(out)
+        self.assertEqual(rc, 1)
+        self.assertFalse(data["pass"])
+        self.assertEqual(data["unmet"], ["status local/checks: missing"])
+
+    def test_bad_pr_number_is_rejected(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            gate.main(["4x", "--repo", "khmoiz/loopview", "--rules", "r.toml"])
+
+    def test_api_error_exits_one(self):
+        with (
+            mock.patch.object(gate.pr_report, "fetch", side_effect=pr_report.GhError("boom")),
+            mock.patch.object(gate.os.path, "isfile", return_value=True),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(gate.main(["41", "--repo", "khmoiz/loopview", "--rules", "r.toml"]), 1)
+
+
+class PureTests(unittest.TestCase):
+    def test_check_key(self):
+        self.assertEqual(gate.check_key("gate / review-gate"), "review-gate")
+        self.assertEqual(gate.check_key("check (ubuntu-latest)"), "check (ubuntu-latest)")
+
+    def test_role_match_is_exact(self):
+        plan = {"reviewers": ["Security"], "models": {"Security": "opus"}}
+        roles = [{"role": "Not Security", "verdict": "PASS"}]
+        rows = pr_report.required_rows(plan, roles)
+        self.assertEqual(rows[0]["status"], "missing")
+        self.assertEqual(pr_report.required_rows(plan, [{"role": "security", "verdict": "PASS"}])[0]["status"], "PASS")
+
+    def test_latest_states(self):
+        s = [{"id": 1, "context": "a", "state": "pending"}, {"id": 3, "context": "a", "state": "success"}]
+        self.assertEqual(gate.latest_states(s), {"a": "success"})
+
+
+class LevelRiseTests(unittest.TestCase):
+    def commits(self):
+        return [
+            {"sha": "a", "commit": {"committer": {"date": "2026-12-03T08:00:00Z"}}},
+            {"sha": "b", "commit": {"committer": {"date": "2026-12-03T09:00:00Z"}}},
+        ]
+
+    def summary(self):
+        return {"roles": [{"role": "Security", "verdict": "PASS", "stale": False, "at": "2026-12-03T08:30:00Z"}]}
+
+    def test_push_after_pass_that_raises_level_expires_it(self):
+        s = self.summary()
+        gate.mark_level_rise(s, self.commits(), {"a": ["README.md"], "b": ["src/actions.rs"]}, RULES)
+        self.assertTrue(s["roles"][0]["stale"])
+
+    def test_push_after_pass_at_same_level_keeps_it(self):
+        s = self.summary()
+        gate.mark_level_rise(s, self.commits(), {"a": ["src/actions.rs"], "b": ["README.md"]}, RULES)
+        self.assertFalse(s["roles"][0]["stale"])
+
+
+if __name__ == "__main__":
+    unittest.main()

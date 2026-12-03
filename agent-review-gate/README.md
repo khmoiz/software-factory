@@ -19,6 +19,18 @@ Review tooling for pull requests: severity triage, a sticky PR status report, an
 3. Pin the gate. Set `ref:` in each workflow to a release tag (the examples use `v0.2.0`) or, better, its full commit sha.
 4. A pin change is a reviewed PR.
 
+## Review gate
+
+`agent-review-gate/scripts/gate.py` decides if one PR may merge. It reads GitHub data only.
+
+- Exit 0 only when every required role's latest verdict is PASS. Every other check on the head sha must be success, neutral or skipped. Each `--require-status` context must be `success`.
+- The gate ignores its own `review-gate` check and the `report` and `label` jobs.
+- Otherwise it exits 1 and prints one line per unmet condition. A role at round 3 with CHANGES prints `round cap: orchestrator decides`.
+- The reusable workflow is `.github/workflows/reusable-review-gate.yml`. The rules come from the PR base sha. The code comes from the pinned factory sha.
+- The orchestrator merges only with: `python3 gate.py <pr> --repo OWNER/NAME --rules .github/review-rules.toml --require-status local/checks && gh pr merge <pr>`.
+
+Run the gate by hand: `python3 agent-review-gate/scripts/gate.py 12 --repo OWNER/NAME --rules .github/review-rules.toml --json`.
+
 ## Trust model
 
 - Scripts come from the pinned gate tag, never from the PR.

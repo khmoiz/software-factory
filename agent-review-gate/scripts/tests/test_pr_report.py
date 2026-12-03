@@ -24,11 +24,12 @@ def meta(number=1, body="Closes #5", sha="abcdef1234567"):
     return {"number": number, "body": body, "base": {"ref": "dev"}, "head": {"sha": sha}}
 
 
-def comment(cid, body, login="reviewer", kind="User"):
+def comment(cid, body, login="reviewer", kind="User", association="OWNER"):
     return {
         "id": cid,
         "body": body,
         "user": {"login": login, "type": kind},
+        "author_association": association,
         "html_url": f"https://example.test/c/{cid}",
         "created_at": "2026-01-01T00:00:00Z",
     }
@@ -175,7 +176,7 @@ class RequiredRolesTests(unittest.TestCase):
     def test_all_required_roles_pass_is_ready(self):
         c = [
             comment(i, f"{role}: PASS")
-            for i, role in enumerate(("UI/UX", "Software dev", "Ticket alignment", "AI dev", "Security"), 1)
+            for i, role in enumerate(("UI/UX", "Software dev", "alignment", "AI dev", "Security"), 1)
         ]
         text = pr_report.build_report(
             meta(), c, [], [{"sha": "a", "commit": {"message": "feat(x): y"}}], [], self.plan()
@@ -232,6 +233,13 @@ class SafetyTests(unittest.TestCase):
         self.assertIsInstance(args[0], list)
         self.assertFalse(kwargs.get("shell", False))
         self.assertEqual(args[0][0], "gh")
+
+
+class RoleAliasTest(unittest.TestCase):
+    def test_ticket_alignment_counts_as_alignment(self):
+        roles = [{"role": "Ticket alignment", "status": "PASS"}]
+        self.assertEqual(pr_report.find_role(roles, "alignment"), roles[0])
+        self.assertIsNone(pr_report.find_role([{"role": "Not alignment", "status": "PASS"}], "alignment"))
 
 
 if __name__ == "__main__":
