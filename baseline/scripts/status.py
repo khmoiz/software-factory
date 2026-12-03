@@ -12,7 +12,7 @@ BASE = Path(__file__).resolve().parent.parent  # the baseline/ folder
 BRANCH = "main"
 DRIFT_WORKFLOW = "drift.yml"
 NA = "n/a"
-HEADER = ["repo", "protected", "required checks", "dependabot", "code-scan", "secret-scan", "drift"]
+HEADER = ["repo", "baseline", "protected", "required checks", "dependabot", "code-scan", "secret-scan", "drift"]
 
 
 class GhError(Exception):
@@ -70,10 +70,11 @@ def drift_result(repo):
     return runs[0].get("conclusion") or runs[0].get("status") or NA
 
 
-def status_row(repo):
+def status_row(repo, baseline):
     prot, checks = protection(repo)
     return [
         repo,
+        baseline or "-",
         prot,
         checks,
         alert_count(repo, "dependabot/alerts"),
@@ -83,8 +84,8 @@ def status_row(repo):
     ]
 
 
-def load_repos(path=BASE / "projects.toml"):
-    return [p["repo"] for p in tomllib.loads(path.read_text())["project"]]
+def load_projects(path=BASE / "projects.toml"):
+    return tomllib.loads(path.read_text())["project"]
 
 
 def render(rows):
@@ -98,7 +99,7 @@ def rows_line(cells, widths):
 
 
 def main():
-    rows = [status_row(repo) for repo in load_repos()]
+    rows = [status_row(p["repo"], p["baseline"]) for p in load_projects()]
     print(render(rows))
 
 

@@ -38,8 +38,11 @@ class StatusRowTest(unittest.TestCase):
             "run list": gh_reply('[{"conclusion": "success", "status": "completed"}]'),
         }
         with mock.patch.object(status.subprocess, "run", side_effect=fake_gh(routes)):
-            row = status.status_row("khmoiz/job-hunter")
-        self.assertEqual(row, ["khmoiz/job-hunter", "y", "secrets / gitleaks,drift", "2", "0", "1", "success"])
+            row = status.status_row("khmoiz/job-hunter", "none yet")
+        self.assertEqual(
+            row,
+            ["khmoiz/job-hunter", "none yet", "y", "secrets / gitleaks,drift", "2", "0", "1", "success"],
+        )
 
     def test_unprotected_branch_is_n(self):
         routes = {
@@ -62,8 +65,8 @@ class StatusRowTest(unittest.TestCase):
             "run list": missing,
         }
         with mock.patch.object(status.subprocess, "run", side_effect=fake_gh(routes)):
-            row = status.status_row("khmoiz/job-hunter")
-        self.assertEqual(row, ["khmoiz/job-hunter", "n/a", "n/a", "n/a", "n/a", "n/a", "n/a"])
+            row = status.status_row("khmoiz/job-hunter", "self")
+        self.assertEqual(row, ["khmoiz/job-hunter", "self", "n/a", "n/a", "n/a", "n/a", "n/a", "n/a"])
 
     def test_alert_counts_sum_across_pages(self):
         routes = {"dependabot/alerts": gh_reply("100\n3\n")}
@@ -76,18 +79,24 @@ class StatusRowTest(unittest.TestCase):
 
 
 class RegistryTest(unittest.TestCase):
-    def test_projects_file_lists_the_three_repos(self):
+    def test_projects_file_lists_the_three_repos_with_baselines(self):
+        projects = {p["repo"]: p["baseline"] for p in status.load_projects()}
         self.assertEqual(
-            status.load_repos(),
-            ["khmoiz/loopview", "khmoiz/software-factory", "khmoiz/job-hunter"],
+            projects,
+            {
+                "khmoiz/loopview": "none yet",
+                "khmoiz/software-factory": "self",
+                "khmoiz/job-hunter": "none yet",
+            },
         )
 
     def test_render_aligns_columns(self):
-        text = status.render([["a/b", "y", "x", "0", "0", "0", "success"]])
+        text = status.render([["a/b", "v1", "y", "x", "0", "0", "0", "success"]])
         lines = text.splitlines()
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[0].startswith("repo"))
         self.assertEqual(lines[0].index("protected"), lines[1].index("y"))
+        self.assertEqual(lines[0].index("baseline"), lines[1].index("v1"))
 
 
 if __name__ == "__main__":
