@@ -23,15 +23,10 @@ import sys
 
 import pr_report
 import triage
+from pr_report import IGNORED_CHECKS, check_key
 
-IGNORED_CHECKS = {"review-gate", "report", "label"}
 PASSING = {"success", "neutral", "skipped"}
 ROUND_CAP_TEXT = "round cap: orchestrator decides"
-
-
-def check_key(name):
-    """Caller jobs show as `caller / job`. The job name is the last part."""
-    return name.rsplit(" / ", 1)[-1]
 
 
 def latest_states(statuses):

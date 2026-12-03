@@ -42,11 +42,15 @@ def validate_rules(data):
     for name, spec in levels.items():
         if not LEVEL_RE.fullmatch(name):
             raise ValueError(f"bad level name: {name}")
-        for key in ("name", "paths", "reviewers", "qa", "models"):
+        for key in ("paths", "reviewers", "qa", "models"):
             if key not in spec:
                 raise ValueError(f"level {name} lacks {key}")
         if set(spec["models"]) != set(spec["reviewers"]):
             raise ValueError(f"level {name}: models must name exactly the reviewers")
+    for area, rx in data.get("areas", {}).items():
+        if not isinstance(rx, str):
+            raise ValueError(f"area {area}: pattern must be a string")
+        re.compile(rx)
     return data
 
 
@@ -117,7 +121,7 @@ def triage(files, rules, base=None):
     matched_levels = [
         {
             "level": name,
-            "name": levels[name]["name"],
+            "name": pr_report.level_meaning(rules, name),
             "reviewers": levels[name]["reviewers"],
             "qa": levels[name]["qa"],
             "models": levels[name]["models"],
@@ -127,7 +131,7 @@ def triage(files, rules, base=None):
     ]
     return {
         "level": level,
-        "name": spec["name"],
+        "name": pr_report.level_meaning(rules, level),
         "reason": reason,
         "files": {k: sorted(v) for k, v in sorted(by_level.items()) if v},
         "matched_levels": matched_levels,
@@ -139,7 +143,7 @@ def triage(files, rules, base=None):
 
 def build_result(pr, base, files, rules):
     """Triage result plus the PR number and base ref (None for --base runs)."""
-    return {"pr": pr, "base": base, **triage(files, rules, base)}
+    return {"pr": pr, "base": base, "areas": pr_report.area_table(rules), **triage(files, rules, base)}
 
 
 def render(result):
