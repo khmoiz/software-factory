@@ -23,13 +23,16 @@ The reusable workflows live in `.github/workflows/reusable-*.yml`. GitHub calls 
 - `reusable-dependency-review.yml`: fails a pull request that adds a high severity advisory.
 - `reusable-scorecard.yml`: OpenSSF Scorecard. Uploads SARIF to the Security tab.
 - `reusable-drift.yml`: installs the mise tools, runs actionlint, fails on any action without a sha pin, and runs `check_versions.py`.
+- `reusable-review-gate.yml`: runs `agent-review-gate/scripts/gate.py` on one PR. The caller template is `workflows/review-gate.yml`. A private repo gets `require_status: "local/checks"` from `adopt.py`.
+
+The merge rule is `gate.py <pr> ... && gh pr merge`. Private repos on the free plan have no branch protection, so the orchestrator checks the gate before it merges.
 
 ## Languages
 
 `adopt.py owner/repo --lang rust,python` picks the language files. The values are `rust` and `python`.
 An empty `--lang` copies no language files. Any other value stops the script with exit code 2.
 
-The dry run lists the files that a real run would add. A file that already exists in the target repo is skipped at run time, so the dry run can list more files than a real run adds.
+The dry run lists the files that a real run would add. A file that already exists in the target repo is skipped at run time. The dry run can therefore list more files than a real run adds.
 
 ## Versions
 

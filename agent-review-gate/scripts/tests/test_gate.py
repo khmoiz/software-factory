@@ -1,0 +1,143 @@
+"""Tests for agent-review-gate/scripts/gate.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
+
+import contextlib
+import io
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+
+import gate  # noqa: E402
+import pr_report  # noqa: E402
+from test_pr_report import check, comment, load  # noqa: E402
+
+ROLES = ["AI dev", "Security", "Software dev", "Ticket alignment", "UI/UX"]
+PLAN = {
+    "pr": 41,
+    "base": "dev",
+    "level": "S3",
+    "name": "data",
+    "reviewers": ROLES,
+    "models": {r: "opus" for r in ROLES},
+}
+
+
+def pr41(extra_comments=(), extra_checks=()):
+    return {
+        "meta": load("pr41_meta.json"),
+        "comments": load("pr41_comments.json") + list(extra_comments),
+        "files": load("pr41_files.json"),
+        "commits": load("pr41_commits.json"),
+        "checks": load("pr41_checks.json") + list(extra_checks),
+    }
+
+
+def gate_run(
+    data, statuses, argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks")
+):
+    out = io.StringIO()
+    with (
+        mock.patch.object(gate.pr_report, "fetch", return_value=data),
+        mock.patch.object(gate.pr_report, "gh_list", return_value=statuses),
+        mock.patch.object(gate.triage, "build_result", return_value=PLAN),
+        mock.patch.object(gate.triage, "load_rules", return_value={}),
+        mock.patch.object(gate.triage, "changed_paths", return_value=[]),
+        mock.patch.object(gate.os.path, "isfile", return_value=True),
+        contextlib.redirect_stdout(out),
+    ):
+        rc = gate.main(list(argv))
+    return rc, out.getvalue()
+
+
+OK_STATUS = [{"id": 1, "context": "local/checks", "state": "success"}]
+
+
+class GateMainTests(unittest.TestCase):
+    def test_all_pass_exits_zero(self):
+        rc, out = gate_run(pr41(), OK_STATUS)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("review gate: pass", out)
+
+    def test_one_changes_prints_role_line(self):
+        extra = [comment(900, "Security: CHANGES\nB: src/a.rs:1 bad name.")]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: CHANGES", out)
+        self.assertEqual(len(out.strip().splitlines()), 1)
+
+    def test_failing_check_exits_one(self):
+        rc, out = gate_run(pr41(extra_checks=[check(999, "lint", conclusion="failure")]), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("check lint: failure", out)
+
+    def test_own_gate_and_report_checks_are_ignored(self):
+        extra = [
+            check(998, "review-gate", conclusion="failure"),
+            check(997, "gate / review-gate", conclusion="failure"),
+            check(996, "report", conclusion="failure"),
+        ]
+        rc, out = gate_run(pr41(extra_checks=extra), OK_STATUS)
+        self.assertEqual(rc, 0, out)
+
+    def test_missing_local_checks_exits_one(self):
+        rc, out = gate_run(pr41(), [])
+        self.assertEqual(rc, 1)
+        self.assertIn("status local/checks: missing", out)
+
+    def test_status_not_success_exits_one(self):
+        rc, out = gate_run(pr41(), [{"id": 1, "context": "local/checks", "state": "failure"}])
+        self.assertEqual(rc, 1)
+        self.assertIn("status local/checks: failure", out)
+
+    def test_newest_status_wins(self):
+        old_fail = {"id": 1, "context": "local/checks", "state": "failure"}
+        new_ok = {"id": 2, "context": "local/checks", "state": "success"}
+        rc, _ = gate_run(pr41(), [new_ok, old_fail])
+        self.assertEqual(rc, 0)
+
+    def test_round_cap_line(self):
+        extra = [comment(900 + i, "Security: CHANGES\nB: a.rs:1 x") for i in range(3)]
+        rc, out = gate_run(pr41(extra), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: round cap: orchestrator decides", out)
+
+    def test_json_output(self):
+        rc, out = gate_run(
+            pr41(),
+            [],
+            argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks", "--json"),
+        )
+        data = json.loads(out)
+        self.assertEqual(rc, 1)
+        self.assertFalse(data["pass"])
+        self.assertEqual(data["unmet"], ["status local/checks: missing"])
+
+    def test_bad_pr_number_is_rejected(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            gate.main(["4x", "--repo", "khmoiz/loopview", "--rules", "r.toml"])
+
+    def test_api_error_exits_one(self):
+        with (
+            mock.patch.object(gate.pr_report, "fetch", side_effect=pr_report.GhError("boom")),
+            mock.patch.object(gate.os.path, "isfile", return_value=True),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(gate.main(["41", "--repo", "khmoiz/loopview", "--rules", "r.toml"]), 1)
+
+
+class PureTests(unittest.TestCase):
+    def test_check_key(self):
+        self.assertEqual(gate.check_key("gate / review-gate"), "review-gate")
+        self.assertEqual(gate.check_key("check (ubuntu-latest)"), "check (ubuntu-latest)")
+
+    def test_latest_states(self):
+        s = [{"id": 1, "context": "a", "state": "pending"}, {"id": 3, "context": "a", "state": "success"}]
+        self.assertEqual(gate.latest_states(s), {"a": "success"})
+
+
+if __name__ == "__main__":
+    unittest.main()

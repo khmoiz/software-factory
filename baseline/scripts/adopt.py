@@ -82,6 +82,11 @@ def settings_check(text, private):
     return text.replace("check_settings: true", "check_settings: false") if private else text
 
 
+def gate_status(text, private):
+    """Private repos on the free plan have no branch protection, so the review gate also needs local/checks there."""
+    return text.replace('require_status: ""', 'require_status: "local/checks"') if private else text
+
+
 def sh(cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
 
@@ -121,6 +126,8 @@ def adopt(repo, dry_run, langs=()):
                 text = keep_langs(text, langs)
             if dest == ".github/workflows/drift.yml":
                 text = settings_check(text, private)
+            if dest == ".github/workflows/review-gate.yml":
+                text = gate_status(text, private)
             out.write_text(text.replace(PLACEHOLDER_SHA, sha))
             added.append(dest)
         if not added:
