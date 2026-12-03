@@ -32,6 +32,20 @@ Review tooling for pull requests: severity triage, a sticky PR status report, an
 
 Run the gate by hand: `python3 agent-review-gate/scripts/gate.py 12 --repo OWNER/NAME --rules .github/review-rules.toml --json`.
 
+## Private repos without Actions
+
+Use this path when Actions cannot run in a private repo, for example when the account has no minutes. The workflow callers are then not needed.
+
+The orchestrator posts the report after each review round:
+
+```sh
+python3 agent-review-gate/scripts/pr_report.py <pr> --repo OWNER/NAME --rules .github/review-rules.toml --post
+```
+
+- The command creates or updates the sticky `<!-- pr-report -->` comment on the PR.
+- The command needs a token with write access to the PR. Use `gh auth login` or set `GH_TOKEN`.
+- Run the command again after each review round. It edits the sticky comment, so the PR keeps one report.
+
 ## Trust model
 
 - Scripts come from the pinned gate tag, never from the PR.

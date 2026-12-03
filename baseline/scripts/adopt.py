@@ -24,6 +24,7 @@ BODY = (
     "Adds the environment baseline from khmoiz/software-factory/baseline:\n"
     "- mise.toml, .github/dependabot.yml, .github/settings.yml\n"
     "- caller workflows pinned to the software-factory main sha\n"
+    "- PR view callers (pr-report, triage) and a starter .github/review-rules.toml when none exists\n"
     "- language pins for the chosen --lang values\n"
     "Existing files are not overwritten. Review before merge."
 )
@@ -55,6 +56,7 @@ def file_map(langs):
         ("templates/mise.toml", "mise.toml"),
         ("templates/dependabot.yml", ".github/dependabot.yml"),
         ("templates/settings.yml", ".github/settings.yml"),
+        ("../agent-review-gate/examples/review-rules.toml", ".github/review-rules.toml"),  # starter; kept if present
     ]
     for lang in langs:
         pairs += LANG_FILES[lang]
