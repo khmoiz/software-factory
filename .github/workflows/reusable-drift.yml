@@ -1,0 +1,25 @@
+name: reusable-drift
+
+# Drift check: installs the repo's mise tools from mise.toml, lints workflows with actionlint,
+# and fails if any action is not pinned by full commit sha (pinact run --check).
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - name: Lint workflows
+        run: actionlint
+      - name: Check action pins
+        run: pinact run --check
