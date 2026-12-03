@@ -282,5 +282,14 @@ class TriagePathTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(rc.TRIAGE), rc.TRIAGE)
 
 
+class CheckEnvTest(unittest.TestCase):
+    def test_git_vars_do_not_reach_checks(self):
+        with mock.patch.dict(os.environ, {"GIT_DIR": "/x/.git", "GIT_INDEX_FILE": "/x/i", "PATH": "/bin"}):
+            env = rc.check_env()
+        self.assertNotIn("GIT_DIR", env)
+        self.assertNotIn("GIT_INDEX_FILE", env)
+        self.assertEqual(env["PATH"], "/bin")
+
+
 if __name__ == "__main__":
     unittest.main()
