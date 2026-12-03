@@ -21,9 +21,9 @@
 
 | Reviewer | Rounds | Now | Open blocker |
 |:--|:--|:--|:--|
-| [UI/UX](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) | 1 · ✅ | ✅ pass | — |
-| [Software dev](https://github.com/khmoiz/loopview/pull/1#issuecomment-2) | 1 · ✅ | ✅ pass | — |
-| [Ticket alignment](https://github.com/khmoiz/loopview/pull/1#issuecomment-3) | 1 · ✅ | ✅ pass | — |
+| [UI/UX](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |
+| [Software dev](https://github.com/khmoiz/loopview/pull/1#issuecomment-2) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |
+| [Ticket alignment](https://github.com/khmoiz/loopview/pull/1#issuecomment-3) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |
 
 <details><summary>2 follow-ups (not blocking)</summary>
 

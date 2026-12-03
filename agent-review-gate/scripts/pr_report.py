@@ -433,7 +433,11 @@ def next_action(s):
         return "🔴", "Round cap reached. **Owner** decides: merge, or split the ticket."
     if s["blockers"]:
         n = len(s["blockers"])
-        return "🔴", f"**Worker** fixes {n} blocker{'s' * (n != 1)} below, then the asking reviewers look again."
+        who = ", ".join(dict.fromkeys(role for role, _, _ in s["blockers"]))
+        return (
+            "🔴",
+            f"**Worker** fixes {n} blocker{'s' * (n != 1)} below, then {who} look{'s' * (who.count(',') == 0)} again.",
+        )
     if failing:
         return "🔴", f"**Worker** fixes failing checks: {', '.join(quote(x) for x in failing)}."
     if pending:
@@ -509,9 +513,9 @@ def render(s):
         if not row:
             o.append(f"| {quote(req['role'])} | 0 | ⏳ not run | — |")
             continue
-        marks = f"{len(row['trail'])} · " + " ".join(MARK[v] for v in row["trail"])
+        marks = f"{len(row['trail'])}&nbsp;·&nbsp;" + "&nbsp;".join(MARK[v] for v in row["trail"])  # nbsp: no wrap
         now = "⚠️ re-review" if row["stale"] else MARK[row["verdict"]] + " " + row["verdict"].lower()
-        blocker = "<br>".join(quote(b[:110]) for b in row["open"]) or "—"
+        blocker = "<br>".join(quote(b) for b in row["open"]) or "—"
         o.append(f"| [{quote(row['role'])}]({row['link']}) | {marks} | {now} | {blocker} |")
     latest_links = {r["link"] for r in s["roles"]}
     fu = [(role, text, link) for role, text, link in s["followups"] if link in latest_links]

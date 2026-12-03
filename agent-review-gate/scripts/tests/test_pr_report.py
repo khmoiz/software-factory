@@ -14,7 +14,7 @@ import triage  # noqa: E402
 
 FIXTURES = os.path.join(HERE, "fixtures")
 RULES = triage.load_rules(os.path.join(FIXTURES, "review-rules.toml"))
-BLOCKED = "## 🔴 **Worker** fixes 1 blocker below, then the asking reviewers look again."
+BLOCKED = "## 🔴 **Worker** fixes 1 blocker below, then "
 
 
 def load(name):
@@ -75,14 +75,14 @@ class RealDataTests(unittest.TestCase):
         self.assertEqual(heading(text), "## 🟢 All reviewers pass and CI is green. **Orchestrator** merges.")
         for role in ("AI dev", "Security", "Software dev", "Ticket alignment", "UI/UX"):
             self.assertIn(f"| [{role}](", text)
-        self.assertIn("| 2 · ❌ ✅ | ✅ pass | — |", text)
+        self.assertIn("| 2&nbsp;·&nbsp;❌&nbsp;✅ | ✅ pass | — |", text)
         self.assertIn("**Size** · 7 files · +479 −27", text)
         self.assertIn("**Risk** · **S3** data or format, set by `src/check.rs`", text)
 
     def test_pr9_cleared_changes_is_due_for_re_review(self):
         text = self.report(9)
         self.assertEqual(heading(text), "## 🟡 **Orchestrator** runs reviewers: UI/UX.")
-        self.assertIn("| 3 · ❌ ❌ ❌ | ❌ changes | — |", text)
+        self.assertIn("| 3&nbsp;·&nbsp;❌&nbsp;❌&nbsp;❌ | ❌ changes | — |", text)
         self.assertIn("**Size** · 8 files", text)
 
 
@@ -98,14 +98,16 @@ class ParsingTests(unittest.TestCase):
         ]
         text = run(comments=c)
         self.assertIn("All reviewers pass", heading(text))
-        self.assertIn("| 2 · ❌ ✅ | ✅ pass | — |", text)
+        self.assertIn("| 2&nbsp;·&nbsp;❌&nbsp;✅ | ✅ pass | — |", text)
 
     def test_open_blocker_until_fixed(self):
         c = [comment(1, "Security: CHANGES\nB: src/a.rs:10 bad name.\nB: src/b.rs:2 other")]
         c.append(comment(2, "B2 (src/b.rs:2): fixed in abc1234"))
         text = run(comments=c)
-        self.assertEqual(heading(text), BLOCKED)
-        self.assertIn("| [Security](https://example.test/c/1) | 1 · ❌ | ❌ changes | src/a.rs:10 bad name. |", text)
+        self.assertTrue(heading(text).startswith(BLOCKED), heading(text))
+        self.assertIn(
+            "| [Security](https://example.test/c/1) | 1&nbsp;·&nbsp;❌ | ❌ changes | src/a.rs:10 bad name. |", text
+        )
         self.assertNotIn("src/b.rs:2 other", text)
 
     def test_two_roles_different_rounds(self):
@@ -116,8 +118,8 @@ class ParsingTests(unittest.TestCase):
             comment(4, "UI/UX: PASS"),
         ]
         text = run(comments=c)
-        self.assertIn("| [Security](https://example.test/c/1) | 1 · ✅ |", text)
-        self.assertIn("| 3 · ❌ ❌ ✅ | ✅ pass |", text)
+        self.assertIn("| [Security](https://example.test/c/1) | 1&nbsp;·&nbsp;✅ |", text)
+        self.assertIn("| 3&nbsp;·&nbsp;❌&nbsp;❌&nbsp;✅ | ✅ pass |", text)
         self.assertIn("All reviewers pass", heading(text))
 
     def test_quote_neutralises_mentions_markers_and_tables(self):
@@ -131,7 +133,7 @@ class ParsingTests(unittest.TestCase):
         c = [comment(i, "Software dev: CHANGES\nB: a.rs:1 x") for i in range(1, 5)]
         text = run(comments=c)
         self.assertIn("Round cap reached. **Owner** decides", heading(text))
-        self.assertIn("| 4 · ❌ ❌ ❌ ❌ |", text)
+        self.assertIn("| 4&nbsp;·&nbsp;❌&nbsp;❌&nbsp;❌&nbsp;❌ |", text)
 
     def test_three_rounds_is_not_capped(self):
         c = [comment(i, "Software dev: PASS") for i in range(1, 4)]
@@ -172,9 +174,9 @@ class RequiredRolesTests(unittest.TestCase):
         )
         self.assertIn("**Risk** · **S4** runs commands or CI", text)
         self.assertIn("| UI/UX | 0 | ⏳ not run | — |", text)
-        self.assertIn("| [Software dev](https://example.test/c/2) | 1 · ❌ | ❌ changes | a.rs:1 x |", text)
-        self.assertIn("| [Security](https://example.test/c/1) | 1 · ✅ | ✅ pass | — |", text)
-        self.assertEqual(heading(text), BLOCKED)
+        self.assertIn("| [Software dev](https://example.test/c/2) | 1&nbsp;·&nbsp;❌ | ❌ changes | a.rs:1 x |", text)
+        self.assertIn("| [Security](https://example.test/c/1) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |", text)
+        self.assertTrue(heading(text).startswith(BLOCKED), heading(text))
 
     def test_all_required_roles_pass_is_green(self):
         c = [
@@ -185,7 +187,7 @@ class RequiredRolesTests(unittest.TestCase):
             meta(), c, [], [{"sha": "a", "commit": {"message": "feat(x): y"}}], [], self.plan()
         )
         self.assertIn("All reviewers pass", heading(text))
-        self.assertIn("| [alignment](https://example.test/c/3) | 1 · ✅ | ✅ pass | — |", text)
+        self.assertIn("| [alignment](https://example.test/c/3) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |", text)
 
     def test_no_plan_no_risk_line(self):
         self.assertNotIn("**Risk**", run(comments=[comment(1, "Security: PASS")]))
@@ -276,7 +278,7 @@ class SnapshotTests(unittest.TestCase):
     HEADINGS = {
         "merged_followups": "## 🟣 Merged 2026-12-02. 2 follow-ups to file as tickets (**orchestrator**).",
         "open_waiting": "## 🟡 **Orchestrator** runs reviewers: software dev, alignment.",
-        "open_blocker": BLOCKED,
+        "open_blocker": "## 🔴 **Worker** fixes 1 blocker below, then UI/UX looks again.",
         "round_cap": "## 🔴 Round cap reached. **Owner** decides: merge, or split the ticket.",
         "override": "## 🟢 Owner override (accepted risk). **Orchestrator** merges.",
     }
