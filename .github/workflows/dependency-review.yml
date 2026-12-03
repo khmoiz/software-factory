@@ -1,0 +1,15 @@
+# Caller template. adopt.py replaces the zero sha with the software-factory main sha at adopt time.
+name: dependency-review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: khmoiz/software-factory/.github/workflows/reusable-dependency-review.yml@8dfcdcb0c2ca78599d22716e380d90a2da67af31
