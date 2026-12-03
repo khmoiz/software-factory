@@ -7,7 +7,7 @@ release_base = "release/*"
 
 # Areas for the PR view table: first matching regex wins, the last one catches the rest.
 [areas]
-"CI and automation" = '^\.github/workflows/'
+"CI and automation" = '^(\.github|baseline)/workflows/'
 "Repo settings" = '^\.github/'
 "Tests" = '/tests/|^agent-review-gate/examples/'
 "Docs" = '\.md$'
