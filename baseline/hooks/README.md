@@ -1,0 +1,41 @@
+# Local check hooks
+
+Git hooks that run a repo's checks on the owner's machine. The same checks run in CI, at the tool versions in `mise.toml`.
+
+## Files
+
+- `run_checks.py`: runs the checks for one stage. Stdlib only.
+- `install.py`: writes the `pre-commit` and `pre-push` hooks into the git common dir.
+- `checks.toml`: example check list for a Rust repo.
+- `tests/`: unit tests. No network.
+
+## Install
+
+In each repo, from any worktree:
+
+```sh
+python3 baseline/hooks/install.py
+```
+
+Hooks go in the common git dir, so all worktrees share them. A hook that is not a local-checks stub is kept. Rerun with `--force` to replace it.
+
+Each repo keeps its check list in `.github/local-checks.toml`. Copy `checks.toml` as a start. Each check has `name`, `run` (an argv list, no shell), `paths` (globs), and `stage` (`pre-commit` or `pre-push`).
+
+## What runs when
+
+- **pre-commit**: the checks of stage `pre-commit` whose `paths` match the staged files.
+- **pre-push**: the checks of stage `pre-push` whose `paths` match the files between `<remote>/<branch>` and the pushed sha. A new branch compares to `<remote>/main`.
+- **Severity**: if the repo has `.github/review-rules.toml`, pre-push asks the gate's `triage.py --base` for the level. At S3 or S4 the run covers every check of the stage, whatever the paths. If triage fails, the run covers every check. Pre-commit does not run triage, because triage reads a branch diff, not the index. Pre-commit uses paths only.
+- **Result**: one line per check (`PASS` or `FAIL`, with seconds). The hook exits non-zero when any check fails.
+- **Status**: after a pre-push run, the hook posts commit status `local/checks` on the pushed sha. The description is `<n> passed, <m> failed`. If `gh` is missing or not logged in, the hook prints a line and exits non-zero.
+
+## Why the `local/checks` status
+
+The owner's repos are on the free plan. Private repos on the free plan have no branch protection, so GitHub cannot require checks before a merge. Commit statuses do work on free private repos. The merge gate reads `local/checks` and CI. It merges only when both are green on the head sha.
+
+`git push --no-verify` skips the hook. Then no `local/checks` status exists for the sha, and the merge gate blocks the merge. Skipping the hooks therefore cannot get work merged.
+
+## Checks
+
+- Unit tests: `python3 -m unittest discover baseline/hooks/tests`
+- Writing check: `python3 /Users/gahmak/.hermes/skills/creative/asd-ste100/scripts/ste-lint.py baseline/hooks/README.md`

@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Run the repo's local checks for one git stage. On pre-push, post the local/checks commit status.
+
+Usage: run_checks.py pre-commit | pre-push [REMOTE] [--triage PATH]
+Reads .github/local-checks.toml. pre-push reads the pushed refs from stdin, as git passes them.
+Stdlib only. Argv lists only: no shell.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+
+CONFIG = ".github/local-checks.toml"
+RULES = ".github/review-rules.toml"
+TRIAGE = "agent-review-gate/scripts/triage.py"
+STAGES = ("pre-commit", "pre-push")
+ALL_LEVELS = ("S3", "S4")
+CONTEXT = "local/checks"
+ZERO_SHA = re.compile(r"0+")
+
+
+class HookError(Exception):
+    pass
+
+
+def glob_re(pattern):
+    out = []
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out))
+
+
+def path_matches(path, pattern):
+    """A pattern with no slash matches the file name at any depth, like .gitignore."""
+    target = path if "/" in pattern else path.rsplit("/", 1)[-1]
+    return glob_re(pattern).fullmatch(target) is not None
+
+
+def load_checks(path):
+    with open(path, "rb") as fh:
+        data = tomllib.load(fh)
+    checks = data.get("checks")
+    if not isinstance(checks, list) or not checks:
+        raise HookError(f"{path}: needs a non-empty [[checks]] list")
+    for i, c in enumerate(checks):
+        where = f"{path}: checks[{i}]"
+        if not isinstance(c, dict):
+            raise HookError(f"{where}: must be a table")
+        if not isinstance(c.get("name"), str) or not c["name"]:
+            raise HookError(f"{where}: name must be a non-empty string")
+        run = c.get("run")
+        if not isinstance(run, list) or not run or not all(isinstance(a, str) and a for a in run):
+            raise HookError(f"{where}: run must be a non-empty list of strings (argv, no shell)")
+        paths = c.get("paths")
+        if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
+            raise HookError(f"{where}: paths must be a non-empty list of globs")
+        if c.get("stage") not in STAGES:
+            raise HookError(f"{where}: stage must be pre-commit or pre-push")
+    return checks
+
+
+def select(checks, stage, files, level):
+    """Stage filter first. S3 and S4 take every check of the stage; otherwise the paths decide."""
+    picked = [c for c in checks if c["stage"] == stage]
+    if level in ALL_LEVELS:
+        return picked
+    return [c for c in picked if any(path_matches(f, p) for f in files for p in c["paths"])]
+
+
+def run_check(check, runner=None):
+    runner = runner or subprocess.run
+    start = time.monotonic()
+    try:
+        proc = runner(check["run"], capture_output=True, text=True, check=False)
+    except OSError as exc:
+        return False, time.monotonic() - start, f"cannot start {check['run'][0]}: {exc}"
+    detail = "" if proc.returncode == 0 else (proc.stdout + proc.stderr)[-2000:]
+    return proc.returncode == 0, time.monotonic() - start, detail
+
+
+def git(*args):
+    proc = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise HookError(f"git {args[0]} failed: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def parse_pushed(lines):
+    """Each line: '<local ref> <local sha> <remote ref> <remote sha>'. Deletions are skipped."""
+    out = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) != 4 or ZERO_SHA.fullmatch(parts[1]):
+            continue
+        out.append((parts[1], parts[2], parts[3]))
+    return out
+
+
+def base_for(remote, remote_ref, remote_sha):
+    """Diff base for a push: the remote branch, or remote main when the branch is new."""
+    if ZERO_SHA.fullmatch(remote_sha):
+        return f"{remote}/main"
+    return f"{remote}/{remote_ref.removeprefix('refs/heads/')}"
+
+
+def triage_level(base, triage_path):
+    """Gate severity for a diff base. Any failure returns S4: the run then covers every check."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, triage_path, "--base", base, "--rules", RULES, "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return json.loads(proc.stdout)["level"]
+        reason = proc.stderr.strip()
+    except (OSError, ValueError, KeyError) as exc:
+        reason = str(exc)
+    print(f"severity: triage failed for {base} ({reason or 'no output'}); running all checks")
+    return "S4"
+
+
+def post_status(sha, state, description):
+    if shutil.which("gh") is None:
+        raise HookError("gh not found: install the GitHub CLI so the local/checks status can be posted")
+    if subprocess.run(["gh", "auth", "status"], capture_output=True, check=False).returncode != 0:
+        raise HookError("gh is not logged in: run gh auth login")
+    view = subprocess.run(
+        ["gh", "repo", "view", "--json", "nameWithOwner"], capture_output=True, text=True, check=False
+    )
+    try:
+        repo = json.loads(view.stdout)["nameWithOwner"]
+    except (ValueError, KeyError):
+        raise HookError("gh repo view failed: run this inside the GitHub repo")
+    argv = [
+        "gh",
+        "api",
+        f"repos/{repo}/statuses/{sha}",
+        "-f",
+        f"state={state}",
+        "-f",
+        f"context={CONTEXT}",
+        "-f",
+        f"description={description}",
+    ]
+    proc = subprocess.run(argv, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise HookError(f"status post failed for {sha[:12]}: {proc.stderr.strip()}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Run local checks for one git stage.")
+    ap.add_argument("stage", choices=STAGES)
+    ap.add_argument("remote", nargs="?", default="origin")
+    ap.add_argument("--triage", default=TRIAGE, help="path to the gate's triage.py, from the repo root")
+    args = ap.parse_args(argv)
+    try:
+        root = git("rev-parse", "--show-toplevel").strip()
+        os.chdir(root)
+        if not os.path.isfile(CONFIG):
+            print(f"local checks: no {CONFIG}; nothing to run")
+            return 0
+        checks = load_checks(CONFIG)
+        pushes = []
+        level = None
+        if args.stage == "pre-commit":
+            files = [f for f in git("diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if f]
+        else:
+            pushes = parse_pushed(sys.stdin.read().splitlines())
+            if not pushes:
+                print("local checks: nothing pushed (deletion only)")
+                return 0
+            files = set()
+            levels = []
+            for local_sha, remote_ref, remote_sha in pushes:
+                base = base_for(args.remote, remote_ref, remote_sha)
+                files.update(git("diff", "--name-only", "--no-renames", f"{base}...{local_sha}").splitlines())
+                if os.path.isfile(RULES):
+                    levels.append(triage_level(base, os.path.join(root, args.triage)))
+            level = "S4" if any(lv in ALL_LEVELS for lv in levels) else (levels[0] if levels else None)
+            files = sorted(files)
+        selected = select(checks, args.stage, files, level)
+        if level in ALL_LEVELS:
+            print(f"severity {level}: running all {args.stage} checks")
+    except HookError as exc:
+        print(f"local checks: {exc}")
+        return 1
+
+    failed = 0
+    for check in selected:
+        ok, secs, detail = run_check(check)
+        print(f"{'PASS' if ok else 'FAIL'} {check['name']} {secs:.2f}s")
+        if not ok:
+            failed += 1
+            print(detail.rstrip())
+    passed = len(selected) - failed
+    summary = f"{passed} passed, {failed} failed"
+    print(summary)
+
+    if args.stage == "pre-push":
+        state = "failure" if failed else "success"
+        try:
+            for local_sha, _, _ in pushes:
+                post_status(local_sha, state, summary)
+                print(f"status {CONTEXT} {state} posted for {local_sha[:12]}")
+        except HookError as exc:
+            print(f"local checks: {exc}")
+            return 1
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,33 @@
+# Example for a Rust repo. Copy to .github/local-checks.toml in that repo.
+# run is an argv list (no shell). mise exec pins each tool to the version in the repo's mise.toml.
+# paths are globs. A pattern with no slash matches the file name at any depth.
+
+[[checks]]
+name = "fmt"
+run = ["mise", "exec", "--", "cargo", "fmt", "--check"]
+paths = ["*.rs"]
+stage = "pre-commit"
+
+[[checks]]
+name = "gitleaks"
+run = ["mise", "exec", "--", "gitleaks", "git", "--pre-commit", "--staged"]
+paths = ["**"]
+stage = "pre-commit"
+
+[[checks]]
+name = "actionlint"
+run = ["mise", "exec", "--", "actionlint"]
+paths = [".github/workflows/**"]
+stage = "pre-commit"
+
+[[checks]]
+name = "clippy"
+run = ["mise", "exec", "--", "cargo", "clippy", "--locked", "--", "-D", "warnings"]
+paths = ["*.rs", "Cargo.*"]
+stage = "pre-push"
+
+[[checks]]
+name = "test"
+run = ["mise", "exec", "--", "cargo", "test", "--locked"]
+paths = ["*.rs", "Cargo.*"]
+stage = "pre-push"

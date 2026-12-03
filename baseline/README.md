@@ -15,6 +15,7 @@ Each repo owns its own env values. This folder owns the system.
 - `scripts/status.py`: prints one status row per registered repo.
 - `scripts/check_versions.py`: fails when a caller workflow pins a tool to a version other than `mise.toml`.
 - `projects.toml`: registry of repos. One entry for each repo.
+- `hooks/`: local pre-commit and pre-push checks, and the `local/checks` status. See `hooks/README.md`.
 
 The reusable workflows live in `.github/workflows/reusable-*.yml`. GitHub calls a workflow from another repo only from that folder.
 
