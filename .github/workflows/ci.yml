@@ -15,9 +15,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
+      # Installs python, ruff, actionlint and gitleaks at the exact versions in mise.toml.
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92  # v5.5.0
       - name: Install PyYAML
         run: python3 -m pip install --quiet pyyaml==6.0.2
       - name: Unit tests
@@ -27,5 +26,8 @@ jobs:
           python3 -m unittest discover baseline/hooks/tests
       - name: Lint
         run: |
-          pipx run ruff check agent-review-gate/scripts baseline/scripts baseline/hooks
-          pipx run ruff format --check agent-review-gate/scripts baseline/scripts baseline/hooks
+          ruff check .
+          ruff format --check .
+      - name: Lint workflows
+        # job.workflow_sha is not in actionlint's job context; reusable-drift and reusable-review-gate read it.
+        run: actionlint -ignore 'property "workflow_sha" is not defined'
