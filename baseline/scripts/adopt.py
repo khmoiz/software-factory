@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adopt the environment baseline into one repo. Opens one PR. Never pushes to the target's main.
 
-Usage: adopt.py <owner/repo> [--dry-run]
+Usage: adopt.py <owner/repo> [--lang rust,python] [--dry-run]
 """
 
 import argparse
@@ -17,14 +17,20 @@ BRANCH = "chore/adopt-baseline"
 PLACEHOLDER_SHA = "0" * 40  # caller templates carry this; replaced with the factory main sha
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
+MARK_RE = re.compile(r"# \[(/?)(\w+)\]")  # dependabot language blocks: "# [rust]" ... "# [/rust]"
 HERE = Path(__file__).resolve().parent.parent  # the baseline/ folder
 TITLE = "chore: adopt environment baseline"
 BODY = (
     "Adds the environment baseline from khmoiz/software-factory/baseline:\n"
     "- mise.toml, .github/dependabot.yml, .github/settings.yml\n"
     "- caller workflows pinned to the software-factory main sha\n"
+    "- language pins for the chosen --lang values\n"
     "Existing files are not overwritten. Review before merge."
 )
+LANG_FILES = {
+    "rust": [("templates/rust-toolchain.toml", "rust-toolchain.toml")],
+    "python": [("templates/.python-version", ".python-version")],
+}
 
 
 def validate_repo(name):
@@ -34,25 +40,50 @@ def validate_repo(name):
     return name
 
 
-def file_map():
+def parse_langs(value):
+    """--lang value: comma list from LANG_FILES. Empty string means no language files."""
+    langs = value.split(",") if value else []
+    bad = [lang for lang in langs if lang not in LANG_FILES]
+    if bad:
+        raise argparse.ArgumentTypeError(f"unknown --lang {','.join(bad)}; choose from {', '.join(LANG_FILES)}")
+    return langs
+
+
+def file_map(langs):
     """Pairs of (source under baseline/, destination in the target repo)."""
     pairs = [
         ("templates/mise.toml", "mise.toml"),
         ("templates/dependabot.yml", ".github/dependabot.yml"),
         ("templates/settings.yml", ".github/settings.yml"),
     ]
+    for lang in langs:
+        pairs += LANG_FILES[lang]
     for src in sorted((HERE / "workflows").glob("*.yml")):
         pairs.append((f"workflows/{src.name}", f".github/workflows/{src.name}"))
     return pairs
+
+
+def keep_langs(text, langs):
+    """Keep lines outside language blocks, and lines inside blocks for chosen langs. Drops the markers."""
+    out, name = [], None
+    for line in text.splitlines(keepends=True):
+        mark = MARK_RE.fullmatch(line.strip())
+        if mark and mark.group(1):
+            name = None
+        elif mark:
+            name = mark.group(2)
+        elif name is None or name in langs:
+            out.append(line)
+    return "".join(out)
 
 
 def sh(cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
 
 
-def adopt(repo, dry_run):
+def adopt(repo, dry_run, langs=()):
     validate_repo(repo)
-    pairs = file_map()
+    pairs = file_map(langs)
     if dry_run:
         print(f"dry run for {repo}: no clone, no push")
         for _, dest in pairs:
@@ -78,7 +109,10 @@ def adopt(repo, dry_run):
                 print(f"skip (exists): {dest}")
                 continue
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text((HERE / src).read_text().replace(PLACEHOLDER_SHA, sha))
+            text = (HERE / src).read_text()
+            if dest == ".github/dependabot.yml":
+                text = keep_langs(text, langs)
+            out.write_text(text.replace(PLACEHOLDER_SHA, sha))
             added.append(dest)
         if not added:
             print("nothing to add; no PR")
@@ -100,10 +134,13 @@ def adopt(repo, dry_run):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("repo", help="owner/repo")
+    parser.add_argument(
+        "--lang", type=parse_langs, default=[], help="comma list: rust, python. Copies that language's pins only"
+    )
     parser.add_argument("--dry-run", action="store_true", help="print the file list only")
     args = parser.parse_args(argv)
     try:
-        return adopt(args.repo, args.dry_run)
+        return adopt(args.repo, args.dry_run, args.lang)
     except (ValueError, RuntimeError) as err:
         print(f"error: {err}", file=sys.stderr)
     except subprocess.CalledProcessError as err:

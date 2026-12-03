@@ -55,6 +55,45 @@ class DryRunTest(unittest.TestCase):
         run.assert_not_called()
 
 
+class LangTest(unittest.TestCase):
+    def dry_run_lines(self, argv):
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(adopt.main(["khmoiz/loopview", "--dry-run", *argv]), 0)
+        return [c.args[0] for c in printed.call_args_list]
+
+    def test_rust_and_python_add_their_pins(self):
+        lines = self.dry_run_lines(["--lang", "rust,python"])
+        self.assertIn("  rust-toolchain.toml", lines)
+        self.assertIn("  .python-version", lines)
+
+    def test_only_chosen_language_files_are_copied(self):
+        lines = self.dry_run_lines(["--lang", "rust"])
+        self.assertIn("  rust-toolchain.toml", lines)
+        self.assertNotIn("  .python-version", lines)
+
+    def test_no_lang_adds_no_pins(self):
+        lines = self.dry_run_lines([])
+        self.assertNotIn("  rust-toolchain.toml", lines)
+        self.assertNotIn("  .python-version", lines)
+
+    def test_bad_lang_values_are_rejected(self):
+        for bad in ["go", "rust,go", "Rust", "rust,"]:
+            with self.subTest(lang=bad), mock.patch("sys.stderr"), self.assertRaises(SystemExit) as exit_:
+                adopt.main(["khmoiz/loopview", "--lang", bad, "--dry-run"])
+            self.assertEqual(exit_.exception.code, 2)
+
+    def test_dependabot_keeps_only_chosen_ecosystems(self):
+        text = (adopt.HERE / "templates/dependabot.yml").read_text()
+        rust = adopt.keep_langs(text, ["rust"])
+        self.assertIn("package-ecosystem: cargo", rust)
+        self.assertNotIn("package-ecosystem: pip", rust)
+        self.assertIn("package-ecosystem: github-actions", rust)
+        self.assertNotIn("# [", rust)
+        none = adopt.keep_langs(text, [])
+        self.assertNotIn("cargo", none)
+        self.assertNotIn("pip", none)
+
+
 class AdoptRunTest(unittest.TestCase):
     def test_pushes_only_the_adopt_branch_and_opens_one_pr(self):
         with mock.patch.object(adopt.subprocess, "run", side_effect=fake_run) as run:
