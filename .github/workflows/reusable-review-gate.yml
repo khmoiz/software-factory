@@ -66,6 +66,8 @@ jobs:
           json="$RUNNER_TEMP/gate.json"
           rc=0
           python3 factory/agent-review-gate/scripts/gate.py "$PR_NUMBER" --repo "$REPO" --rules .github/review-rules.toml --roles-only --json > "$json" || rc=$?
+          # Same lines as a local gate.py run, so the job log says why.
+          jq -r '(.ignored[]?, .unmet[]?), (if .override then "override by \(.override.login): \(.override.reason)" else empty end), "pass: \(.pass)"' "$json" 2>/dev/null || cat "$json"
           head="$PR_HEAD"
           state=error
           desc="review gate failed to run: see the job log"
@@ -76,7 +78,9 @@ jobs:
               desc="all reviewers pass"
             else
               state=failure
+              n=$(jq '.unmet | length' "$json")
               desc=$(jq -r '.unmet[0] // "review gate failed"' "$json")
+              if [ "$n" -gt 1 ]; then desc="$desc (+$((n - 1)) more in the job log)"; fi
             fi
           fi
           desc=$(printf '%s' "$desc" | cut -c1-140)

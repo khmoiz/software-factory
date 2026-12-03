@@ -27,7 +27,7 @@ Review tooling for pull requests: severity triage, a sticky PR status report, an
 - The gate ignores its own `review-gate` check and the `report` and `label` jobs.
 - Otherwise it exits 1 and prints one line per unmet condition. A role at round 3 with CHANGES prints `round cap: orchestrator decides`.
 - The reusable workflow is `.github/workflows/reusable-review-gate.yml`. It runs `gate.py --roles-only` (reviewer verdicts only) and posts the result as the commit status `review-gate` on the PR head sha. The required context is `review-gate`. The rules come from the PR base sha. The code comes from the pinned factory sha.
-- Fork PRs: the `pull_request` token is read-only, so the status lands on the next trusted comment. `Orchestrator: recheck` reruns the gate.
+- Fork PRs: the `pull_request` token is read-only, so the status lands on the next trusted comment. Any comment (for example `Orchestrator: recheck`) reruns the gate.
 - The orchestrator merges only with the full gate: `python3 gate.py <pr> --repo OWNER/NAME --rules .github/review-rules.toml --require-status local/checks && gh pr merge <pr>`.
 
 Run the gate by hand: `python3 agent-review-gate/scripts/gate.py 12 --repo OWNER/NAME --rules .github/review-rules.toml --json`.

@@ -4,7 +4,7 @@ name: review-gate
 # Caller copy: copy to .github/workflows/review-gate.yml. adopt.py replaces the zero sha with the factory main sha.
 # The required status context is `review-gate` (a commit status on the PR head), not a check run.
 # Fork PRs: the pull_request token is read-only, so the status lands on the next trusted comment.
-# `Orchestrator: recheck` comment reruns the gate.
+# Any comment (for example `Orchestrator: recheck`) reruns the gate.
 # The orchestrator merges only with: gate.py <pr> ... && gh pr merge.
 
 on:
