@@ -215,6 +215,13 @@ class PureTests(unittest.TestCase):
         self.assertEqual(gate.check_key("gate / review-gate"), "review-gate")
         self.assertEqual(gate.check_key("check (ubuntu-latest)"), "check (ubuntu-latest)")
 
+    def test_role_match_is_exact(self):
+        plan = {"reviewers": ["Security"], "models": {"Security": "opus"}}
+        roles = [{"role": "Not Security", "verdict": "PASS"}]
+        rows = pr_report.required_rows(plan, roles)
+        self.assertEqual(rows[0]["status"], "missing")
+        self.assertEqual(pr_report.required_rows(plan, [{"role": "security", "verdict": "PASS"}])[0]["status"], "PASS")
+
     def test_latest_states(self):
         s = [{"id": 1, "context": "a", "state": "pending"}, {"id": 3, "context": "a", "state": "success"}]
         self.assertEqual(gate.latest_states(s), {"a": "success"})

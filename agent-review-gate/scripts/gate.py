@@ -49,7 +49,7 @@ def unmet(summary, statuses, require):
     lines = []
     for row in summary["required"]:
         role = row["role"]
-        rounds = next((r["round"] for r in summary["roles"] if role.casefold() in r["role"].casefold()), 0)
+        rounds = (pr_report.find_role(summary["roles"], role) or {}).get("round", 0)
         if row["status"] == "PASS":
             if (pr_report.find_role(summary["roles"], role) or {}).get("stale"):
                 lines.append(f"role {role}: PASS before last push")

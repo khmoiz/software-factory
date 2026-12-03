@@ -176,7 +176,7 @@ class RequiredRolesTests(unittest.TestCase):
     def test_all_required_roles_pass_is_ready(self):
         c = [
             comment(i, f"{role}: PASS")
-            for i, role in enumerate(("UI/UX", "Software dev", "Ticket alignment", "AI dev", "Security"), 1)
+            for i, role in enumerate(("UI/UX", "Software dev", "alignment", "AI dev", "Security"), 1)
         ]
         text = pr_report.build_report(
             meta(), c, [], [{"sha": "a", "commit": {"message": "feat(x): y"}}], [], self.plan()

@@ -175,7 +175,7 @@ def required_rows(plan, roles):
     """One row per required role: the model, and PASS / CHANGES / missing from its latest verdict."""
     rows = []
     for role in plan["reviewers"]:
-        found = next((r for r in roles if role.casefold() in r["role"].casefold()), None)
+        found = find_role(roles, role)
         rows.append({"role": role, "model": plan["models"][role], "status": found["verdict"] if found else "missing"})
     return rows
 
