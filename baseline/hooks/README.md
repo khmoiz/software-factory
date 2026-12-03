@@ -11,11 +11,19 @@ Git hooks that run a repo's checks on the owner's machine. The same checks run i
 
 ## Install
 
-In each repo, from any worktree:
+In each repo, from any worktree, pin the factory version (a tag or a full sha):
 
 ```sh
-python3 baseline/hooks/install.py
+python3 baseline/hooks/install.py --ref v1.0
 ```
+
+Without `--ref`, the pin is read from `factory_ref` in `.github/local-checks.toml`:
+
+```toml
+factory_ref = "<40-hex sha>"
+```
+
+`--ref` takes a tag or branch (resolved with `git ls-remote`) or a 40-hex sha (used as is). The installer fetches that sha once into `~/.cache/software-factory/<sha>/`, and each hook stub calls `python3 ~/.cache/software-factory/<sha>/baseline/hooks/run_checks.py <stage>`. The stub's comment records the ref and sha. A pin change is a reviewed PR in the repo, because it changes which code runs on every push.
 
 Hooks go in `core.hooksPath` when the repo sets it (relative paths are taken from the worktree top), else in the common git dir, so all worktrees share them. A hook that is not a local-checks stub is kept. Rerun with `--force` to replace it.
 
