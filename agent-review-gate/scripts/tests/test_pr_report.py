@@ -235,5 +235,12 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(args[0][0], "gh")
 
 
+class RoleAliasTest(unittest.TestCase):
+    def test_ticket_alignment_counts_as_alignment(self):
+        roles = [{"role": "Ticket alignment", "status": "PASS"}]
+        self.assertEqual(pr_report.find_role(roles, "alignment"), roles[0])
+        self.assertIsNone(pr_report.find_role([{"role": "Not alignment", "status": "PASS"}], "alignment"))
+
+
 if __name__ == "__main__":
     unittest.main()

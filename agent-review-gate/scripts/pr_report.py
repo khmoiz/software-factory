@@ -131,9 +131,15 @@ def last_push(commits):
     return parse_time(((commits[-1].get("commit") or {}).get("committer") or {}).get("date"))
 
 
+# Reviewer comments use the display name from the reviewer brief; rules use the short role key.
+# shortcut: fixed alias table, move it into review-rules.toml when a repo needs its own names.
+ROLE_ALIASES = {"alignment": ("ticket alignment",)}
+
+
 def find_role(roles, name):
-    """Exact, case-insensitive role match: `Not Security` is not `Security`."""
-    return next((r for r in roles if r["role"].casefold() == name.casefold()), None)
+    """Exact, case-insensitive role match (`Not Security` is not `Security`), plus the known aliases."""
+    names = {name.casefold(), *ROLE_ALIASES.get(name.casefold(), ())}
+    return next((r for r in roles if r["role"].casefold() in names), None)
 
 
 def tagged(lines, tag):
