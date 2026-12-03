@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import os
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -274,6 +275,11 @@ class MinLevelTest(unittest.TestCase):
         self.assertEqual(names("S0"), [])
         self.assertEqual(names("S1"), ["test"])
         self.assertEqual(names("S2"), ["test", "render"])
+
+
+class TriagePathTest(unittest.TestCase):
+    def test_default_triage_is_the_factory_copy(self):
+        self.assertTrue(os.path.isfile(rc.TRIAGE), rc.TRIAGE)
 
 
 if __name__ == "__main__":
