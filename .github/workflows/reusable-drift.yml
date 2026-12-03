@@ -35,7 +35,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - name: Lint workflows
-        run: actionlint
+        # job.workflow_sha is a real GitHub context that actionlint does not know yet.
+        run: actionlint -ignore 'property "workflow_sha" is not defined'
       - name: Check action pins
         run: pinact run --check
       - name: Check tool versions against mise.toml

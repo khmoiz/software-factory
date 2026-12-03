@@ -1,6 +1,7 @@
 """For each unfilled required field of applications/<job_id>/fill.json: label, pkey, and whether answers.json extra
 holds that key. Run from the job-hunter repo root:
   env -u PYTHONPATH .venv-career/bin/python <skill>/scripts/keycheck.py <job_id>"""
+
 import json
 import sys
 

@@ -1,0 +1,18 @@
+# Caller template. adopt.py replaces the zero sha with the software-factory main sha at adopt time.
+name: drift
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reusable-drift.yml  # same repo: the factory checks its own drift job at this commit
+    with:
+      check_settings: true  # adopt.py sets false for private repos: the free plan has no branch protection there

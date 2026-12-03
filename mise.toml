@@ -1,0 +1,8 @@
+# Tool versions for CI and local work. Pin exact versions.
+# The drift check (reusable-drift.yml) installs these with jdx/mise-action.
+[tools]
+python = "3.12.16"
+"aqua:gitleaks/gitleaks" = "8.30.1"
+"aqua:rhysd/actionlint" = "1.7.12"
+"aqua:suzuki-shunsuke/pinact" = "5.0.2"
+"aqua:astral-sh/ruff" = "0.17.6"

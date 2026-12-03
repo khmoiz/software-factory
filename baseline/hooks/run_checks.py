@@ -104,11 +104,17 @@ def select(checks, stage, files, level):
     ]
 
 
+def check_env():
+    """The hook's env without GIT_*: git exports GIT_DIR to hooks, and a check that runs git in a temp repo
+    would then change this repo (a test once set core.bare=true on the main checkout)."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def run_check(check, runner=None):
     runner = runner or subprocess.run
     start = time.monotonic()
     try:
-        proc = runner(check["run"], capture_output=True, text=True, check=False)
+        proc = runner(check["run"], capture_output=True, text=True, check=False, env=check_env())
     except OSError as exc:
         return False, time.monotonic() - start, f"cannot start {check['run'][0]}: {exc}"
     detail = "" if proc.returncode == 0 else (proc.stdout + proc.stderr)[-2000:]

@@ -1,0 +1,61 @@
+# Local check hooks for software-factory (Python). Source: baseline/hooks/checks.toml (example).
+# Commands match .github/workflows/ci.yml. Tool versions come from mise.toml.
+factory_ref = "8dfcdcb0c2ca78599d22716e380d90a2da67af31"  # v0.7.0
+
+[[checks]]
+name = "ruff-format"
+run = ["mise", "exec", "--", "ruff", "format", "--check"]
+paths = ["*.py"]
+stage = "pre-commit"
+
+[[checks]]
+name = "ruff-check"
+run = ["mise", "exec", "--", "ruff", "check"]
+paths = ["*.py"]
+stage = "pre-commit"
+
+[[checks]]
+name = "gitleaks"
+run = ["mise", "exec", "--", "gitleaks", "git", "--pre-commit", "--staged"]
+paths = ["**"]
+stage = "pre-commit"
+
+[[checks]]
+name = "unittest-agent-review-gate"
+run = ["mise", "exec", "--", "python3", "-m", "unittest", "discover", "agent-review-gate/scripts/tests"]
+paths = ["agent-review-gate/**"]
+stage = "pre-push"
+min_level = "S1"
+
+[[checks]]
+name = "unittest-baseline-scripts"
+run = ["mise", "exec", "--", "python3", "-m", "unittest", "discover", "baseline/scripts/tests"]
+paths = ["baseline/scripts/**"]
+stage = "pre-push"
+min_level = "S1"
+
+[[checks]]
+name = "unittest-baseline-hooks"
+run = ["mise", "exec", "--", "python3", "-m", "unittest", "discover", "baseline/hooks/tests"]
+paths = ["baseline/hooks/**"]
+stage = "pre-push"
+min_level = "S1"
+
+[[checks]]
+name = "actionlint"
+# Same -ignore as the ci.yml lint step (job.workflow_sha is not in actionlint's job context).
+run = ["mise", "exec", "--", "actionlint", "-ignore", 'property "workflow_sha" is not defined']
+paths = [".github/workflows/**"]
+stage = "pre-push"
+
+[[checks]]
+name = "actionlint-baseline"
+# actionlint with no args lints .github/workflows only; run takes no shell globs, so list the baseline files.
+run = [
+  "mise", "exec", "--", "actionlint",
+  "baseline/workflows/dependency-review.yml", "baseline/workflows/drift.yml", "baseline/workflows/pr-report.yml",
+  "baseline/workflows/review-gate.yml", "baseline/workflows/scorecard.yml", "baseline/workflows/secrets.yml",
+  "baseline/workflows/triage.yml",
+]
+paths = ["baseline/workflows/**"]
+stage = "pre-push"
