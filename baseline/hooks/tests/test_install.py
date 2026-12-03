@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -64,6 +65,33 @@ class InstallTests(unittest.TestCase):
         git(self.repo, "worktree", "add", "-q", str(wt), "-b", "feat")
         install.install(wt, run_path=RUN)
         self.assertTrue((self.repo / ".git" / "hooks" / "pre-push").exists())
+
+    def test_relative_hooks_path_is_used(self):
+        git(self.repo, "config", "core.hooksPath", ".githooks")
+        install.install(self.repo, run_path=RUN)
+        self.assertIn(install.MARK, (self.repo / ".githooks" / "pre-push").read_text())
+        self.assertFalse((self.hooks / "pre-push").exists())
+
+    def test_absolute_hooks_path_is_used_from_worktree(self):
+        target = Path(self.tmp.name) / "shared-hooks"
+        git(self.repo, "config", "core.hooksPath", str(target))
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "init")
+        wt = Path(self.tmp.name) / "wt"
+        git(self.repo, "worktree", "add", "-q", str(wt), "-b", "feat")
+        install.install(wt, run_path=RUN)
+        self.assertIn(install.MARK, (target / "pre-commit").read_text())
+
+    def test_unreadable_config_is_an_error(self):
+        with mock.patch.object(
+            install.subprocess,
+            "run",
+            side_effect=[
+                subprocess.CompletedProcess([], 0, stdout=".git\n", stderr=""),
+                subprocess.CompletedProcess([], 128, stdout="", stderr="fatal: bad config"),
+            ],
+        ):
+            with self.assertRaisesRegex(install.InstallError, "bad config"):
+                install.hooks_dir(self.repo)
 
 
 if __name__ == "__main__":

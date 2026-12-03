@@ -17,7 +17,7 @@ In each repo, from any worktree:
 python3 baseline/hooks/install.py
 ```
 
-Hooks go in the common git dir, so all worktrees share them. A hook that is not a local-checks stub is kept. Rerun with `--force` to replace it.
+Hooks go in `core.hooksPath` when the repo sets it (relative paths are taken from the worktree top), else in the common git dir, so all worktrees share them. A hook that is not a local-checks stub is kept. Rerun with `--force` to replace it.
 
 Each repo keeps its check list in `.github/local-checks.toml`. Copy `checks.toml` as a start. Each check has `name`, `run` (an argv list, no shell), `paths` (globs), and `stage` (`pre-commit` or `pre-push`).
 

@@ -28,17 +28,31 @@ def stub(stage, run_path):
     return f"#!/bin/sh\n{MARK}\nexec python3 {shlex.quote(str(run_path))} {stage}{extra}\n"
 
 
-def common_hooks_dir(repo):
+def hooks_dir(repo):
     proc = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "--git-common-dir"], capture_output=True, text=True, check=False
     )
     if proc.returncode != 0:
         raise InstallError(f"not a git repo: {repo}")
-    return (Path(repo) / proc.stdout.strip()).resolve() / "hooks"
+    common = (Path(repo) / proc.stdout.strip()).resolve()
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "config", "--get", "core.hooksPath"], capture_output=True, text=True, check=False
+    )
+    if proc.returncode == 1:  # unset
+        return common / "hooks"
+    if proc.returncode != 0:
+        raise InstallError(f"git config failed in {repo}: {proc.stderr.strip()}")
+    path = Path(proc.stdout.strip()).expanduser()
+    if not path.is_absolute():  # git resolves a relative hooksPath from the worktree top
+        top = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False
+        )
+        path = Path(top.stdout.strip()) / path
+    return path
 
 
 def install(repo, force=False, run_path=RUN):
-    hooks = common_hooks_dir(repo)
+    hooks = hooks_dir(repo)
     for stage in STAGES:
         path = hooks / stage
         if path.exists() and MARK not in path.read_text(errors="replace") and not force:
