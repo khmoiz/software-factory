@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Print one status row per registered repo. Read-only: uses gh api. Cells that fail with 403/404 show n/a."""
+"""Print one status row per registered repo. Read-only: uses gh api. Cells that fail with 403/404 show n/a.
+
+The settings cell compares live main-branch protection with the repo's .github/settings.yml.
+The Settings app applies settings.yml on push; this cell shows drift on demand.
+"""
 
 import json
 import re
@@ -8,11 +12,23 @@ import sys
 import tomllib
 from pathlib import Path
 
+import yaml
+
 BASE = Path(__file__).resolve().parent.parent  # the baseline/ folder
 BRANCH = "main"
 DRIFT_WORKFLOW = "drift.yml"
 NA = "n/a"
-HEADER = ["repo", "baseline", "protected", "required checks", "dependabot", "code-scan", "secret-scan", "drift"]
+HEADER = [
+    "repo",
+    "baseline",
+    "protected",
+    "required checks",
+    "settings",
+    "dependabot",
+    "code-scan",
+    "secret-scan",
+    "drift",
+]
 
 
 class GhError(Exception):
@@ -37,15 +53,53 @@ def na(err):
     return NA
 
 
-def protection(repo):
+def live_protection(repo):
+    """Live protection of the main branch. {} when the branch is not protected."""
     try:
-        data = json.loads(gh(["api", f"repos/{repo}/branches/{BRANCH}/protection"]))
+        return json.loads(gh(["api", f"repos/{repo}/branches/{BRANCH}/protection"]))
     except GhError as err:
         if "Branch not protected" in err.message:
-            return "n", "-"
+            return {}
+        raise
+
+
+def required_checks(data):
+    return (data.get("required_status_checks") or {}).get("contexts") or []
+
+
+def protection(repo):
+    try:
+        data = live_protection(repo)
+    except GhError as err:
         return na(err), NA
-    contexts = (data.get("required_status_checks") or {}).get("contexts") or []
-    return "y", ",".join(contexts) or "none"
+    if not data:
+        return "n", "-"
+    return "y", ",".join(required_checks(data)) or "none"
+
+
+def settings_cell(repo):
+    """ok, drift: <fields>, or n/a when settings.yml or live protection cannot be read."""
+    try:
+        text = gh(["api", "-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/.github/settings.yml"])
+        live = live_protection(repo)
+    except GhError as err:
+        return na(err)
+    branches = {b.get("name"): b for b in (yaml.safe_load(text) or {}).get("branches") or []}
+    if BRANCH not in branches:
+        return NA
+    want = branches[BRANCH].get("protection") or {}
+    expected = {
+        "required checks": sorted((want.get("required_status_checks") or {}).get("contexts") or []),
+        "allow_force_pushes": bool(want.get("allow_force_pushes")),
+        "allow_deletions": bool(want.get("allow_deletions")),
+    }
+    actual = {
+        "required checks": sorted(required_checks(live)),
+        "allow_force_pushes": bool((live.get("allow_force_pushes") or {}).get("enabled")),
+        "allow_deletions": bool((live.get("allow_deletions") or {}).get("enabled")),
+    }
+    drift = [field for field in expected if expected[field] != actual[field]]
+    return f"drift: {', '.join(drift)}" if drift else "ok"
 
 
 def alert_count(repo, endpoint):
@@ -77,6 +131,7 @@ def status_row(repo, baseline):
         baseline or "-",
         prot,
         checks,
+        settings_cell(repo),
         alert_count(repo, "dependabot/alerts"),
         alert_count(repo, "code-scanning/alerts"),
         alert_count(repo, "secret-scanning/alerts"),
