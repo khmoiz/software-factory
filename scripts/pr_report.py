@@ -2,7 +2,10 @@
 """PR status report: one sticky comment built only from data already on the PR.
 
 Usage:
-  python3 scripts/pr_report.py <pr> [--post] [--repo OWNER/NAME]
+  python3 scripts/pr_report.py <pr> [--post] [--repo OWNER/NAME] [--rules PATH]
+
+--repo defaults to GITHUB_REPOSITORY. --rules defaults to env REVIEW_RULES, else
+.github/review-rules.toml in the current directory (the calling repo).
 
 Prints the Markdown report. With --post, creates or edits the sticky comment
 (marker line below). Python stdlib only; reads and writes through `gh api`,
@@ -31,7 +34,6 @@ import sys
 MARKER = "<!-- pr-report -->"
 ROUND_CAP = 3
 TOP_FILES = 15
-DEFAULT_REPO = "khmoiz/loopview"
 GITHUB_BODY_LIMIT = 65000
 
 PR_NUMBER_RE = re.compile(r"[0-9]{1,9}")
@@ -353,6 +355,10 @@ def post(repo, pr, body, comments):
     return "created"
 
 
+def default_rules_path():
+    return os.environ.get("REVIEW_RULES") or os.path.join(".github", "review-rules.toml")
+
+
 def validate_pr(value):
     if not PR_NUMBER_RE.fullmatch(value or ""):
         raise argparse.ArgumentTypeError("PR number must be digits")
@@ -363,15 +369,20 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("pr", type=validate_pr)
     ap.add_argument("--post", action="store_true", help="create or edit the sticky comment")
-    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", DEFAULT_REPO))
+    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"),
+                    help="OWNER/NAME (default: GITHUB_REPOSITORY)")
+    ap.add_argument("--rules", default=None, help="rules file (default: REVIEW_RULES or .github/review-rules.toml)")
     args = ap.parse_args(argv)
-    if not REPO_RE.fullmatch(args.repo):
-        ap.error("--repo must be OWNER/NAME")
+    if not REPO_RE.fullmatch(args.repo or ""):
+        ap.error("pass --repo OWNER/NAME (GITHUB_REPOSITORY is not set)")
+    rules_path = args.rules or default_rules_path()
+    if not os.path.isfile(rules_path):
+        ap.error(f"rules file not found: {rules_path}")
     try:
         data = fetch(args.repo, args.pr)
         import triage  # lazy: triage imports this module
         plan = triage.build_result(args.pr, data["meta"]["base"]["ref"],
-                                   triage.changed_paths(data["files"]), triage.load_rules())
+                                   triage.changed_paths(data["files"]), triage.load_rules(rules_path))
         body = build_report(data["meta"], data["comments"], data["files"],
                             data["commits"], data["checks"], plan)
         print(body)

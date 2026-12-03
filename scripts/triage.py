@@ -2,10 +2,11 @@
 """Severity triage: map changed paths to a review level (S0 to S4).
 
 Usage:
-  python3 scripts/triage.py <pr> [--repo OWNER/NAME] [--json] [--label]
-  python3 scripts/triage.py --base <ref> [--json]
+  python3 scripts/triage.py <pr> [--repo OWNER/NAME] [--rules PATH] [--json] [--label]
+  python3 scripts/triage.py --base <ref> [--rules PATH] [--json]
 
-Rules: .github/review-rules.toml. Each changed file takes the highest level whose
+Rules: --rules PATH, else env REVIEW_RULES, else .github/review-rules.toml in the
+current directory (the calling repo). Each changed file takes the highest level whose
 globs match it; unmatched files take `default`. The PR takes the highest file level.
 A PR into a `release_base` glob (release/*) takes the top level. --label sets one sev:S0..sev:S4
 label on the PR and removes the other sev labels. Python stdlib only; GitHub access
@@ -26,7 +27,6 @@ sys.path.insert(0, HERE)
 
 import pr_report  # noqa: E402  (reuses gh_api, gh_list, validate_pr)
 
-RULES_PATH = os.path.join(os.path.dirname(HERE), ".github", "review-rules.toml")
 LEVEL_RE = re.compile(r"S[0-4]")
 LABEL_COLOR = "ededed"
 
@@ -50,7 +50,7 @@ def validate_rules(data):
     return data
 
 
-def load_rules(path=RULES_PATH):
+def load_rules(path):
     with open(path, "rb") as fh:
         return validate_rules(tomllib.load(fh))
 
@@ -172,7 +172,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("pr", nargs="?", type=pr_report.validate_pr)
     ap.add_argument("--base", help="git ref to diff against (no PR)")
-    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", pr_report.DEFAULT_REPO))
+    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"),
+                    help="OWNER/NAME (default: GITHUB_REPOSITORY)")
+    ap.add_argument("--rules", default=None, help="rules file (default: REVIEW_RULES or .github/review-rules.toml)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--label", action="store_true", help="set the sev:S* label on the PR")
     args = ap.parse_args(argv)
@@ -180,9 +182,12 @@ def main(argv=None):
         ap.error("give exactly one of <pr> or --base")
     if args.base and (args.base.startswith("-") or args.label):
         ap.error("--base takes a ref only (no leading '-', no --label)")
-    if not pr_report.REPO_RE.fullmatch(args.repo):
-        ap.error("--repo must be OWNER/NAME")
-    rules = load_rules()
+    if args.pr and not pr_report.REPO_RE.fullmatch(args.repo or ""):
+        ap.error("pass --repo OWNER/NAME (GITHUB_REPOSITORY is not set)")
+    rules_path = args.rules or pr_report.default_rules_path()
+    if not os.path.isfile(rules_path):
+        ap.error(f"rules file not found: {rules_path}")
+    rules = load_rules(rules_path)
     try:
         if args.pr:
             base = json.loads(pr_report.gh_api(f"repos/{args.repo}/pulls/{args.pr}"))["base"]["ref"]

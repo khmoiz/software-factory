@@ -143,7 +143,7 @@ class ParsingTests(unittest.TestCase):
 
 class RequiredRolesTests(unittest.TestCase):
     def plan(self):
-        return triage.build_result(80, "main", ["src/actions.rs"], triage.load_rules())
+        return triage.build_result(80, "main", ["src/actions.rs"], triage.load_rules(os.path.join(FIXTURES, "review-rules.toml")))
 
     def test_level_and_required_roles_with_missing(self):
         c = [comment(1, "Security: PASS"), comment(2, "Software dev: CHANGES\nB: a.rs:1 x")]

@@ -1,5 +1,7 @@
 """Tests for scripts/triage.py. Run: python3 -m unittest discover scripts/tests"""
 
+import contextlib
+import io
 import json
 import os
 import sys
@@ -11,7 +13,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import triage  # noqa: E402
 
 FIXTURES = os.path.join(HERE, "fixtures")
-RULES = triage.load_rules()
+RULES = triage.load_rules(os.path.join(FIXTURES, "review-rules.toml"))
 
 
 def files(name):
@@ -109,6 +111,15 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(result["base"], "main")
         self.assertEqual(result["models"]["security"], "opus")
         self.assertIsNone(triage.build_result(None, "dev", [], RULES)["pr"])
+
+
+class RulesFileTests(unittest.TestCase):
+    def test_missing_rules_file_exits_nonzero_with_message(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            triage.main(["--base", "main", "--rules", "/nonexistent/review-rules.toml"])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("rules file not found: /nonexistent/review-rules.toml", err.getvalue())
 
 
 if __name__ == "__main__":
