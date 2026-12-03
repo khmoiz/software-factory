@@ -346,5 +346,12 @@ class RulesTests(unittest.TestCase):
             triage.validate_rules(dict(RULES, areas={"Broken": "("}))
 
 
+class QuoteLinkTest(unittest.TestCase):
+    def test_no_fake_link_or_image(self):
+        out = pr_report.quote("![x](https://evil.test/a.png) [ok](https://evil.test)")
+        self.assertNotIn("](", out.replace("\\]", ""))
+        self.assertTrue(out.startswith("\\!\\["))
+
+
 if __name__ == "__main__":
     unittest.main()

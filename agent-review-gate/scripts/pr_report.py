@@ -201,10 +201,10 @@ def tagged(lines, tag):
 
 
 def quote(text):
-    """Neutralise user text: no mentions, no marker or HTML, no table breaks."""
+    """Neutralise user text: no mentions, no marker or HTML, no table breaks, no fake links or images."""
     text = text.replace("`", "'").replace("@", "@\u200b")
     text = text.replace("<", "&lt;").replace(">", "&gt;").replace("|", "\\|")
-    return text
+    return text.replace("[", "\\[").replace("]", "\\]").replace("!", "\\!")
 
 
 def open_blockers(blockers, later_lines):
