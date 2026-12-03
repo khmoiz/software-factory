@@ -2,6 +2,7 @@
 what apply_kit._stored returns for the label. Run from the job-hunter repo root:
   env -u PYTHONPATH .venv-career/bin/python <skill>/scripts/add_answer.py "<exact label>" "<answer>"   (answer "-" = test only)
 Back up career/answers.json first."""
+
 import json
 import sys
 

@@ -1,6 +1,7 @@
 """Move a jobhunter card from review back to ready for its implementer (Hermes reopen_review_task).
 Use after a reviewer fail verdict when block/release keeps returning the card to review.
 Usage: ~/.hermes/tools/python-3.14.9+*/bin/python3 reopen_review.py <task_id>   (reclaim a running review first)"""
+
 import sys
 
 sys.path.insert(0, "~/.hermes/hermes-agent")

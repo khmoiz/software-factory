@@ -5,6 +5,7 @@ Install: copy to ~/.hermes/agent-hooks/no_delete.py, chmod +x, run --selftest, t
 and add {"event": "pre_tool_call", "command": "<abs path>"} to the "approvals" list in
 ~/.hermes/profiles/<p>/shell-hooks-allowlist.json (gateway workers never answer the consent prompt).
 Exit 2 with a block message stops the tool call."""
+
 import json
 import re
 import sys
@@ -15,11 +16,14 @@ DELETE = re.compile(
     r"|\bfind\b[^\n]*\s-delete\b|\bfind\b[^\n]*-exec\s+rm\b"
     r"|\bgit\s+clean\b|\bgit\s+rm\b(?![^\n;&|]*--cached)"
     r"|\bshutil\.rmtree\b|\bos\.(remove|unlink|rmdir|removedirs)\b|\.unlink\(|\.rmdir\("
-    r"|\bfs\.(rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync)\b|\bxargs\b[^\n]*\brm\b")
+    r"|\bfs\.(rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync)\b|\bxargs\b[^\n]*\brm\b"
+)
 
-MSG = ("Blocked by owner rule: no deletes. Move the file to a .trash folder in the same directory: "
-       "mkdir -p <dir>/.trash && mv <file> <dir>/.trash/  (if the name exists there, add .<YYYYmmdd-HHMMSS> "
-       "before the extension). `git rm --cached` is allowed only where the card names it.")
+MSG = (
+    "Blocked by owner rule: no deletes. Move the file to a .trash folder in the same directory: "
+    "mkdir -p <dir>/.trash && mv <file> <dir>/.trash/  (if the name exists there, add .<YYYYmmdd-HHMMSS> "
+    "before the extension). `git rm --cached` is allowed only where the card names it."
+)
 
 
 def blocked(payload):
@@ -29,11 +33,28 @@ def blocked(payload):
 
 
 def selftest():
-    bad = ["rm -f a.txt", "cd x && rm -rf y", "rmdir d", "find . -name '*.pyc' -delete", "git clean -fd",
-           "git rm tests/x.py", "python3 -c 'import os; os.remove(\"a\")'", "shutil.rmtree(p)", "Path(p).unlink()",
-           "ls | xargs rm", "unlink f"]
-    good = ["mkdir -p d/.trash && mv d/a.txt d/.trash/", "git rm --cached profile.json", "grep -rn remove src",
-            "npm run format", "echo confirm", "git status", "cat rmlist.txt"]
+    bad = [
+        "rm -f a.txt",
+        "cd x && rm -rf y",
+        "rmdir d",
+        "find . -name '*.pyc' -delete",
+        "git clean -fd",
+        "git rm tests/x.py",
+        "python3 -c 'import os; os.remove(\"a\")'",
+        "shutil.rmtree(p)",
+        "Path(p).unlink()",
+        "ls | xargs rm",
+        "unlink f",
+    ]
+    good = [
+        "mkdir -p d/.trash && mv d/a.txt d/.trash/",
+        "git rm --cached profile.json",
+        "grep -rn remove src",
+        "npm run format",
+        "echo confirm",
+        "git status",
+        "cat rmlist.txt",
+    ]
     for c in bad:
         assert blocked({"tool_input": {"command": c}}), c
     for c in good:

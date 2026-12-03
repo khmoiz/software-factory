@@ -25,6 +25,7 @@ Usage:
 Output: JSON array of {line, type, pattern, span} (default), or the score object
 with --score.
 """
+
 import json
 import re
 import sys
@@ -34,113 +35,240 @@ __version__ = "0.4.1"
 # (type, human-readable pattern, compiled regex) — case-insensitive.
 # Adding a rule? Give it a weight in _WEIGHTS and a corpus sample in tests/.
 _RULES = [
-    ("hedge", "empty hedging stem",
-     re.compile(r"\b(it'?s|it is) (worth noting|important to (note|remember|understand))\b"
-                r"|\b(that said|needless to say|as we all know|at the end of the day)\b", re.I)),
-    ("listicle", "listicle stem with no point",
-     re.compile(r"\b(there are (several|a number of|many) (key |important )?"
-                r"(factors|considerations|things|ways|reasons)|"
-                r"here are (a few|some|several)|let'?s (explore|dive into|take a look))\b", re.I)),
-    ("transition", "dead transition",
-     re.compile(r"(?m)^\s*(moreover|furthermore|in addition|additionally)\b[,]?", re.I)),
-    ("stakes", "manufactured stakes",
-     re.compile(r"\b(in today'?s (fast-paced |digital |modern )?(world|landscape|era)|"
-                r"now more than ever|more important than ever|"
-                r"the stakes have never been higher)\b", re.I)),
-    ("candor", "performed candor",
-     re.compile(r"\b(let'?s be honest|let'?s be real|here'?s the thing|"
-                r"truth be told|i'?ll be honest)\b", re.I)),
-    ("rhetq", "rhetorical-question opener",
-     re.compile(r"(?m)^\s*(what if i told you|ever wondered|have you ever)\b", re.I)),
-    ("notonly", "not-only-but-also padding",
-     re.compile(r"\bnot only\b.*\bbut also\b", re.I)),
+    (
+        "hedge",
+        "empty hedging stem",
+        re.compile(
+            r"\b(it'?s|it is) (worth noting|important to (note|remember|understand))\b"
+            r"|\b(that said|needless to say|as we all know|at the end of the day)\b",
+            re.I,
+        ),
+    ),
+    (
+        "listicle",
+        "listicle stem with no point",
+        re.compile(
+            r"\b(there are (several|a number of|many) (key |important )?"
+            r"(factors|considerations|things|ways|reasons)|"
+            r"here are (a few|some|several)|let'?s (explore|dive into|take a look))\b",
+            re.I,
+        ),
+    ),
+    (
+        "transition",
+        "dead transition",
+        re.compile(r"(?m)^\s*(moreover|furthermore|in addition|additionally)\b[,]?", re.I),
+    ),
+    (
+        "stakes",
+        "manufactured stakes",
+        re.compile(
+            r"\b(in today'?s (fast-paced |digital |modern )?(world|landscape|era)|"
+            r"now more than ever|more important than ever|"
+            r"the stakes have never been higher)\b",
+            re.I,
+        ),
+    ),
+    (
+        "candor",
+        "performed candor",
+        re.compile(
+            r"\b(let'?s be honest|let'?s be real|here'?s the thing|"
+            r"truth be told|i'?ll be honest)\b",
+            re.I,
+        ),
+    ),
+    (
+        "rhetq",
+        "rhetorical-question opener",
+        re.compile(r"(?m)^\s*(what if i told you|ever wondered|have you ever)\b", re.I),
+    ),
+    ("notonly", "not-only-but-also padding", re.compile(r"\bnot only\b.*\bbut also\b", re.I)),
     # --- intensifier, split: filler adverbs (real over-correction tell) vs.
     #     degree words (often legitimate, kept as a low-weight candidate) ---
-    ("intensifier_filler", "filler intensifier adverb",
-     re.compile(r"\b(truly|genuinely|honestly|literally|simply|basically|"
-                r"essentially|undoubtedly|certainly|definitely)\s+\w+", re.I)),
-    ("intensifier_degree", "degree intensifier (often legit)",
-     # require a lowercase, modifiable follower — kills "very Tuesday"
-     # (proper noun) and "very much"/"really the" (function-word) false hits.
-     # NB: compiled WITHOUT global re.I so the [A-Z] proper-noun guard stays
-     # case-sensitive; the intensifier word + stoplist are case-folded inline.
-     re.compile(r"\b(?i:very|really|extremely|incredibly|quite|rather)\s+"
-                r"(?i:(?!the\b|a\b|an\b|of\b|to\b|in\b|on\b|much\b|many\b|"
-                r"few\b|little\b|more\b))(?![A-Z])[a-z]\w+")),
+    (
+        "intensifier_filler",
+        "filler intensifier adverb",
+        re.compile(
+            r"\b(truly|genuinely|honestly|literally|simply|basically|"
+            r"essentially|undoubtedly|certainly|definitely)\s+\w+",
+            re.I,
+        ),
+    ),
+    (
+        "intensifier_degree",
+        "degree intensifier (often legit)",
+        # require a lowercase, modifiable follower — kills "very Tuesday"
+        # (proper noun) and "very much"/"really the" (function-word) false hits.
+        # NB: compiled WITHOUT global re.I so the [A-Z] proper-noun guard stays
+        # case-sensitive; the intensifier word + stoplist are case-folded inline.
+        re.compile(
+            r"\b(?i:very|really|extremely|incredibly|quite|rather)\s+"
+            r"(?i:(?!the\b|a\b|an\b|of\b|to\b|in\b|on\b|much\b|many\b|"
+            r"few\b|little\b|more\b))(?![A-Z])[a-z]\w+"
+        ),
+    ),
     # --- new rule types (v0.2.0) ---
-    ("weaselquant", "vague quantifier",
-     re.compile(r"\b(a (wide|broad) (variety|range|array) of|a number of|"
-                r"numerous|countless|myriad|a host of|a plethora of|"
-                r"various (different )?)\b", re.I)),
-    ("negparallel", "negative-parallel cadence",
-     re.compile(r"\b(it'?s not (just|merely|only)\b.*\bit'?s\b"
-                r"|this isn'?t (just )?about\b.*\bit'?s about\b)", re.I)),
-    ("delve", "LLM-lexicon filler",
-     re.compile(r"\b(delv(e|es|ing)|tapestry|a testament to|"
-                r"(in )?the realm of|navigat(e|es|ing) the (complex|intricat|nuanc)"
-                r"|at the end of the day|when it comes to)\b", re.I)),
-    ("conclusion", "wrap-up scaffolding",
-     re.compile(r"(?mi)^\s*(in conclusion|to sum up|in summary|to summarize|"
-                r"all in all)\b|\bthe key takeaway( here)? is\b", re.I)),
+    (
+        "weaselquant",
+        "vague quantifier",
+        re.compile(
+            r"\b(a (wide|broad) (variety|range|array) of|a number of|"
+            r"numerous|countless|myriad|a host of|a plethora of|"
+            r"various (different )?)\b",
+            re.I,
+        ),
+    ),
+    (
+        "negparallel",
+        "negative-parallel cadence",
+        re.compile(
+            r"\b(it'?s not (just|merely|only)\b.*\bit'?s\b"
+            r"|this isn'?t (just )?about\b.*\bit'?s about\b)",
+            re.I,
+        ),
+    ),
+    (
+        "delve",
+        "LLM-lexicon filler",
+        re.compile(
+            r"\b(delv(e|es|ing)|tapestry|a testament to|"
+            r"(in )?the realm of|navigat(e|es|ing) the (complex|intricat|nuanc)"
+            r"|at the end of the day|when it comes to)\b",
+            re.I,
+        ),
+    ),
+    (
+        "conclusion",
+        "wrap-up scaffolding",
+        re.compile(
+            r"(?mi)^\s*(in conclusion|to sum up|in summary|to summarize|"
+            r"all in all)\b|\bthe key takeaway( here)? is\b",
+            re.I,
+        ),
+    ),
     # NB: 'empower' is NOT a plain regex rule — it is sentence-aware (see
     # _empower_hits) so that standalone "leverage"/"robust" in genuine technical
     # prose stays silent. Only marketing-register buzzwords fire on their own.
-    ("triadic", "rule-of-three buzzword triplet",
-     re.compile(r"\b(fast|reliable|scalable|secure|robust|powerful|flexible|"
-                r"intuitive|seamless|efficient|innovative|modern),?\s+"
-                r"(fast|reliable|scalable|secure|robust|powerful|flexible|"
-                r"intuitive|seamless|efficient|innovative|modern),?\s+and\s+"
-                r"(fast|reliable|scalable|secure|robust|powerful|flexible|"
-                r"intuitive|seamless|efficient|innovative|modern)\b", re.I)),
-    ("calltoaction", "throat-clearing call to action",
-     re.compile(r"\b(let'?s dive (in|right in)|dive right in|buckle up|"
-                r"stay tuned|without further ado|let'?s get started|read on)\b", re.I)),
+    (
+        "triadic",
+        "rule-of-three buzzword triplet",
+        re.compile(
+            r"\b(fast|reliable|scalable|secure|robust|powerful|flexible|"
+            r"intuitive|seamless|efficient|innovative|modern),?\s+"
+            r"(fast|reliable|scalable|secure|robust|powerful|flexible|"
+            r"intuitive|seamless|efficient|innovative|modern),?\s+and\s+"
+            r"(fast|reliable|scalable|secure|robust|powerful|flexible|"
+            r"intuitive|seamless|efficient|innovative|modern)\b",
+            re.I,
+        ),
+    ),
+    (
+        "calltoaction",
+        "throat-clearing call to action",
+        re.compile(
+            r"\b(let'?s dive (in|right in)|dive right in|buckle up|"
+            r"stay tuned|without further ado|let'?s get started|read on)\b",
+            re.I,
+        ),
+    ),
     # --- harvested from stop-slop (MIT, Hardik Pandya); see slop-catalogue.md ---
     # These extend the taxonomy with tells stop-slop catalogued. Patterns are kept
     # narrow + idiom-anchored so honest technical prose stays silent (the project's
     # low-false-positive rule), unlike a blanket banned-word match.
-    ("throatclear", "throat-clearing opener",
-     re.compile(r"\b(the uncomfortable truth is|it turns out(,| that)|"
-                r"let me be clear|the real (problem|question|issue|reason) (is|here)"
-                r"|can we talk about|i'?m going to be honest"
-                r"|i'?ll be honest with you)\b", re.I)),
-    ("emphasis_crutch", "emphasis crutch",
-     re.compile(r"\b(let that sink in|make no mistake|this matters because|"
-                r"here'?s why (that|this) matters)\b", re.I)),
-    ("metacommentary", "meta-commentary scaffolding",
-     re.compile(r"\b(plot twist|spoiler( alert)?|let me walk you through|"
-                r"in this (section|post|article|chapter)[, ]+(we|i)'?ll|"
-                r"as we'?ll see|i want to explore|you already know this,? but)\b", re.I)),
-    ("binarycontrast", "binary-contrast cadence",
-     re.compile(r"\b(the (answer|question|problem|issue) (isn'?t|is not)\b.*?\bit'?s\b"
-                r"|isn'?t the problem[.,]\s+\w+\s+is\b"
-                r"|it'?s not (that )?\w+[.,]\s+it'?s that\b)", re.I)),
-    ("neglisting", "negative listing",
-     re.compile(r"\bit wasn'?t\b.*?\bit wasn'?t\b.*?\bit was\b", re.I)),
-    ("bizjargon", "business-jargon idiom",
-     re.compile(r"\b(circle back|double down|move the needle|low-hanging fruit|"
-                r"boil the ocean|take a step back|on the same page|moving forward|"
-                r"lean into|deep dive)\b", re.I)),
+    (
+        "throatclear",
+        "throat-clearing opener",
+        re.compile(
+            r"\b(the uncomfortable truth is|it turns out(,| that)|"
+            r"let me be clear|the real (problem|question|issue|reason) (is|here)"
+            r"|can we talk about|i'?m going to be honest"
+            r"|i'?ll be honest with you)\b",
+            re.I,
+        ),
+    ),
+    (
+        "emphasis_crutch",
+        "emphasis crutch",
+        re.compile(
+            r"\b(let that sink in|make no mistake|this matters because|"
+            r"here'?s why (that|this) matters)\b",
+            re.I,
+        ),
+    ),
+    (
+        "metacommentary",
+        "meta-commentary scaffolding",
+        re.compile(
+            r"\b(plot twist|spoiler( alert)?|let me walk you through|"
+            r"in this (section|post|article|chapter)[, ]+(we|i)'?ll|"
+            r"as we'?ll see|i want to explore|you already know this,? but)\b",
+            re.I,
+        ),
+    ),
+    (
+        "binarycontrast",
+        "binary-contrast cadence",
+        re.compile(
+            r"\b(the (answer|question|problem|issue) (isn'?t|is not)\b.*?\bit'?s\b"
+            r"|isn'?t the problem[.,]\s+\w+\s+is\b"
+            r"|it'?s not (that )?\w+[.,]\s+it'?s that\b)",
+            re.I,
+        ),
+    ),
+    ("neglisting", "negative listing", re.compile(r"\bit wasn'?t\b.*?\bit wasn'?t\b.*?\bit was\b", re.I)),
+    (
+        "bizjargon",
+        "business-jargon idiom",
+        re.compile(
+            r"\b(circle back|double down|move the needle|low-hanging fruit|"
+            r"boil the ocean|take a step back|on the same page|moving forward|"
+            r"lean into|deep dive)\b",
+            re.I,
+        ),
+    ),
     # --- harvested from stop-slop community PRs (#4, #5, #8); see slop-catalogue.md ---
-    ("assistantvoice", "assistant voice / sycophancy",
-     re.compile(r"\b(great question|good question|i'?d be happy to|i'?m happy to|"
-                r"happy to help|glad you asked|i'?d love to help|"
-                r"as an ai( language model)?|"
-                r"i hope (this (email|message) )?finds you well|"
-                r"i hope (you'?re|all is)( doing)? well)\b", re.I)),
-    ("transformchain", "transformation chain",
-     re.compile(r"\b(\w+) becomes? (\w+)[.,]\s+\2 becomes?\b", re.I)),
-    ("correctivereveal", "corrective reveal / contrarian posturing",
-     re.compile(r"\b(you'?ve been told|here'?s the (actual )?truth"
-                r"|(everyone|they all) says?\b.{0,40}\bthey'?re wrong)\b", re.I)),
-    ("forcedcohesion", "forced cohesion",
-     re.compile(r"\byou can'?t have one without the other\b", re.I)),
-    ("copula", "copula avoidance / significance inflation",
-     re.compile(r"\b(boasts|(serves|stands) as a "
-                r"(testament|reminder|symbol|cornerstone))\b", re.I)),
-    ("hedgestack", "stacked hedges",
-     re.compile(r"\b(might|may|could)\s+(possibly|potentially|perhaps)\b"
-                r"|\b(possibly|perhaps)\s+(might|could|may)\b", re.I)),
+    (
+        "assistantvoice",
+        "assistant voice / sycophancy",
+        re.compile(
+            r"\b(great question|good question|i'?d be happy to|i'?m happy to|"
+            r"happy to help|glad you asked|i'?d love to help|"
+            r"as an ai( language model)?|"
+            r"i hope (this (email|message) )?finds you well|"
+            r"i hope (you'?re|all is)( doing)? well)\b",
+            re.I,
+        ),
+    ),
+    ("transformchain", "transformation chain", re.compile(r"\b(\w+) becomes? (\w+)[.,]\s+\2 becomes?\b", re.I)),
+    (
+        "correctivereveal",
+        "corrective reveal / contrarian posturing",
+        re.compile(
+            r"\b(you'?ve been told|here'?s the (actual )?truth"
+            r"|(everyone|they all) says?\b.{0,40}\bthey'?re wrong)\b",
+            re.I,
+        ),
+    ),
+    ("forcedcohesion", "forced cohesion", re.compile(r"\byou can'?t have one without the other\b", re.I)),
+    (
+        "copula",
+        "copula avoidance / significance inflation",
+        re.compile(
+            r"\b(boasts|(serves|stands) as a "
+            r"(testament|reminder|symbol|cornerstone))\b",
+            re.I,
+        ),
+    ),
+    (
+        "hedgestack",
+        "stacked hedges",
+        re.compile(
+            r"\b(might|may|could)\s+(possibly|potentially|perhaps)\b"
+            r"|\b(possibly|perhaps)\s+(might|could|may)\b",
+            re.I,
+        ),
+    ),
 ]
 
 # Aggressive, opt-in rules for `--profile stop-slop`: stop-slop bans these
@@ -150,10 +278,12 @@ _RULES = [
 # report + over-correction guardrails on top.
 _PROFILE_EXTRA_RULES = {
     "stop-slop": [
-        ("adverb_ly", "-ly adverb (stop-slop bans all)",
-         re.compile(r"\b\w{3,}ly\b", re.I)),
-        ("wh_opener", "Wh- question opener (stop-slop bans)",
-         re.compile(r"(?mi)^\s*(what|when|where|which|who|why|how)\b")),
+        ("adverb_ly", "-ly adverb (stop-slop bans all)", re.compile(r"\b\w{3,}ly\b", re.I)),
+        (
+            "wh_opener",
+            "Wh- question opener (stop-slop bans)",
+            re.compile(r"(?mi)^\s*(what|when|where|which|who|why|how)\b"),
+        ),
         ("emdash_any", "any em-dash (stop-slop bans)", re.compile(r"—")),
     ],
 }
@@ -164,14 +294,35 @@ _PROFILE_EXTRA_WEIGHTS = {
 # Severity weights — the tuning surface. Higher = stronger slop tell.
 # Bands align to references/rubric.md cutoffs once turned into a 0..100 score.
 _WEIGHTS = {
-    "listicle": 20, "stakes": 20, "candor": 18, "rhetq": 18,
-    "calltoaction": 16, "delve": 16, "metacommentary": 16, "hedge": 15,
-    "throatclear": 15, "conclusion": 14, "emphasis_crutch": 14,
-    "assistantvoice": 18, "correctivereveal": 16,
-    "emdash": 12, "weaselquant": 12, "negparallel": 12, "binarycontrast": 12,
-    "neglisting": 12, "transformchain": 14, "forcedcohesion": 12, "hedgestack": 12,
-    "copula": 10, "transition": 10, "notonly": 10, "intensifier_filler": 10,
-    "empower": 8, "triadic": 8, "bizjargon": 8, "intensifier_degree": 6,
+    "listicle": 20,
+    "stakes": 20,
+    "candor": 18,
+    "rhetq": 18,
+    "calltoaction": 16,
+    "delve": 16,
+    "metacommentary": 16,
+    "hedge": 15,
+    "throatclear": 15,
+    "conclusion": 14,
+    "emphasis_crutch": 14,
+    "assistantvoice": 18,
+    "correctivereveal": 16,
+    "emdash": 12,
+    "weaselquant": 12,
+    "negparallel": 12,
+    "binarycontrast": 12,
+    "neglisting": 12,
+    "transformchain": 14,
+    "forcedcohesion": 12,
+    "hedgestack": 12,
+    "copula": 10,
+    "transition": 10,
+    "notonly": 10,
+    "intensifier_filler": 10,
+    "empower": 8,
+    "triadic": 8,
+    "bizjargon": 8,
+    "intensifier_degree": 6,
 }
 
 
@@ -183,10 +334,13 @@ _EMPOWER_MARKETING = re.compile(
     r"\b(empower(s|ing)?|seamless(ly)?|frictionless|turnkey|synerg(y|ies)|"
     r"cutting-edge|bleeding-edge|state-of-the-art|best-in-class|world-class|"
     r"game-?chang(er|ing)|supercharg(e|es|ing)|next-generation|paradigm shift)\b",
-    re.I)
+    re.I,
+)
 _EMPOWER_RIDER = re.compile(
     r"\b(leverag(e|es|ing|ed)|robust|unlock(s|ing|ed)?|harness(es|ing)?|"
-    r"elevate(s|d)?|streamlin(e|es|ed|ing))\b", re.I)
+    r"elevate(s|d)?|streamlin(e|es|ed|ing))\b",
+    re.I,
+)
 
 
 def _empower_hits(text):
@@ -203,12 +357,10 @@ def _empower_hits(text):
         for sent in re.split(r"(?<=[.!?])\s+", line):
             marketing = list(_EMPOWER_MARKETING.finditer(sent))
             for m in marketing:
-                out.append({"line": i, "type": "empower", "pattern": label,
-                            "span": m.group(0).strip()[:120]})
+                out.append({"line": i, "type": "empower", "pattern": label, "span": m.group(0).strip()[:120]})
             if marketing:  # register is already marketing → riders count too
                 for m in _EMPOWER_RIDER.finditer(sent):
-                    out.append({"line": i, "type": "empower", "pattern": label,
-                                "span": m.group(0).strip()[:120]})
+                    out.append({"line": i, "type": "empower", "pattern": label, "span": m.group(0).strip()[:120]})
     return out
 
 
@@ -218,9 +370,14 @@ def _emdash_hits(text):
     for i, line in enumerate(text.splitlines(), 1):
         for sent in re.split(r"(?<=[.!?])\s+", line):
             if sent.count("—") >= 2:
-                out.append({"line": i, "type": "emdash",
-                            "pattern": "em-dash density (>=2 in a sentence)",
-                            "span": sent.strip()[:120]})
+                out.append(
+                    {
+                        "line": i,
+                        "type": "emdash",
+                        "pattern": "em-dash density (>=2 in a sentence)",
+                        "span": sent.strip()[:120],
+                    }
+                )
     return out
 
 
@@ -250,8 +407,7 @@ def flag(text, profile="default"):
     for i, line in enumerate(text.splitlines(), 1):
         for typ, label, rx in _rules_for(profile):
             for m in rx.finditer(line):
-                hits.append({"line": i, "type": typ, "pattern": label,
-                             "span": m.group(0).strip()[:120]})
+                hits.append({"line": i, "type": typ, "pattern": label, "span": m.group(0).strip()[:120]})
     hits.extend(_empower_hits(text))
     hits.extend(_emdash_hits(text))
     hits.sort(key=lambda h: (h["line"], h["type"]))
@@ -324,9 +480,13 @@ def _score_paragraph(start_line, lines, profile="default"):
     for h in hits:
         by_type[h["type"]] = by_type.get(h["type"], 0) + 1
     return {
-        "index": None, "line_start": start_line, "words": words,
-        "slop_score": slop_score, "slop_band": _band(slop_score),
-        "hits": hits, "by_type": by_type,
+        "index": None,
+        "line_start": start_line,
+        "words": words,
+        "slop_score": slop_score,
+        "slop_band": _band(slop_score),
+        "hits": hits,
+        "by_type": by_type,
     }, words
 
 
@@ -339,16 +499,15 @@ def score(text, profile="default"):
         paras.append(p)
         weights.append(w)
     total_words = sum(weights) or 1
-    overall_score = round(
-        sum(p["slop_score"] * w for p, w in zip(paras, weights)) / total_words
-    ) if paras else 100
+    overall_score = round(sum(p["slop_score"] * w for p, w in zip(paras, weights)) / total_words) if paras else 100
     return {
         "v": 2,
         "note": "slop_band measures surface slop tells only, not humanness; "
-                "a clean-scoring paragraph can still be hollow (no claim).",
+        "a clean-scoring paragraph can still be hollow (no claim).",
         "paragraphs": paras,
         "overall": {
-            "slop_score": overall_score, "slop_band": _band(overall_score),
+            "slop_score": overall_score,
+            "slop_band": _band(overall_score),
             "paragraph_count": len(paras),
             "total_hits": sum(len(p["hits"]) for p in paras),
         },
@@ -358,11 +517,11 @@ def score(text, profile="default"):
 # --- selftest ----------------------------------------------------------------
 
 _SELFTEST = (
-    "It's worth noting that caching helps.\n"          # 1  hedge
+    "It's worth noting that caching helps.\n"  # 1  hedge
     "There are several key factors to consider here.\n"  # 2  listicle
-    "Moreover, the system is robust.\n"                # 3  transition; empower SILENT (standalone robust)
-    "In today's fast-paced world, speed matters.\n"    # 4  stakes
-    "Let's be honest, nobody reads docs.\n"            # 5  candor
+    "Moreover, the system is robust.\n"  # 3  transition; empower SILENT (standalone robust)
+    "In today's fast-paced world, speed matters.\n"  # 4  stakes
+    "Let's be honest, nobody reads docs.\n"  # 5  candor
     "This is a truly important and really useful tool.\n"  # 6  filler + degree
     "It was fast — clean — and obviously correct — somehow.\n"  # 7  emdash
     "We must delve into the rich tapestry of various options.\n"  # 8  delve+weaselquant
@@ -391,37 +550,65 @@ _CLEAN_LINES = {11, 13}
 def _selftest():
     hits = flag(_SELFTEST)
     types = {h["type"] for h in hits}
-    expected = {"hedge", "listicle", "transition", "stakes", "candor",
-                "intensifier_filler", "intensifier_degree", "emdash",
-                "delve", "weaselquant", "calltoaction", "conclusion",
-                "empower", "throatclear", "emphasis_crutch", "metacommentary",
-                "binarycontrast", "bizjargon", "neglisting", "assistantvoice",
-                "transformchain", "correctivereveal", "forcedcohesion",
-                "copula", "hedgestack"}
+    expected = {
+        "hedge",
+        "listicle",
+        "transition",
+        "stakes",
+        "candor",
+        "intensifier_filler",
+        "intensifier_degree",
+        "emdash",
+        "delve",
+        "weaselquant",
+        "calltoaction",
+        "conclusion",
+        "empower",
+        "throatclear",
+        "emphasis_crutch",
+        "metacommentary",
+        "binarycontrast",
+        "bizjargon",
+        "neglisting",
+        "assistantvoice",
+        "transformchain",
+        "correctivereveal",
+        "forcedcohesion",
+        "copula",
+        "hedgestack",
+    }
     missing = expected - types
     clean_line_hits = [h for h in hits if h["line"] in _CLEAN_LINES]
     # the degree-only line (12) must NOT contain a stronger tell than degree
     degree_line = [h for h in hits if h["line"] == 12]
-    degree_ok = all(h["type"] == "intensifier_degree" for h in degree_line) \
-        and len(degree_line) >= 1
+    degree_ok = all(h["type"] == "intensifier_degree" for h in degree_line) and len(degree_line) >= 1
     # standalone 'robust' (line 3) must NOT raise an empower hit
-    empower_silent_ok = not [h for h in hits
-                             if h["line"] in {3, 13} and h["type"] == "empower"]
+    empower_silent_ok = not [h for h in hits if h["line"] in {3, 13} and h["type"] == "empower"]
     # scoring sanity: slop-heavy text scores low; clean line scores strong
     sc = score(_SELFTEST)
-    ok = (not missing and not clean_line_hits and degree_ok
-          and empower_silent_ok and sc["overall"]["slop_band"] in {"weak", "fail"})
-    print(json.dumps({
-        "ok": ok,
-        "version": __version__,
-        "types_found": sorted(types),
-        "missing": sorted(missing),
-        "false_positives_on_clean_line": clean_line_hits,
-        "degree_line_ok": degree_ok,
-        "empower_silent_on_standalone_riders": empower_silent_ok,
-        "overall_slop_band": sc["overall"]["slop_band"],
-        "total_hits": len(hits),
-    }, indent=2))
+    ok = (
+        not missing
+        and not clean_line_hits
+        and degree_ok
+        and empower_silent_ok
+        and sc["overall"]["slop_band"] in {"weak", "fail"}
+    )
+    print(
+        json.dumps(
+            {
+                "ok": ok,
+                "version": __version__,
+                "types_found": sorted(types),
+                "missing": sorted(missing),
+                "false_positives_on_clean_line": clean_line_hits,
+                "degree_line_ok": degree_ok,
+                "empower_silent_on_standalone_riders": empower_silent_ok,
+                "overall_slop_band": sc["overall"]["slop_band"],
+                "total_hits": len(hits),
+            },
+            indent=2,
+        )
+    )
     return 0 if ok else 1
 
 
