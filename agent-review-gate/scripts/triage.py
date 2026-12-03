@@ -78,12 +78,18 @@ def glob_re(pattern):
     return re.compile("".join(out))
 
 
-def file_level(path, rules):
+def match_file(path, rules):
+    """Return (level, glob) for the highest level whose glob matches; (default, None) otherwise."""
     levels = rules["levels"]
     for name in sorted(levels, key=rank, reverse=True):
-        if any(glob_re(p).fullmatch(path) for p in levels[name]["paths"]):
-            return name
-    return rules["default"]
+        for pattern in levels[name]["paths"]:
+            if glob_re(pattern).fullmatch(path):
+                return name, pattern
+    return rules["default"], None
+
+
+def file_level(path, rules):
+    return match_file(path, rules)[0]
 
 
 def is_release_base(base, pattern):
@@ -94,19 +100,37 @@ def is_release_base(base, pattern):
 def triage(files, rules, base=None):
     levels = rules["levels"]
     by_level = {name: [] for name in levels}
+    matched = {path: match_file(path, rules) for path in files}
     for path in files:
-        by_level[file_level(path, rules)].append(path)
+        by_level[matched[path][0]].append(path)
     if base is not None and is_release_base(base, rules["release_base"]):
         level = max(levels, key=rank)
+        reason = {"file": None, "glob": rules["release_base"]}
     elif files:
-        level = max((file_level(f, rules) for f in files), key=rank)
+        top = min(sorted(files), key=lambda f: -rank(matched[f][0]))
+        level = matched[top][0]
+        reason = {"file": top, "glob": matched[top][1]}
     else:
         level = rules["default"]
+        reason = {"file": None, "glob": None}
     spec = levels[level]
+    matched_levels = [
+        {
+            "level": name,
+            "name": levels[name]["name"],
+            "roles": levels[name]["reviewers"],
+            "qa": levels[name]["qa"],
+            "models": levels[name]["models"],
+        }
+        for name in sorted(levels, key=rank, reverse=True)
+        if by_level[name]
+    ]
     return {
         "level": level,
         "name": spec["name"],
+        "reason": reason,
         "files": {k: sorted(v) for k, v in sorted(by_level.items()) if v},
+        "matched_levels": matched_levels,
         "reviewers": spec["reviewers"],
         "qa": spec["qa"],
         "models": spec["models"],
@@ -119,7 +143,17 @@ def build_result(pr, base, files, rules):
 
 
 def render(result):
-    lines = [f"{result['level']} {result['name']}", ""]
+    lines = [f"{result['level']} {result['name']}"]
+    reason = result["reason"]
+    if reason["file"] is not None and reason["glob"] is not None:
+        lines.append(f"Reason: {reason['file']} matched {reason['glob']}")
+    elif reason["file"] is not None:
+        lines.append(f"Reason: {reason['file']} (no rule, default level)")
+    elif reason["glob"] is not None:
+        lines.append(f"Reason: release base matched {reason['glob']}")
+    else:
+        lines.append("Reason: no changed files, default level")
+    lines.append("")
     lines.append("Matched files:")
     if result["files"]:
         for level, paths in result["files"].items():

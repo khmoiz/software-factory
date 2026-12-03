@@ -4,7 +4,10 @@ import contextlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -129,6 +132,80 @@ class RulesFileTests(unittest.TestCase):
             triage.main(["--base", "main", "--rules", "/nonexistent/review-rules.toml"])
         self.assertEqual(cm.exception.code, 2)
         self.assertIn("rules file not found: /nonexistent/review-rules.toml", err.getvalue())
+
+
+class ReasonTests(unittest.TestCase):
+    def test_reason_names_top_file_and_glob(self):
+        result = triage.triage(["README.md", "src/actions.rs"], RULES)
+        self.assertEqual(result["reason"], {"file": "src/actions.rs", "glob": "src/actions.rs"})
+
+    def test_reason_glob_is_the_matched_pattern(self):
+        result = triage.triage([".github/workflows/x.yml"], RULES)
+        self.assertEqual(result["reason"], {"file": ".github/workflows/x.yml", "glob": ".github/workflows/**"})
+
+    def test_reason_for_default_file_has_no_glob(self):
+        self.assertEqual(triage.triage(["notes.bin"], RULES)["reason"], {"file": "notes.bin", "glob": None})
+
+    def test_reason_for_release_base_and_empty_list(self):
+        self.assertEqual(
+            triage.triage(["README.md"], RULES, base="release/v0.4")["reason"],
+            {"file": None, "glob": "release/*"},
+        )
+        self.assertEqual(triage.triage([], RULES)["reason"], {"file": None, "glob": None})
+
+    def test_render_shows_reason_line(self):
+        text = triage.render(triage.triage(["README.md", "src/actions.rs"], RULES))
+        self.assertIn("Reason: src/actions.rs matched src/actions.rs", text)
+
+    def test_json_matched_levels_lists_every_level_with_roles(self):
+        result = triage.triage(["README.md", "src/actions.rs"], RULES)
+        by_level = {m["level"]: m for m in result["matched_levels"]}
+        self.assertEqual(sorted(by_level), ["S0", "S4"])
+        self.assertEqual(by_level["S0"]["roles"], ["alignment"])
+        self.assertEqual(by_level["S0"]["qa"], ["ste-lint", "links"])
+        self.assertEqual(by_level["S0"]["models"], {"alignment": "haiku"})
+        self.assertEqual(by_level["S4"]["models"]["security"], "opus")
+
+    def test_json_keeps_existing_keys(self):
+        result = triage.build_result(5, "main", ["src/actions.rs"], RULES)
+        for key in ("pr", "base", "level", "name", "files", "reviewers", "qa", "models"):
+            self.assertIn(key, result)
+
+
+class BaseRefTests(unittest.TestCase):
+    def git(self, cwd, *args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+        )
+
+    def test_base_with_workflow_change_is_s4(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.git(tmp, "init", "-q", "-b", "main")
+        os.makedirs(os.path.join(tmp, ".github", "workflows"))
+        with open(os.path.join(tmp, "README.md"), "w", encoding="utf-8") as fh:
+            fh.write("x\n")
+        self.git(tmp, "add", "README.md")
+        self.git(tmp, "commit", "-q", "-m", "base")
+        self.git(tmp, "checkout", "-q", "-b", "feat")
+        with open(os.path.join(tmp, ".github", "workflows", "ci.yml"), "w", encoding="utf-8") as fh:
+            fh.write("on: push\n")
+        self.git(tmp, "add", ".github/workflows/ci.yml")
+        self.git(tmp, "commit", "-q", "-m", "wf")
+        cwd = os.getcwd()
+        os.chdir(tmp)
+        self.addCleanup(os.chdir, cwd)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = triage.main(["--base", "main", "--rules", os.path.join(FIXTURES, "review-rules.toml"), "--json"])
+        self.assertEqual(code, 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["level"], "S4")
+        self.assertEqual(result["base"], "main")
+        self.assertEqual(result["reason"], {"file": ".github/workflows/ci.yml", "glob": ".github/workflows/**"})
 
 
 if __name__ == "__main__":
