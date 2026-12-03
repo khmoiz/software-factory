@@ -87,7 +87,7 @@ def file_level(path, rules):
 
 
 def is_release_base(base, pattern):
-    ref = base[len("origin/"):] if base.startswith("origin/") else base
+    ref = base[len("origin/") :] if base.startswith("origin/") else base
     return glob_re(pattern).fullmatch(ref) is not None
 
 
@@ -138,21 +138,23 @@ def apply_label(repo, pr, level, rules):
     for lv in sorted(rules["levels"], key=rank):
         label = f"sev:{lv}"
         if label not in names:
-            pr_report.gh_api(f"repos/{repo}/labels", method="POST", body={
-                "name": label, "color": LABEL_COLOR,
-                "description": rules["levels"][lv]["name"]})
+            pr_report.gh_api(
+                f"repos/{repo}/labels",
+                method="POST",
+                body={"name": label, "color": LABEL_COLOR, "description": rules["levels"][lv]["name"]},
+            )
     current = [lb["name"] for lb in pr_report.gh_list(f"repos/{repo}/issues/{pr}/labels")]
     for name in current:
         if name.startswith("sev:") and name != want:
-            pr_report.gh_api(f"repos/{repo}/issues/{pr}/labels/{urllib.parse.quote(name, safe='')}",
-                             method="DELETE")
+            pr_report.gh_api(f"repos/{repo}/issues/{pr}/labels/{urllib.parse.quote(name, safe='')}", method="DELETE")
     if want not in current:
         pr_report.gh_api(f"repos/{repo}/issues/{pr}/labels", method="POST", body={"labels": [want]})
 
 
 def git_changed(base):
-    proc = subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"],
-                          capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"], capture_output=True, text=True, check=False
+    )
     if proc.returncode != 0:
         raise pr_report.GhError(f"git diff failed: {proc.stderr.strip()}")
     return [ln for ln in proc.stdout.splitlines() if ln]
@@ -172,8 +174,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("pr", nargs="?", type=pr_report.validate_pr)
     ap.add_argument("--base", help="git ref to diff against (no PR)")
-    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"),
-                    help="OWNER/NAME (default: GITHUB_REPOSITORY)")
+    ap.add_argument(
+        "--repo", default=os.environ.get("GITHUB_REPOSITORY"), help="OWNER/NAME (default: GITHUB_REPOSITORY)"
+    )
     ap.add_argument("--rules", default=None, help="rules file (default: REVIEW_RULES or .github/review-rules.toml)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--label", action="store_true", help="set the sev:S* label on the PR")

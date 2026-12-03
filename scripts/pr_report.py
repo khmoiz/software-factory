@@ -57,6 +57,7 @@ class GhError(RuntimeError):
 
 # ---------- GitHub access (argv list, no shell) ----------
 
+
 def gh_api(path, method=None, body=None):
     argv = ["gh", "api", "-H", "Accept: application/vnd.github+json"]
     if method:
@@ -104,6 +105,7 @@ def fetch(repo, pr):
 
 # ---------- parsing (pure, tested) ----------
 
+
 def is_bot(comment):
     user = comment.get("user") or {}
     return user.get("type") == "Bot" or user.get("login", "").endswith("[bot]")
@@ -149,8 +151,7 @@ def required_rows(plan, roles):
     rows = []
     for role in plan["reviewers"]:
         found = next((r for r in roles if role.casefold() in r["role"].casefold()), None)
-        rows.append({"role": role, "model": plan["models"][role],
-                     "status": found["verdict"] if found else "missing"})
+        rows.append({"role": role, "model": plan["models"][role], "status": found["verdict"] if found else "missing"})
     return rows
 
 
@@ -158,10 +159,10 @@ def summarise(meta, comments, files, commits, checks, plan=None):
     """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result."""
     humans = [c for c in comments if not is_bot(c) and MARKER not in (c.get("body") or "")]
 
-    verdicts = {}       # role -> list of verdict dicts, oldest first
-    worker_lines = []   # (index, line) for every non-verdict comment
-    orchestrator = []   # (line, link)
-    followups = []      # (role, text, link)
+    verdicts = {}  # role -> list of verdict dicts, oldest first
+    worker_lines = []  # (index, line) for every non-verdict comment
+    orchestrator = []  # (line, link)
+    followups = []  # (role, text, link)
 
     for idx, c in enumerate(humans):
         lines = (c.get("body") or "").splitlines()
@@ -171,12 +172,14 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         if m:
             role, verdict = m.group(1).strip(), m.group(2)
             notes = tagged(lines, "F")
-            verdicts.setdefault(role, []).append({
-                "index": idx,
-                "verdict": verdict,
-                "blockers": tagged(lines, "B"),
-                "link": link,
-            })
+            verdicts.setdefault(role, []).append(
+                {
+                    "index": idx,
+                    "verdict": verdict,
+                    "blockers": tagged(lines, "B"),
+                    "link": link,
+                }
+            )
             followups.extend((role, t, link) for t in notes)
         else:
             worker_lines.extend((idx, ln.strip()) for ln in lines)
@@ -191,14 +194,16 @@ def summarise(meta, comments, files, commits, checks, plan=None):
         if latest["verdict"] == "CHANGES":
             later = [ln for idx, ln in worker_lines if idx > latest["index"]]
             open_list = open_blockers(latest["blockers"], later)
-        roles.append({
-            "role": role,
-            "verdict": latest["verdict"],
-            "round": len(history),
-            "link": latest["link"],
-            "open": open_list,
-            "changes_asked": latest["verdict"] == "CHANGES",
-        })
+        roles.append(
+            {
+                "role": role,
+                "verdict": latest["verdict"],
+                "round": len(history),
+                "link": latest["link"],
+                "open": open_list,
+                "changes_asked": latest["verdict"] == "CHANGES",
+            }
+        )
         blockers_out.extend((role, text, latest["link"]) for text in open_list)
 
     by_name = {}
@@ -263,6 +268,7 @@ def summarise(meta, comments, files, commits, checks, plan=None):
 
 # ---------- rendering ----------
 
+
 def render(s):
     out = [MARKER]
     extra = []
@@ -307,15 +313,26 @@ def render(s):
     files = s["files"]
     total_add = sum(f["additions"] for f in files)
     total_del = sum(f["deletions"] for f in files)
-    out += ["", "<details>",
-            f"<summary>Files: {len(files)} changed, +{total_add} -{total_del}</summary>", "",
-            "| File | Lines |", "|---|---|"]
+    out += [
+        "",
+        "<details>",
+        f"<summary>Files: {len(files)} changed, +{total_add} -{total_del}</summary>",
+        "",
+        "| File | Lines |",
+        "|---|---|",
+    ]
     for f in files[:TOP_FILES]:
         out.append(f"| `{quote(f['filename'])}` | +{f['additions']} -{f['deletions']} |")
     if len(files) > TOP_FILES:
         out.append(f"| ... {len(files) - TOP_FILES} more files | |")
-    out += ["", "</details>", "", "<details>",
-            f"<summary>Orchestrator decisions: {len(s['orchestrator'])}</summary>", ""]
+    out += [
+        "",
+        "</details>",
+        "",
+        "<details>",
+        f"<summary>Orchestrator decisions: {len(s['orchestrator'])}</summary>",
+        "",
+    ]
     out += [f"- {quote(line)} ([link]({link}))" for line, link in s["orchestrator"]] or ["None."]
     out += ["", "</details>", ""]
 
@@ -330,6 +347,7 @@ def build_report(meta, comments, files, commits, checks, plan=None):
 
 
 # ---------- posting ----------
+
 
 def find_sticky(comments, login):
     for c in comments:
@@ -369,8 +387,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("pr", type=validate_pr)
     ap.add_argument("--post", action="store_true", help="create or edit the sticky comment")
-    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"),
-                    help="OWNER/NAME (default: GITHUB_REPOSITORY)")
+    ap.add_argument(
+        "--repo", default=os.environ.get("GITHUB_REPOSITORY"), help="OWNER/NAME (default: GITHUB_REPOSITORY)"
+    )
     ap.add_argument("--rules", default=None, help="rules file (default: REVIEW_RULES or .github/review-rules.toml)")
     args = ap.parse_args(argv)
     if not REPO_RE.fullmatch(args.repo or ""):
@@ -381,10 +400,11 @@ def main(argv=None):
     try:
         data = fetch(args.repo, args.pr)
         import triage  # lazy: triage imports this module
-        plan = triage.build_result(args.pr, data["meta"]["base"]["ref"],
-                                   triage.changed_paths(data["files"]), triage.load_rules(rules_path))
-        body = build_report(data["meta"], data["comments"], data["files"],
-                            data["commits"], data["checks"], plan)
+
+        plan = triage.build_result(
+            args.pr, data["meta"]["base"]["ref"], triage.changed_paths(data["files"]), triage.load_rules(rules_path)
+        )
+        body = build_report(data["meta"], data["comments"], data["files"], data["commits"], data["checks"], plan)
         print(body)
         if args.post:
             action = post(args.repo, args.pr, body, data["comments"])

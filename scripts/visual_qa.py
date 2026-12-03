@@ -10,13 +10,35 @@ edge-touching text boxed amber) and DIR/SUMMARY.md. A reviewer reads SUMMARY.md,
 listed PNG with vision (zoom with a crop) like a human close up: alignment, cut text, overlap, colour.
 Cells are drawn on an exact grid, so a 1-cell shift is a real shift, not anti-aliasing noise.
 """
-import argparse, os, re, shlex, subprocess, time
+
+import argparse
+import os
+import re
+import shlex
+import subprocess
+import time
 from PIL import Image, ImageDraw, ImageFont
 
 FONT = "/System/Library/Fonts/Menlo.ttc"
 SCALE = 2  # 2x so vision can read small glyphs
-BASE16 = [(0, 0, 0), (205, 49, 49), (13, 188, 121), (229, 229, 16), (36, 114, 200), (188, 63, 188), (17, 168, 205), (229, 229, 229),
-          (102, 102, 102), (241, 76, 76), (35, 209, 139), (245, 245, 67), (59, 142, 234), (214, 112, 214), (41, 184, 219), (255, 255, 255)]
+BASE16 = [
+    (0, 0, 0),
+    (205, 49, 49),
+    (13, 188, 121),
+    (229, 229, 16),
+    (36, 114, 200),
+    (188, 63, 188),
+    (17, 168, 205),
+    (229, 229, 229),
+    (102, 102, 102),
+    (241, 76, 76),
+    (35, 209, 139),
+    (245, 245, 67),
+    (59, 142, 234),
+    (214, 112, 214),
+    (41, 184, 219),
+    (255, 255, 255),
+]
 FG, BG = (220, 220, 220), (17, 19, 21)
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
 
@@ -35,28 +57,44 @@ def parse(line):
     """ANSI line -> list of (char, fg, bg, bold)."""
     cells, fg, bg, bold, pos = [], FG, BG, False, 0
     for m in SGR.finditer(line + "\x1b[m"):
-        for ch in line[pos:m.start()]:
+        for ch in line[pos : m.start()]:
             cells.append((ch, fg, bg, bold))
         pos = m.end()
         p = [int(x) if x else 0 for x in m.group(1).split(";")] or [0]
         i = 0
         while i < len(p):
             v = p[i]
-            if v == 0: fg, bg, bold = FG, BG, False
-            elif v == 1: bold = True
-            elif v == 22: bold = False
-            elif 30 <= v <= 37: fg = BASE16[v - 30]
-            elif 90 <= v <= 97: fg = BASE16[v - 82]
-            elif 40 <= v <= 47: bg = BASE16[v - 40]
-            elif 100 <= v <= 107: bg = BASE16[v - 92]
-            elif v == 39: fg = FG
-            elif v == 49: bg = BG
+            if v == 0:
+                fg, bg, bold = FG, BG, False
+            elif v == 1:
+                bold = True
+            elif v == 22:
+                bold = False
+            elif 30 <= v <= 37:
+                fg = BASE16[v - 30]
+            elif 90 <= v <= 97:
+                fg = BASE16[v - 82]
+            elif 40 <= v <= 47:
+                bg = BASE16[v - 40]
+            elif 100 <= v <= 107:
+                bg = BASE16[v - 92]
+            elif v == 39:
+                fg = FG
+            elif v == 49:
+                bg = BG
             elif v in (38, 48) and i + 1 < len(p):
-                col = c256(p[i + 2]) if p[i + 1] == 5 and i + 2 < len(p) else tuple(p[i + 2:i + 5]) if p[i + 1] == 2 and i + 4 < len(p) else None
+                col = (
+                    c256(p[i + 2])
+                    if p[i + 1] == 5 and i + 2 < len(p)
+                    else tuple(p[i + 2 : i + 5])
+                    if p[i + 1] == 2 and i + 4 < len(p)
+                    else None
+                )
                 i += 2 if p[i + 1] == 5 else 4
                 if col and len(col) == 3:
                     fg, bg = (col, bg) if v == 38 else (fg, col)
-            elif v == 7: fg, bg = bg, fg
+            elif v == 7:
+                fg, bg = bg, fg
             i += 1
     return cells
 
@@ -71,8 +109,10 @@ def capture(binary, args, env, w, h, pages):
         for p in pages:
             subprocess.run(["tmux", "send-keys", "-t", s, p], check=True)
             time.sleep(0.7)
-            raw = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-t", s], capture_output=True, text=True, check=True).stdout
-            out[p] = [parse(l) for l in raw.split("\n")[:h]]
+            raw = subprocess.run(
+                ["tmux", "capture-pane", "-p", "-e", "-t", s], capture_output=True, text=True, check=True
+            ).stdout
+            out[p] = [parse(row) for row in raw.split("\n")[:h]]
     finally:
         subprocess.run(["tmux", "kill-session", "-t", s], capture_output=True)
     return out
@@ -98,7 +138,7 @@ def render(g, path, boxes=()):
                 d.rectangle([x * cw, y * ch, (x + 1) * cw - 1, (y + 1) * ch - 1], fill=bg)
             if c.strip():
                 d.text((x * cw, y * ch), c, fill=fg, font=bold if b else font)
-    for (x0, y0, x1, y1, col) in boxes:
+    for x0, y0, x1, y1, col in boxes:
         d.rectangle([x0 * cw, y0 * ch, (x1 + 1) * cw - 1, (y1 + 1) * ch - 1], outline=col, width=2)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     img.save(path)
@@ -106,7 +146,11 @@ def render(g, path, boxes=()):
 
 def edge_touch(g):
     """Rows whose text runs into the last column: a likely cut."""
-    return [y for y, row in enumerate(g) if row[-1][0].strip() and not "\u2500" <= row[-1][0] <= "\u257f" and row[-2][0].strip()]
+    return [
+        y
+        for y, row in enumerate(g)
+        if row[-1][0].strip() and not "\u2500" <= row[-1][0] <= "\u257f" and row[-2][0].strip()
+    ]
 
 
 def main():
@@ -147,7 +191,10 @@ def main():
                         boxes.append((min(xs), y, max(xs), y, (255, 40, 40)))
             if boxes:
                 render(hg, f"{a.out}/diff/{size}/{p}.png", boxes)
-                lines.append(f"- {size} page {p}: {changed} changed cells; {len(notes)} edge rows -> `diff/{size}/{p}.png`" + (f" ({'; '.join(notes[:3])})" if notes else ""))
+                lines.append(
+                    f"- {size} page {p}: {changed} changed cells; {len(notes)} edge rows -> `diff/{size}/{p}.png`"
+                    + (f" ({'; '.join(notes[:3])})" if notes else "")
+                )
     if len(lines) == 4:
         lines.append("No changed cells and no edge-touching rows.")
     open(f"{a.out}/SUMMARY.md", "w").write("\n".join(lines) + "\n")

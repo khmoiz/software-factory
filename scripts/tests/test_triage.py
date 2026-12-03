@@ -99,9 +99,18 @@ class RuleTests(unittest.TestCase):
             self.assertEqual(set(spec["models"]), set(spec["reviewers"]), name)
 
     def test_models_must_match_reviewers(self):
-        bad = {"default": "S0", "levels": {"S0": {
-            "name": "docs", "paths": ["*.md"], "reviewers": ["security"],
-            "qa": [], "models": {"alignment": "haiku"}}}}
+        bad = {
+            "default": "S0",
+            "levels": {
+                "S0": {
+                    "name": "docs",
+                    "paths": ["*.md"],
+                    "reviewers": ["security"],
+                    "qa": [],
+                    "models": {"alignment": "haiku"},
+                }
+            },
+        }
         with self.assertRaises(ValueError):
             triage.validate_rules(bad)
 
