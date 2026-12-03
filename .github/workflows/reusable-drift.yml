@@ -1,0 +1,47 @@
+name: reusable-drift
+
+# Drift check: installs the repo's mise tools from mise.toml, lints workflows with actionlint,
+# fails if any action is not pinned by full commit sha (pinact run --check), and fails if a
+# workflow in the caller repo pins a tool version that differs from mise.toml (check_versions.py).
+# It also fails if the live required checks on the default branch differ from .github/settings.yml
+# (check_settings.py, read-only branches API). Force-push and delete settings need admin: status.py checks them.
+# Private repos on the free plan have no branch protection: callers pass check_settings: false.
+
+on:
+  workflow_call:
+    inputs:
+      check_settings:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the software-factory scripts at this workflow's sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: khmoiz/software-factory
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - name: Lint workflows
+        run: actionlint
+      - name: Check action pins
+        run: pinact run --check
+      - name: Check tool versions against mise.toml
+        run: python3 factory/baseline/scripts/check_versions.py
+      - name: Check live settings against settings.yml
+        if: inputs.check_settings && hashFiles('.github/settings.yml') != ''
+        run: |
+          python3 -m pip install --quiet pyyaml==6.0.2
+          python3 factory/baseline/scripts/check_settings.py "$GITHUB_REPOSITORY" --branch "${{ github.event.repository.default_branch }}"
