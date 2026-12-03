@@ -5,6 +5,6 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: github-actions
-    directory: /examples/workflows
+    directory: /agent-review-gate/examples/workflows
     schedule:
       interval: weekly
