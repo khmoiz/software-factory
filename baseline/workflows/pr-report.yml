@@ -56,4 +56,8 @@ jobs:
             echo "Fork PR from $HEAD_REPO. GITHUB_TOKEN cannot write here. The next comment or check event posts the report."
             exit 0
           fi
+          if [ ! -f .github/review-rules.toml ]; then
+            echo "The base branch has no .github/review-rules.toml yet. Skipping the report."
+            exit 0
+          fi
           python3 gate/agent-review-gate/scripts/pr_report.py "$PR_NUMBER" --repo "$REPO" --rules .github/review-rules.toml --post
