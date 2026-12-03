@@ -85,32 +85,61 @@ class RunTests(unittest.TestCase):
         self.assertEqual(rc.base_for("origin", "refs/heads/feat/x", "c" * 40), "origin/feat/x")
 
 
-class StatusTests(unittest.TestCase):
-    def fake_gh(self, auth_rc=0, repo_out='{"nameWithOwner": "khmoiz/x"}'):
-        def run(argv, **kw):
-            if argv[1] == "auth":
-                return done(auth_rc)
-            if argv[1] == "repo":
-                return done(0, repo_out)
-            return done(0)
+SHA = "a" * 40
+NO_COMMIT = "gh: No commit found for SHA: " + SHA + " (HTTP 422)"
 
-        return run
 
-    def test_payload(self):
-        calls = []
-        fake = self.fake_gh()
+def fake_git(*args):
+    if "--show-toplevel" in args:
+        return "/repo\n"
+    if args[0] == "rev-parse":
+        return "/repo/.git\n"
+    if args[0] == "remote":
+        return "git@github.com:khmoiz/x.git\n"
+    return "src/a.rs\n"
 
-        def spy(argv, **kw):
-            calls.append(argv)
-            return fake(argv, **kw)
 
+class PrePushTests(unittest.TestCase):
+    def run_pre_push(self, ok=True):
+        popen = mock.Mock()
         with (
-            mock.patch.object(rc.shutil, "which", return_value="/usr/bin/gh"),
-            mock.patch.object(rc.subprocess, "run", side_effect=spy),
+            mock.patch.object(rc, "git", side_effect=fake_git),
+            mock.patch.object(rc.os, "chdir"),
+            mock.patch.object(rc.os.path, "isfile", side_effect=lambda p: p == rc.CONFIG),
+            mock.patch.object(rc, "load_checks", return_value=CHECKS),
+            mock.patch.object(rc, "run_check", return_value=(ok, 0.0, "boom")),
+            mock.patch.object(rc.subprocess, "Popen", popen),
+            mock.patch.object(rc.subprocess, "run") as run,
+            mock.patch("builtins.open", mock.mock_open()),
+            mock.patch("sys.stdin", io.StringIO(f"refs/heads/a {SHA} refs/heads/a {'0' * 40}\n")),
+            redirect_stdout(io.StringIO()),
         ):
-            rc.post_status("abc123", "success", "2 passed, 0 failed")
+            code = rc.main(["pre-push", "origin"])
+        return code, popen, run
+
+    def test_spawns_poster_and_skips_inline_gh(self):
+        code, popen, run = self.run_pre_push(ok=True)
+        self.assertEqual(code, 0)
+        popen.assert_called_once()
         self.assertEqual(
-            calls[-1],
+            popen.call_args.args[0],
+            [sys.executable, rc.SELF, "post-status", "khmoiz/x", SHA, "success", "2 passed, 0 failed"],
+        )
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        run.assert_not_called()
+
+    def test_failed_check_still_blocks(self):
+        code, popen, _ = self.run_pre_push(ok=False)
+        self.assertEqual(code, 1)
+        self.assertEqual(popen.call_args.args[0][5:], ["failure", "0 passed, 2 failed"])
+
+
+class PostStatusTests(unittest.TestCase):
+    def test_payload(self):
+        with mock.patch.object(rc.subprocess, "run", return_value=done(0)) as run, redirect_stdout(io.StringIO()):
+            rc.post_status("khmoiz/x", "abc123", "success", "2 passed, 0 failed")
+        self.assertEqual(
+            run.call_args.args[0],
             [
                 "gh",
                 "api",
@@ -124,19 +153,49 @@ class StatusTests(unittest.TestCase):
             ],
         )
 
-    def test_missing_gh_fails(self):
-        with mock.patch.object(rc.shutil, "which", return_value=None), mock.patch.object(rc.subprocess, "run") as run:
-            with self.assertRaisesRegex(rc.HookError, "gh not found"):
-                rc.post_status("abc", "success", "x")
-            run.assert_not_called()
-
-    def test_not_logged_in_fails(self):
+    def test_retries_422_then_succeeds(self):
         with (
-            mock.patch.object(rc.shutil, "which", return_value="/usr/bin/gh"),
-            mock.patch.object(rc.subprocess, "run", side_effect=self.fake_gh(auth_rc=1)),
+            mock.patch.object(rc.subprocess, "run", side_effect=[done(1, "", NO_COMMIT), done(0)]) as run,
+            mock.patch.object(rc.time, "sleep") as sleep,
+            redirect_stdout(io.StringIO()),
         ):
-            with self.assertRaisesRegex(rc.HookError, "not logged in"):
-                rc.post_status("abc", "success", "x")
+            rc.post_status("khmoiz/x", SHA, "success", "d")
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once_with(3)
+
+    def test_stops_on_403(self):
+        with (
+            mock.patch.object(
+                rc.subprocess, "run", return_value=done(1, "", "gh: Must have admin rights (HTTP 403)")
+            ) as run,
+            mock.patch.object(rc.time, "sleep") as sleep,
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(rc.HookError, "403"):
+                rc.post_status("khmoiz/x", SHA, "success", "d")
+        self.assertEqual(run.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_gives_up_after_ten(self):
+        with (
+            mock.patch.object(rc.subprocess, "run", return_value=done(1, "", NO_COMMIT)) as run,
+            mock.patch.object(rc.time, "sleep") as sleep,
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(rc.HookError, "gave up after 10"):
+                rc.post_status("khmoiz/x", SHA, "success", "d")
+        self.assertEqual(run.call_count, 10)
+        self.assertEqual(sleep.call_count, 9)
+
+    def test_missing_gh_fails(self):
+        with mock.patch.object(rc.subprocess, "run", side_effect=FileNotFoundError("gh")):
+            with self.assertRaisesRegex(rc.HookError, "gh cannot run"):
+                rc.post_status("khmoiz/x", SHA, "success", "d")
+
+    def test_remote_repo_from_url(self):
+        for url in ("git@github.com:khmoiz/software-factory.git", "https://github.com/khmoiz/software-factory"):
+            with mock.patch.object(rc, "git", return_value=url + "\n"):
+                self.assertEqual(rc.remote_repo("origin"), "khmoiz/software-factory")
 
 
 class TriageTests(unittest.TestCase):

@@ -10,7 +10,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -23,6 +22,10 @@ STAGES = ("pre-commit", "pre-push")
 ALL_LEVELS = ("S3", "S4")
 CONTEXT = "local/checks"
 ZERO_SHA = re.compile(r"0+")
+GH_REPO = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
+SELF = os.path.abspath(__file__)
+ATTEMPTS = 10
+RETRY_SECS = 3
 
 
 class HookError(Exception):
@@ -142,18 +145,18 @@ def triage_level(base, triage_path):
     return "S4"
 
 
-def post_status(sha, state, description):
-    if shutil.which("gh") is None:
-        raise HookError("gh not found: install the GitHub CLI so the local/checks status can be posted")
-    if subprocess.run(["gh", "auth", "status"], capture_output=True, check=False).returncode != 0:
-        raise HookError("gh is not logged in: run gh auth login")
-    view = subprocess.run(
-        ["gh", "repo", "view", "--json", "nameWithOwner"], capture_output=True, text=True, check=False
-    )
-    try:
-        repo = json.loads(view.stdout)["nameWithOwner"]
-    except (ValueError, KeyError):
-        raise HookError("gh repo view failed: run this inside the GitHub repo")
+def remote_repo(remote):
+    url = git("remote", "get-url", remote).strip()
+    m = GH_REPO.search(url)
+    if not m:
+        raise HookError(f"remote {remote} is not a GitHub repo: {url}")
+    return m.group(1)
+
+
+def post_status(repo, sha, state, description):
+    """Bounded retry for the push race: pre-push runs before GitHub has the commit.
+    Not polling: at most ATTEMPTS tries, and only on 422 'No commit found'. If it never lands,
+    the missing status blocks the merge gate, which is the safe default."""
     argv = [
         "gh",
         "api",
@@ -165,12 +168,52 @@ def post_status(sha, state, description):
         "-f",
         f"description={description}",
     ]
-    proc = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        raise HookError(f"status post failed for {sha[:12]}: {proc.stderr.strip()}")
+    for n in range(1, ATTEMPTS + 1):
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, check=False)
+        except OSError as exc:
+            raise HookError(f"gh cannot run: {exc}")
+        if proc.returncode == 0:
+            print(f"attempt {n}: status {CONTEXT} {state} posted for {sha[:12]}")
+            return
+        err = proc.stderr.strip()
+        if "HTTP 422" not in err or "No commit found" not in err:
+            print(f"attempt {n}: status post failed for {sha[:12]}")
+            raise HookError(f"status post failed for {sha[:12]}: {err}")
+        print(f"attempt {n}: commit {sha[:12]} not on GitHub yet, retrying")
+        if n < ATTEMPTS:
+            time.sleep(RETRY_SECS)
+    raise HookError(f"status post gave up after {ATTEMPTS} attempts for {sha[:12]}: commit never reached GitHub")
+
+
+def post_status_main(args):
+    sys.stdout.reconfigure(line_buffering=True)
+    repo, sha, state, description = args
+    try:
+        post_status(repo, sha, state, description)
+    except HookError as exc:
+        print(f"local checks: {exc}")
+        return 1
+    return 0
+
+
+def spawn_poster(repo, sha, state, description, log):
+    """Detached child: the push goes on, the status lands once GitHub has the commit."""
+    with open(log, "ab") as fh:
+        subprocess.Popen(
+            [sys.executable, SELF, "post-status", repo, sha, state, description],
+            stdin=subprocess.DEVNULL,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    print(f"status {CONTEXT} {state} queued for {sha[:12]} (log: {log})")
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["post-status"]:
+        return post_status_main(argv[1:])
     ap = argparse.ArgumentParser(description="Run local checks for one git stage.")
     ap.add_argument("stage", choices=STAGES)
     ap.add_argument("remote", nargs="?", default="origin")
@@ -222,9 +265,12 @@ def main(argv=None):
     if args.stage == "pre-push":
         state = "failure" if failed else "success"
         try:
+            repo = remote_repo(args.remote)
+            log = os.path.join(
+                git("rev-parse", "--path-format=absolute", "--git-common-dir").strip(), "local-checks.log"
+            )
             for local_sha, _, _ in pushes:
-                post_status(local_sha, state, summary)
-                print(f"status {CONTEXT} {state} posted for {local_sha[:12]}")
+                spawn_poster(repo, local_sha, state, summary, log)
         except HookError as exc:
             print(f"local checks: {exc}")
             return 1
