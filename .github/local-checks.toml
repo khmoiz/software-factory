@@ -20,23 +20,24 @@ run = ["mise", "exec", "--", "gitleaks", "git", "--pre-commit", "--staged"]
 paths = ["**"]
 stage = "pre-commit"
 
+# Tests create their own git repos. A git hook exports GIT_DIR, so env -u clears those variables first.
 [[checks]]
 name = "unittest-agent-review-gate"
-run = ["mise", "exec", "--", "python3", "-m", "unittest", "discover", "agent-review-gate/scripts/tests"]
+run = ["mise", "exec", "--", "env", "-u", "GIT_DIR", "-u", "GIT_INDEX_FILE", "-u", "GIT_WORK_TREE", "python3", "-m", "unittest", "discover", "agent-review-gate/scripts/tests"]
 paths = ["agent-review-gate/**"]
 stage = "pre-push"
 min_level = "S1"
 
 [[checks]]
 name = "unittest-baseline-scripts"
-run = ["mise", "exec", "--", "python3", "-m", "unittest", "discover", "baseline/scripts/tests"]
+run = ["mise", "exec", "--", "env", "-u", "GIT_DIR", "-u", "GIT_INDEX_FILE", "-u", "GIT_WORK_TREE", "python3", "-m", "unittest", "discover", "baseline/scripts/tests"]
 paths = ["baseline/scripts/**"]
 stage = "pre-push"
 min_level = "S1"
 
 [[checks]]
 name = "unittest-baseline-hooks"
-run = ["mise", "exec", "--", "python3", "-m", "unittest", "discover", "baseline/hooks/tests"]
+run = ["mise", "exec", "--", "env", "-u", "GIT_DIR", "-u", "GIT_INDEX_FILE", "-u", "GIT_WORK_TREE", "python3", "-m", "unittest", "discover", "baseline/hooks/tests"]
 paths = ["baseline/hooks/**"]
 stage = "pre-push"
 min_level = "S1"
