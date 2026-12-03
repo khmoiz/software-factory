@@ -5,7 +5,7 @@
 
 **Why** · #18  
 **Size** · 3 files · +69 −7 · 1 commit · open 3 h  
-**Risk** · **S2** screen, set by `src/ui.rs`
+**Risk** · **S2** product code, set by `src/ui.rs`
 
 | Area | Lines | Share | Files |
 |:--|--:|:--|:--|

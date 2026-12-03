@@ -121,7 +121,8 @@ def triage(files, rules, base=None):
     matched_levels = [
         {
             "level": name,
-            "name": pr_report.level_meaning(rules, name),
+            "name": levels[name]["name"],
+            "means": pr_report.level_meaning(rules, name),
             "reviewers": levels[name]["reviewers"],
             "qa": levels[name]["qa"],
             "models": levels[name]["models"],
@@ -131,7 +132,8 @@ def triage(files, rules, base=None):
     ]
     return {
         "level": level,
-        "name": pr_report.level_meaning(rules, level),
+        "name": spec["name"],
+        "means": pr_report.level_meaning(rules, level),
         "reason": reason,
         "files": {k: sorted(v) for k, v in sorted(by_level.items()) if v},
         "matched_levels": matched_levels,

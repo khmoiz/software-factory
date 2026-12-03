@@ -77,7 +77,7 @@ class RealDataTests(unittest.TestCase):
             self.assertIn(f"| [{role}](", text)
         self.assertIn("| 2 · ❌ ✅ | ✅ pass | — |", text)
         self.assertIn("**Size** · 7 files · +479 −27", text)
-        self.assertIn("**Risk** · **S3** data, set by `src/check.rs`", text)
+        self.assertIn("**Risk** · **S3** data or format, set by `src/check.rs`", text)
 
     def test_pr9_cleared_changes_is_due_for_re_review(self):
         text = self.report(9)
@@ -170,7 +170,7 @@ class RequiredRolesTests(unittest.TestCase):
         text = pr_report.build_report(
             meta(), c, [], [{"sha": "a", "commit": {"message": "feat(x): y"}}], [], self.plan()
         )
-        self.assertIn("**Risk** · **S4** exec", text)
+        self.assertIn("**Risk** · **S4** runs commands or CI", text)
         self.assertIn("| UI/UX | 0 | ⏳ not run | — |", text)
         self.assertIn("| [Software dev](https://example.test/c/2) | 1 · ❌ | ❌ changes | a.rs:1 x |", text)
         self.assertIn("| [Security](https://example.test/c/1) | 1 · ✅ | ✅ pass | — |", text)
@@ -332,7 +332,7 @@ class RoleAliasTest(unittest.TestCase):
 class RulesTests(unittest.TestCase):
     def test_defaults_when_rules_omit_areas_and_names(self):
         self.assertEqual(pr_report.area_table(RULES)[0][0], "CI and automation")
-        self.assertEqual(pr_report.level_meaning(RULES, "S0"), "docs")
+        self.assertEqual(pr_report.level_meaning(RULES, "S0"), "docs only")
 
     def test_areas_table_from_rules_replaces_defaults(self):
         rules = {"areas": {"Code": r"\.rs$", "Rest": r"."}}

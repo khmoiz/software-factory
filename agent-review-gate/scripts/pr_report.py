@@ -61,6 +61,11 @@ DEFAULT_AREAS = {
     "Docs": r"\.md$|^docs/",
     "Other": r".",
 }
+CONVENTIONAL_RE = re.compile(
+    r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"
+    r"(\([^()\r\n]+\))?!?: \S"
+)
+
 DEFAULT_LEVEL_MEANS = {
     "S0": "docs only",
     "S1": "tests or config",
@@ -148,8 +153,10 @@ def area_table(rules=None):
 
 
 def level_meaning(rules, level):
-    """`levels.<L>.name` from review-rules.toml, else the default meaning for that level."""
-    return rules["levels"][level].get("name") or DEFAULT_LEVEL_MEANS.get(level, "")
+    """`levels.<L>.means` from review-rules.toml, else the default meaning, else the level name."""
+    # Rule names are short codes (`exec`); a reader needs the meaning, so `means` and the defaults win.
+    spec = rules["levels"][level]
+    return spec.get("means") or DEFAULT_LEVEL_MEANS.get(level) or spec.get("name", "")
 
 
 def is_bot(comment):
@@ -366,7 +373,7 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
         "base": meta["base"]["ref"],
         "head": meta["head"]["sha"][:7],
         "level": plan["level"] if plan else None,
-        "level_name": plan["name"] if plan else None,
+        "level_name": (plan.get("means") or plan["name"]) if plan else None,
         "reason": plan.get("reason") if plan else None,
         "level_of": {p: L for L, ps in plan.get("files", {}).items() for p in ps} if plan else {},
         "areas": plan.get("areas", area_table()) if plan else area_table(),
@@ -377,6 +384,11 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
         "blockers": blockers_out,
         "followups": followups,
         "ignored": ignored,
+        "bad_titles": [
+            c["commit"]["message"].splitlines()[0]
+            for c in commits
+            if not CONVENTIONAL_RE.match(c["commit"]["message"].splitlines()[0])
+        ],
         "override": override,
         "orchestrator": orchestrator,
         "checks": check_rows,
@@ -526,6 +538,10 @@ def render(s):
     if s["ignored"]:
         n = len(s["ignored"])
         o.append(f"  \n**Ignored** · {n} verdict{'s' * (n != 1)} from untrusted authors")
+    if s.get("bad_titles"):
+        o.append(
+            "  \n**Commit titles** · not Conventional Commits: " + " · ".join(f"`{quote(t)}`" for t in s["bad_titles"])
+        )
     o += [
         "",
         f"<sub>head `{s['head']}` · level {s['level'] or '-'} · reviewers from `review-rules.toml` · "
