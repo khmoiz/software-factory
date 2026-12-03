@@ -250,5 +250,52 @@ class LevelRiseTests(unittest.TestCase):
         self.assertFalse(s["roles"][0]["stale"])
 
 
+class RolesOnlyTests(unittest.TestCase):
+    def test_roles_only_ignores_failed_check_and_missing_status(self):
+        rc, out = gate_run(
+            pr41(extra_checks=[check(999, "lint", conclusion="failure")]),
+            [],
+            argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--roles-only", "--json"),
+        )
+        data = json.loads(out)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(data["pass"])
+        self.assertEqual(data["unmet"], [])
+
+    def test_roles_only_still_fails_on_changes(self):
+        extra = [comment(900, "Security: CHANGES\nB: a.rs:1 bad")]
+        rc, out = gate_run(
+            pr41(extra), [], argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--roles-only")
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: CHANGES", out)
+        self.assertNotIn("status", out)
+
+
+class UnmetTests(unittest.TestCase):
+    def summary(self, status="missing", checks=()):
+        return {
+            "required": [{"role": "AI dev", "status": status}],
+            "roles": [],
+            "checks": list(checks),
+            "override": None,
+        }
+
+    def test_missing_role_names_the_comment_to_post(self):
+        self.assertEqual(
+            gate.unmet(self.summary(), {}, []),
+            ['role AI dev: missing (post a comment line "AI dev: PASS" or "AI dev: CHANGES")'],
+        )
+
+    def test_pending_check_prints_running(self):
+        checks = [{"name": "ci / build", "state": "pending", "link": ""}]
+        self.assertEqual(gate.unmet(self.summary("PASS", checks), {}, []), ["check ci / build: running"])
+
+    def test_roles_only_skips_checks_and_statuses(self):
+        checks = [{"name": "ci / build", "state": "failure", "link": ""}]
+        lines = gate.unmet(self.summary("PASS", checks), {}, ["local/checks"], roles_only=True)
+        self.assertEqual(lines, [])
+
+
 if __name__ == "__main__":
     unittest.main()
