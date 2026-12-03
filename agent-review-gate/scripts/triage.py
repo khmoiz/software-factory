@@ -2,8 +2,8 @@
 """Severity triage: map changed paths to a review level (S0 to S4).
 
 Usage:
-  python3 scripts/triage.py <pr> [--repo OWNER/NAME] [--rules PATH] [--json] [--label]
-  python3 scripts/triage.py --base <ref> [--rules PATH] [--json]
+  python3 agent-review-gate/scripts/triage.py <pr> [--repo OWNER/NAME] [--rules PATH] [--json] [--label]
+  python3 agent-review-gate/scripts/triage.py --base <ref> [--rules PATH] [--json]
 
 Rules: --rules PATH, else env REVIEW_RULES, else .github/review-rules.toml in the
 current directory (the calling repo). Each changed file takes the highest level whose

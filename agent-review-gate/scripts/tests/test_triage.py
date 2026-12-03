@@ -1,4 +1,4 @@
-"""Tests for scripts/triage.py. Run: python3 -m unittest discover scripts/tests"""
+"""Tests for agent-review-gate/scripts/triage.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
 
 import contextlib
 import io

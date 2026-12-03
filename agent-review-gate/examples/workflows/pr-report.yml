@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          repository: khmoiz/agent-review-gate
+          repository: khmoiz/software-factory
           ref: v0.1.0  # pinned gate tag; a pin change is a reviewed PR
           path: gate
           persist-credentials: false
@@ -56,4 +56,4 @@ jobs:
             echo "Fork PR from $HEAD_REPO. GITHUB_TOKEN cannot write here. The next comment or check event posts the report."
             exit 0
           fi
-          python3 gate/scripts/pr_report.py "$PR_NUMBER" --repo "$REPO" --rules .github/review-rules.toml --post
+          python3 gate/agent-review-gate/scripts/pr_report.py "$PR_NUMBER" --repo "$REPO" --rules .github/review-rules.toml --post

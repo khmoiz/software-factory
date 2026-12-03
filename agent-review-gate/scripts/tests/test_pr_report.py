@@ -1,4 +1,4 @@
-"""Tests for scripts/pr_report.py. Run: python3 -m unittest discover scripts/tests"""
+"""Tests for agent-review-gate/scripts/pr_report.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
 
 import json
 import os

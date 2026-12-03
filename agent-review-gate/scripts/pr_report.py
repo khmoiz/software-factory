@@ -2,7 +2,7 @@
 """PR status report: one sticky comment built only from data already on the PR.
 
 Usage:
-  python3 scripts/pr_report.py <pr> [--post] [--repo OWNER/NAME] [--rules PATH]
+  python3 agent-review-gate/scripts/pr_report.py <pr> [--post] [--repo OWNER/NAME] [--rules PATH]
 
 --repo defaults to GITHUB_REPOSITORY. --rules defaults to env REVIEW_RULES, else
 .github/review-rules.toml in the current directory (the calling repo).

@@ -19,8 +19,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Unit tests
-        run: python3 -m unittest discover scripts/tests
+        run: python3 -m unittest discover agent-review-gate/scripts/tests
       - name: Lint
         run: |
-          pipx run ruff check scripts
-          pipx run ruff format --check scripts
+          pipx run ruff check agent-review-gate/scripts
+          pipx run ruff format --check agent-review-gate/scripts

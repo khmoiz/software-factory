@@ -54,4 +54,4 @@ jobs:
             echo "The base branch has no .github/review-rules.toml yet. Skipping the sev label."
             exit 0
           fi
-          python3 gate/scripts/triage.py "$PR_NUMBER" --repo "$REPO" --rules .github/review-rules.toml --label
+          python3 gate/agent-review-gate/scripts/triage.py "$PR_NUMBER" --repo "$REPO" --rules .github/review-rules.toml --label
