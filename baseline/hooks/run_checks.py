@@ -17,7 +17,10 @@ import tomllib
 
 CONFIG = ".github/local-checks.toml"
 RULES = ".github/review-rules.toml"
-TRIAGE = "agent-review-gate/scripts/triage.py"
+# The installer caches the whole factory at one sha, so triage.py sits next to this file's checkout.
+TRIAGE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "agent-review-gate", "scripts", "triage.py"
+)
 STAGES = ("pre-commit", "pre-push")
 LEVELS = ("S0", "S1", "S2", "S3", "S4")
 ALL_LEVELS = ("S3", "S4")
@@ -245,7 +248,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Run local checks for one git stage.")
     ap.add_argument("stage", choices=STAGES)
     ap.add_argument("remote", nargs="?", default="origin")
-    ap.add_argument("--triage", default=TRIAGE, help="path to the gate's triage.py, from the repo root")
+    ap.add_argument(
+        "--triage", default=TRIAGE, help="path to triage.py (default: the factory copy next to this script)"
+    )
     args = ap.parse_args(argv)
     try:
         root = git("rev-parse", "--show-toplevel").strip()
