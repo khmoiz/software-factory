@@ -13,6 +13,6 @@ jobs:
   drift:
     permissions:
       contents: read
-    uses: khmoiz/software-factory/.github/workflows/reusable-drift.yml@8dfcdcb0c2ca78599d22716e380d90a2da67af31
+    uses: ./.github/workflows/reusable-drift.yml  # same repo: the factory checks its own drift job at this commit
     with:
       check_settings: true  # adopt.py sets false for private repos: the free plan has no branch protection there
