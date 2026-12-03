@@ -3,13 +3,16 @@
 
 Usage:
   python3 agent-review-gate/scripts/gate.py <pr> [--repo OWNER/NAME] [--rules PATH]
-      [--require-status CTX[,CTX]] [--json]
+      [--require-status CTX[,CTX]] [--roles-only] [--json]
 
 Met when all three hold:
 - every required role's latest verdict is PASS (triage.py decides the roles);
 - every other check run on the head sha is success, neutral or skipped. The gate's own
   `review-gate` check and the `report` and `label` jobs are ignored;
 - every --require-status context is `success` on the head sha.
+
+--roles-only checks only the reviewer verdicts (and override). It skips the check runs and
+the statuses, so the reusable workflow can post its verdict as a `review-gate` status.
 
 Otherwise exit 1 and print one line per unmet condition. A role at the round cap
 (ROUND_CAP verdicts, latest CHANGES) prints `round cap: orchestrator decides`.
@@ -65,7 +68,7 @@ def mark_level_rise(summary, commits, commit_files, rules):
             role["stale"] = True
 
 
-def unmet(summary, statuses, require):
+def unmet(summary, statuses, require, roles_only=False):
     """Pure: return one line per unmet condition."""
     lines = []
     for row in summary["required"]:
@@ -75,14 +78,20 @@ def unmet(summary, statuses, require):
             if (pr_report.find_role(summary["roles"], role) or {}).get("stale"):
                 lines.append(f"role {role}: PASS before last push (fix asked, or level rose)")
             continue
-        if row["status"] == "CHANGES" and rounds >= pr_report.ROUND_CAP:
+        if row["status"] == "missing":
+            lines.append(f'role {role}: missing (post a comment line "{role}: PASS" or "{role}: CHANGES")')
+        elif row["status"] == "CHANGES" and rounds >= pr_report.ROUND_CAP:
             lines.append(f"role {role}: {ROUND_CAP_TEXT}")
         else:
             lines.append(f"role {role}: {row['status']}")
+    if roles_only:
+        return lines
     for check in summary["checks"]:
         if check_key(check["name"]) in IGNORED_CHECKS:
             continue
-        if check["state"] not in PASSING:
+        if check["state"] == "pending":
+            lines.append(f"check {check['name']}: running")
+        elif check["state"] not in PASSING:
             lines.append(f"check {check['name']}: {check['state']}")
     for ctx in require:
         if ctx not in statuses:
@@ -98,6 +107,7 @@ def main(argv=None):
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), help="OWNER/NAME")
     ap.add_argument("--rules", default=None, help="rules file (default: REVIEW_RULES or .github/review-rules.toml)")
     ap.add_argument("--require-status", default="", help="comma list of commit status contexts that must be success")
+    ap.add_argument("--roles-only", action="store_true", help="judge reviewer verdicts only (no checks, no statuses)")
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
     args = ap.parse_args(argv)
     if not pr_report.REPO_RE.fullmatch(args.repo or ""):
@@ -129,12 +139,14 @@ def main(argv=None):
                 if c.get("sha")
             }
             mark_level_rise(summary, data["commits"], commit_files, rules)
-        statuses = latest_states(pr_report.gh_list(f"repos/{args.repo}/commits/{head}/statuses"))
+        statuses = (
+            {} if args.roles_only else latest_states(pr_report.gh_list(f"repos/{args.repo}/commits/{head}/statuses"))
+        )
     except (pr_report.GhError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
-    lines = unmet(summary, statuses, require)
+    lines = unmet(summary, statuses, require, args.roles_only)
     override = summary["override"]
     passed = override is not None or not lines
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
