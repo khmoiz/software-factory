@@ -77,6 +77,11 @@ def keep_langs(text, langs):
     return "".join(out)
 
 
+def settings_check(text, private):
+    """Private repos on the free plan have no branch protection, so their drift job skips the settings check."""
+    return text.replace("check_settings: true", "check_settings: false") if private else text
+
+
 def sh(cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
 
@@ -93,6 +98,8 @@ def adopt(repo, dry_run, langs=()):
     sha = sh(["gh", "api", f"repos/{FACTORY}/commits/main", "--jq", ".sha"])
     if not SHA_RE.fullmatch(sha):
         raise RuntimeError("could not resolve the software-factory main sha")
+
+    private = sh(["gh", "repo", "view", repo, "--json", "isPrivate", "--jq", ".isPrivate"]) == "true"
 
     work = Path(tempfile.mkdtemp(prefix="adopt-"))
     try:
@@ -112,6 +119,8 @@ def adopt(repo, dry_run, langs=()):
             text = (HERE / src).read_text()
             if dest == ".github/dependabot.yml":
                 text = keep_langs(text, langs)
+            if dest == ".github/workflows/drift.yml":
+                text = settings_check(text, private)
             out.write_text(text.replace(PLACEHOLDER_SHA, sha))
             added.append(dest)
         if not added:

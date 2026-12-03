@@ -127,5 +127,13 @@ class AdoptRunTest(unittest.TestCase):
             self.assertNotIn(adopt.PLACEHOLDER_SHA, text)
 
 
+class SettingsCheckTest(unittest.TestCase):
+    def test_private_repo_turns_the_settings_check_off(self):
+        text = (adopt.HERE / "workflows" / "drift.yml").read_text()
+        self.assertIn("check_settings: true", text)
+        self.assertIn("check_settings: false", adopt.settings_check(text, private=True))
+        self.assertEqual(adopt.settings_check(text, private=False), text)
+
+
 if __name__ == "__main__":
     unittest.main()
