@@ -77,8 +77,9 @@ class AdoptRunTest(unittest.TestCase):
                 written[self.name] = data
             return real_write(self, data, *a, **k)
 
-        with mock.patch.object(adopt.subprocess, "run", side_effect=fake_run), mock.patch.object(
-            Path, "write_text", spy
+        with (
+            mock.patch.object(adopt.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(Path, "write_text", spy),
         ):
             adopt.main(["khmoiz/job-hunter"])
         self.assertTrue(written)
