@@ -1442,7 +1442,7 @@ def lint(text, filename="<stdin>"):
     block = []
     in_quote = False
     after_boundary = True
-    ste_off = False  # inside an <!-- ste:off --> region
+    ste_off = None  # (line, col) of the open <!-- ste:off -->, or None
 
     # the end index and backtick run index of the paragraph that holds the current line
     span_end, span_runs = -1, {}
@@ -1599,11 +1599,11 @@ def lint(text, filename="<stdin>"):
         is_quote = bool(quote)
         # Blockquotes (quoted or copied text) and ste:off regions are not linted. The
         # markers themselves are skipped too; the state still follows every line.
-        was_off = ste_off
+        was_off = ste_off is not None
         marker = STE_MARKER.search(raw_line)
         if marker:
-            ste_off = marker.group(1) == "off"
-        skip_line = is_quote or was_off or ste_off
+            ste_off = (lineno, marker.start() + 1) if marker.group(1) == "off" else None
+        skip_line = is_quote or was_off or ste_off is not None
         # judge block boundaries on the text inside any blockquote prefix
         content = raw_line[quote.end():] if quote else raw_line
         # a GitHub alert marker is a label that stands alone, as a heading does.
@@ -1670,6 +1670,11 @@ def lint(text, filename="<stdin>"):
                                  "rule": "synonym-rotation", "level": "advisory-free",
                                  "match": match,
                                  "message": f"'{base}' and '{first_base}' name the same action. Pick one and use it every time."})
+    if ste_off is not None:  # an open region hides the rest of the file, so flag its marker
+        findings.append({"file": filename, "line": ste_off[0], "col": ste_off[1],
+                         "rule": "unclosed-ste-off", "level": "advisory-free",
+                         "match": "<!-- ste:off -->",
+                         "message": "<!-- ste:off --> has no <!-- ste:on -->. Close the region or remove the marker."})
     findings.extend(_dangling_conjunction_findings(text, filename))
     findings.sort(key=lambda f: (f["line"], f["col"]))
     return findings, words_total
@@ -2639,7 +2644,7 @@ def selftest():
 
 
 RULE_IDS = {rule_id for rule_id, *_ in RULES} | {
-    "long-sentence", "synonym-rotation", "dangling-conjunction"}
+    "long-sentence", "synonym-rotation", "dangling-conjunction", "unclosed-ste-off"}
 
 
 def _rule_list(value):
