@@ -55,6 +55,11 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(os.access(self.hooks / "pre-push", os.X_OK))
         self.ensure.assert_called_once_with(SHA)
 
+    def test_post_checkout_stub_passes_old_new_flag(self):
+        install.install(self.repo, ref=SHA)
+        self.assertIn(f'exec python3 {RUN} post-checkout "$1" "$2" "$3"\n', (self.hooks / "post-checkout").read_text())
+        self.assertIn(f"exec python3 {RUN} post-rewrite\n", (self.hooks / "post-rewrite").read_text())
+
     def test_refuses_to_overwrite_foreign_hook(self):
         self.hooks.mkdir(exist_ok=True)
         (self.hooks / "pre-commit").write_text("#!/bin/sh\necho mine\n")

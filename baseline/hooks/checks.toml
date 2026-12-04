@@ -34,3 +34,53 @@ run = ["mise", "exec", "--", "cargo", "test", "--locked"]
 paths = ["*.rs", "Cargo.*"]
 stage = "pre-push"
 min_level = "S1"
+
+# Refresh stages (post-*): run in the background, log to <git-dir>/refresh.log, never fail git.
+# A job runs only when its tool is on PATH. {repo} is the absolute repo root: jobs never rely on cwd.
+[[checks]]
+name = "graphify-update-nocluster"
+run = ["graphify", "update", "{repo}", "--no-cluster"]
+paths = ["*.py", "*.rs", "*.ts", "*.js", "*.go"]
+stage = "post-commit"
+
+[[checks]]
+name = "graphify-update-nocluster-rewrite"
+run = ["graphify", "update", "{repo}", "--no-cluster"]
+paths = ["*.py", "*.rs", "*.ts", "*.js", "*.go"]
+stage = "post-rewrite"
+
+[[checks]]
+name = "graphify-update"
+run = ["graphify", "update", "{repo}"]
+paths = ["*.py", "*.rs", "*.ts", "*.js", "*.go"]
+stage = "post-merge"
+
+[[checks]]
+name = "graphify-update-checkout"
+run = ["graphify", "update", "{repo}"]
+paths = ["*.py", "*.rs", "*.ts", "*.js", "*.go"]
+stage = "post-checkout"
+
+[[checks]]
+name = "base-ast-ensure"
+run = ["base", "ast", "ensure", "{repo}"]
+paths = ["**"]
+stage = "post-checkout"
+
+[[checks]]
+name = "base-ast-ensure-merge"
+run = ["base", "ast", "ensure", "{repo}"]
+paths = ["**"]
+stage = "post-merge"
+
+[[checks]]
+name = "log-decisions"
+run = ["python3", "{factory}/baseline/hooks/log_decisions.py", "HEAD"]
+paths = ["**"]
+stage = "post-commit"
+
+[[checks]]
+name = "log-decisions-merge"
+run = ["python3", "{factory}/baseline/hooks/log_decisions.py", "ORIG_HEAD..HEAD"]
+paths = ["**"]
+stage = "post-merge"

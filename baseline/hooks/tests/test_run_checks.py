@@ -359,6 +359,89 @@ class CheckEnvTest(unittest.TestCase):
         self.assertEqual(env["PATH"], "/bin")
 
 
+class RefreshTests(unittest.TestCase):
+    """Post stages: file ranges, the job argv (absolute path, neutral cwd), skips, and never failing git."""
+
+    def fake_git(self, *args):
+        if args[0] == "rev-parse":
+            return "/repo\n" if "--show-toplevel" in args else "/repo/.git\n"
+        return "a.py\n"
+
+    def run_refresh(self, stage, extra=(), which="/usr/bin/graphify", ok=True):
+        calls, seen = [], []
+
+        def fake_chdir(path):
+            calls.append(("chdir", path))
+
+        def fake_run_check(check, files=()):
+            calls.append(("run", check["run"]))
+            seen.append(list(files))
+            return ok, 0.0, "boom"
+
+        checks = [{"name": "graph", "run": ["graphify", "update", "{repo}"], "paths": ["*.py"], "stage": stage}]
+        with (
+            mock.patch.object(rc, "git", side_effect=self.fake_git),
+            mock.patch.object(rc.os, "getcwd", return_value="/repo"),
+            mock.patch.object(rc.os, "chdir", side_effect=fake_chdir),
+            mock.patch.object(rc.os.path, "isfile", return_value=True),
+            mock.patch.object(rc, "load_checks", return_value=checks),
+            mock.patch.object(rc.shutil, "which", return_value=which),
+            mock.patch.object(rc, "run_check", side_effect=fake_run_check),
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            code = rc.refresh_main([stage, *extra])
+        return code, calls, seen, out.getvalue()
+
+    def test_job_gets_absolute_path_and_runs_from_git_dir(self):
+        code, calls, seen, _ = self.run_refresh("post-commit")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[-2], ("chdir", "/repo/.git"))  # cwd is neutral right before the job
+        self.assertEqual(calls[-1], ("run", ["graphify", "update", "/repo"]))  # the path, never "."
+        self.assertEqual(seen, [["a.py"]])
+
+    def test_missing_tool_skips_with_one_line(self):
+        code, calls, _, out = self.run_refresh("post-commit", which=None)
+        self.assertEqual(code, 0)
+        self.assertNotIn("run", [c[0] for c in calls])
+        self.assertIn("graphify not on PATH", out)
+
+    def test_failing_job_does_not_fail_git(self):
+        code, _, _, out = self.run_refresh("post-merge", ok=False)
+        self.assertEqual(code, 0)
+        self.assertIn("FAIL graph", out)
+
+    def test_post_checkout_file_checkout_does_nothing(self):
+        code, calls, _, out = self.run_refresh("post-checkout", extra=("old", "new", "0"))
+        self.assertEqual(code, 0)
+        self.assertNotIn("run", [c[0] for c in calls])
+        self.assertIn("file checkout", out)
+
+    def test_file_range_per_stage(self):
+        with mock.patch.object(rc, "git", return_value="x.py\n") as git:
+            rc.refresh_files("post-commit", [], "")
+            self.assertEqual(git.call_args.args[0], "diff-tree")
+            rc.refresh_files("post-merge", [], "")
+            self.assertEqual(git.call_args.args[-2:], ("ORIG_HEAD", "HEAD"))
+            rc.refresh_files("post-checkout", ["o", "n", "1"], "")
+            self.assertEqual(git.call_args.args[-2:], ("o", "n"))
+            self.assertIsNone(rc.refresh_files("post-checkout", ["o", "n", "0"], ""))
+            rc.refresh_files("post-rewrite", [], "a1 b1\nc2 d2\n")
+            self.assertEqual(git.call_args_list[-1].args[-2:], ("c2", "d2"))
+
+    def test_spawn_is_detached_and_returns_at_once(self):
+        with (
+            mock.patch.object(rc, "git", side_effect=self.fake_git),
+            mock.patch.object(rc.subprocess, "Popen") as popen,
+            mock.patch("builtins.open", mock.mock_open()),
+            mock.patch.object(rc, "run_check") as run,
+        ):
+            code = rc.main(["post-checkout", "o", "n", "1"])
+        self.assertEqual(code, 0)
+        self.assertEqual(popen.call_args.args[0], [sys.executable, rc.SELF, "refresh", "post-checkout", "o", "n", "1"])
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
 
