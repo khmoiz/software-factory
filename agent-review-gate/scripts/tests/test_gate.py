@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -33,13 +34,14 @@ def pr41(extra_comments=(), extra_checks=()):
         "comments": load("pr41_comments.json") + list(extra_comments),
         "files": load("pr41_files.json"),
         "commits": load("pr41_commits.json"),
+        "base_merges": set(),
         "checks": load("pr41_checks.json") + list(extra_checks),
     }
 
 
 def pushed(data, when):
     """Make the head commit's committer date `when` (the last push)."""
-    data["commits"] = [{"commit": {"message": "fix(gate): push", "committer": {"date": when}}}]
+    data["commits"] = [{"sha": "push", "commit": {"message": "fix(gate): push", "committer": {"date": when}}}]
     return data
 
 
@@ -249,6 +251,30 @@ class LevelRiseTests(unittest.TestCase):
         gate.mark_level_rise(s, self.commits(), {"a": ["src/actions.rs"], "b": ["README.md"]}, RULES)
         self.assertFalse(s["roles"][0]["stale"])
 
+    def test_base_merge_after_pass_does_not_expire_it(self):
+        s = self.summary()
+        merge = {
+            "sha": "m",
+            "parents": [{"sha": "m-p1"}, {"sha": "m-p2"}],
+            "commit": {"message": "Merge branch 'main' into fix/x", "committer": {"date": "2026-12-03T10:00:00Z"}},
+        }
+        gate.mark_level_rise(
+            s, self.commits() + [merge], {"a": ["README.md"], "b": ["README.md"], "m": ["src/actions.rs"]}, RULES, {"m"}
+        )
+        self.assertFalse(s["roles"][0]["stale"])
+
+    def test_hand_merge_changing_pr_code_after_pass_expires_it(self):
+        s = self.summary()
+        merge = {
+            "sha": "m",
+            "parents": [{"sha": "m-p1"}, {"sha": "m-p2"}],
+            "commit": {"message": "resolve", "committer": {"date": "2026-12-03T10:00:00Z"}},
+        }
+        gate.mark_level_rise(
+            s, self.commits() + [merge], {"a": ["README.md"], "b": ["README.md"], "m": ["src/actions.rs"]}, RULES, set()
+        )
+        self.assertTrue(s["roles"][0]["stale"])
+
 
 class RolesOnlyTests(unittest.TestCase):
     def test_roles_only_ignores_failed_check_and_missing_status(self):
@@ -295,6 +321,57 @@ class UnmetTests(unittest.TestCase):
         checks = [{"name": "ci / build", "state": "failure", "link": ""}]
         lines = gate.unmet(self.summary("PASS", checks), {}, ["local/checks"], roles_only=True)
         self.assertEqual(lines, [])
+
+
+def small_rules_file(test):
+    """Real rules (fixture) plus the [small_diff] table; removed after the test."""
+    fd, path = tempfile.mkstemp(suffix=".toml")
+    with (
+        os.fdopen(fd, "w", encoding="utf-8") as fh,
+        open(os.path.join(HERE, "fixtures", "review-rules.toml"), encoding="utf-8") as src,
+    ):
+        fh.write(src.read() + "\n[small_diff]\n")
+    test.addCleanup(os.unlink, path)
+    return path
+
+
+def file_item(lines):
+    return {
+        "filename": ".github/workflows/ci.yml",
+        "additions": lines // 2,
+        "deletions": lines - lines // 2,
+        "status": "modified",
+    }
+
+
+class SmallDiffGateTests(unittest.TestCase):
+    """The gate applies small_diff: real triage, only the fetch and API calls are mocked."""
+
+    def gate_small(self, lines, verdicts):
+        data = pr41()
+        data["files"] = [file_item(lines)]
+        data["comments"] = [comment(900 + i, f"{role}: PASS\nF: ok") for i, role in enumerate(verdicts)]
+        rules = small_rules_file(self)
+        out = io.StringIO()
+        with (
+            mock.patch.object(gate.pr_report, "fetch", return_value=data),
+            mock.patch.object(gate.pr_report, "gh_list", return_value=OK_STATUS),
+            mock.patch.object(gate.pr_report, "gh_api", return_value='{"files": []}'),
+            contextlib.redirect_stdout(out),
+        ):
+            rc = gate.main(["41", "--repo", "khmoiz/loopview", "--rules", rules, "--require-status", "local/checks"])
+        return rc, out.getvalue()
+
+    def test_two_line_s4_pr_with_two_passes_passes(self):
+        rc, out = self.gate_small(2, ["Security", "Ticket alignment"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("review gate: pass", out)
+
+    def test_eleven_line_s4_pr_needs_full_roles(self):
+        rc, out = self.gate_small(11, ["Security", "Ticket alignment"])
+        self.assertEqual(rc, 1)
+        self.assertIn("role software dev: missing", out)
+        self.assertIn("role AI dev: missing", out)
 
 
 if __name__ == "__main__":

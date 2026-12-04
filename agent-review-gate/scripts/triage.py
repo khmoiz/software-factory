@@ -29,13 +29,34 @@ import pr_report  # noqa: E402  (reuses gh_api, gh_list, validate_pr)
 
 LEVEL_RE = re.compile(r"S[0-4]")
 LABEL_COLOR = "ededed"
+SMALL_ROLES = ["security", "alignment"]
+SMALL_MODELS = {"security": "opus", "alignment": "haiku"}
+# A PR that changes these files is never small: it could edit the gate that reads its own rules.
+NEVER_SMALL = {"triage.py", "review-rules.toml"}
 
 
 def rank(level):
     return int(level[1:])
 
 
+def validate_small(small):
+    """Normalize the optional [small_diff] table; None when absent (feature off)."""
+    if small is None:
+        return None
+    max_lines = small.get("max_lines", 10)
+    if isinstance(max_lines, bool) or not isinstance(max_lines, int) or max_lines < 0:
+        raise ValueError("small_diff.max_lines must be a non-negative integer")
+    reviewers = small.get("reviewers", SMALL_ROLES)
+    if not reviewers or not all(isinstance(r, str) for r in reviewers):
+        raise ValueError("small_diff.reviewers must be a non-empty list of role names")
+    models = small.get("models", {r: SMALL_MODELS.get(r) for r in reviewers})
+    if set(models) != set(reviewers) or None in models.values():
+        raise ValueError("small_diff: models must name exactly the reviewers")
+    return {"max_lines": max_lines, "reviewers": list(reviewers), "models": dict(models)}
+
+
 def validate_rules(data):
+    data["small_diff"] = validate_small(data.get("small_diff"))
     levels = data["levels"]
     if data["default"] not in levels:
         raise ValueError("default level is not defined")
@@ -101,7 +122,17 @@ def is_release_base(base, pattern):
     return glob_re(pattern).fullmatch(ref) is not None
 
 
-def triage(files, rules, base=None):
+def is_small(files, lines, rules, base=None):
+    """True when the diff is at most max_lines and touches no rules or triage file, on a non-release base."""
+    small = rules["small_diff"]
+    if small is None or not files or lines is None or lines > small["max_lines"]:
+        return False
+    if base is not None and is_release_base(base, rules["release_base"]):
+        return False
+    return not any(os.path.basename(f) in NEVER_SMALL for f in files)
+
+
+def triage(files, rules, base=None, lines=None):
     levels = rules["levels"]
     by_level = {name: [] for name in levels}
     matched = {path: match_file(path, rules) for path in files}
@@ -118,6 +149,12 @@ def triage(files, rules, base=None):
         level = rules["default"]
         reason = {"file": None, "glob": None}
     spec = levels[level]
+    small = is_small(files, lines, rules, base)
+    if small:
+        roles = rules["small_diff"]["reviewers"]
+        models = {role: rules["small_diff"]["models"][role] for role in roles}
+    else:
+        roles, models = spec["reviewers"], spec["models"]
     matched_levels = [
         {
             "level": name,
@@ -137,15 +174,17 @@ def triage(files, rules, base=None):
         "reason": reason,
         "files": {k: sorted(v) for k, v in sorted(by_level.items()) if v},
         "matched_levels": matched_levels,
-        "reviewers": spec["reviewers"],
+        "reviewers": roles,
         "qa": spec["qa"],
-        "models": spec["models"],
+        "models": models,
+        "small_diff": small,
+        "changed_lines": lines,
     }
 
 
-def build_result(pr, base, files, rules):
+def build_result(pr, base, files, rules, lines=None):
     """Triage result plus the PR number and base ref (None for --base runs)."""
-    return {"pr": pr, "base": base, "areas": pr_report.area_table(rules), **triage(files, rules, base)}
+    return {"pr": pr, "base": base, "areas": pr_report.area_table(rules), **triage(files, rules, base, lines)}
 
 
 def render(result):
@@ -159,6 +198,8 @@ def render(result):
         lines.append(f"Reason: release base matched {reason['glob']}")
     else:
         lines.append("Reason: no changed files, default level")
+    if result["small_diff"]:
+        lines.append(f"Small diff: {result['changed_lines']} changed lines, small_diff roles")
     lines.append("")
     lines.append("Matched files:")
     if result["files"]:
@@ -200,6 +241,25 @@ def git_changed(base):
     return [ln for ln in proc.stdout.splitlines() if ln]
 
 
+def git_lines(base):
+    """Added plus deleted lines; binary files (numstat '-') count as 0."""
+    proc = subprocess.run(
+        ["git", "diff", "--numstat", "--no-renames", f"{base}...HEAD"], capture_output=True, text=True, check=False
+    )
+    if proc.returncode != 0:
+        raise pr_report.GhError(f"git diff failed: {proc.stderr.strip()}")
+    total = 0
+    for ln in proc.stdout.splitlines():
+        add, dele, _ = ln.split("\t", 2)
+        if add != "-":
+            total += int(add) + int(dele)
+    return total
+
+
+def changed_lines(file_items):
+    return sum(int(item.get("additions", 0)) + int(item.get("deletions", 0)) for item in file_items)
+
+
 def changed_paths(file_items):
     """Every path a PR touches: the new name, and the old name for renames."""
     out = []
@@ -234,11 +294,12 @@ def main(argv=None):
     try:
         if args.pr:
             base = json.loads(pr_report.gh_api(f"repos/{args.repo}/pulls/{args.pr}"))["base"]["ref"]
-            files = changed_paths(pr_report.gh_list(f"repos/{args.repo}/pulls/{args.pr}/files"))
+            items = pr_report.gh_list(f"repos/{args.repo}/pulls/{args.pr}/files")
+            files, lines = changed_paths(items), changed_lines(items)
         else:
             base = args.base
-            files = git_changed(base)
-        result = build_result(args.pr, base, files, rules)
+            files, lines = git_changed(base), git_lines(base)
+        result = build_result(args.pr, base, files, rules, lines)
         if args.label:
             apply_label(args.repo, args.pr, result["level"], rules)
     except pr_report.GhError as exc:
