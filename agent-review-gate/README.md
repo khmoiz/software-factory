@@ -53,6 +53,13 @@ python3 agent-review-gate/scripts/pr_report.py <pr> --repo OWNER/NAME --rules .g
 - Workflows use `pull_request`, not `pull_request_target`. Fork PRs skip the label write.
 - The PR's file list and comments come from the GitHub API. The scripts never run text from them.
 
+## Recursive-delete guard limits
+
+`agent-review-gate/scripts/no_recursive_delete.py` is a seatbelt against common recursive deletes by agents. It is not a sandbox.
+
+- Known gaps: a `;` inside quotes can split a command in the wrong place; commands built from variables or computed strings can be missed, and such commands may also over-block; code in other languages (perl, node, ruby) is not checked.
+- Any new bypass goes to a new issue, with the exact command that passed.
+
 ## Local use
 
 ```sh

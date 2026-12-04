@@ -16,9 +16,9 @@ MSG = (
 )
 
 # shortcut: code payloads are regex-matched; a delete in a called script or a computed string is not seen
-CODE = re.compile(r"shutil\.rmtree\b")
+CODE = re.compile(r"\b(?:rmtree|removedirs)\b")
 CODE_EXEC = re.compile(r"os\.system|subprocess|popen", re.I)
-QUOTED = re.compile(r"""['"]([^'"]*)['"]""")
+QUOTED = re.compile(r"""'([^']*)'|"([^"]*)\"""")
 LIST = re.compile(r"[\[(]([^\[\]()]*)[\])]")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 SEP_CHARS = set(";&|")
@@ -42,8 +42,13 @@ def _recursive_rm(tokens):
     return any(_name(t) == "rm" and _recursive_flag(tokens[i + 1 :]) for i, t in enumerate(tokens))
 
 
+def _strings(text):
+    return [a or b for a, b in QUOTED.findall(text)]
+
+
 def _find_delete_dirs(tokens):
-    return "find" in tokens and "-delete" in tokens and "-type" in tokens and "d" in tokens
+    # find -delete is allowed only when the same find is limited to files with -type f
+    return "find" in tokens and "-delete" in tokens and not any(a == "-type" and b == "f" for a, b in zip(tokens, tokens[1:]))
 
 
 def _nested(segment, depth):
@@ -72,7 +77,7 @@ def _check_segment(segment, depth):
 
 def recursive_delete(command, depth=0):
     """True when a shell command text contains a recursive delete."""
-    if depth > MAX_DEPTH:
+    if depth > MAX_DEPTH or _code_blocked(command, depth):
         return True
     for line in command.splitlines():
         try:
@@ -93,22 +98,27 @@ def recursive_delete(command, depth=0):
     return False
 
 
+def _code_blocked(text, depth=0):
+    # code payloads (execute_code, or python -c / perl -e inside a terminal command)
+    if depth > MAX_DEPTH or CODE.search(text):
+        return True
+    if CODE_EXEC.search(text):
+        # string literals are shell text; list-form subprocess args are checked as tokens
+        for lit in _strings(text):
+            if recursive_delete(lit, depth + 1):
+                return True
+        for inner in LIST.findall(text):
+            if _recursive_rm(_strings(inner)):
+                return True
+    return False
+
+
 def blocked(payload):
     args = payload.get("tool_input")
     if not isinstance(args, dict):
         args = {}
     code = str(args.get("code") or "")
-    if CODE.search(code):
-        return True
-    if CODE_EXEC.search(code):
-        # string literals are shell text; list-form subprocess args are checked as tokens
-        for lit in QUOTED.findall(code):
-            if recursive_delete(lit):
-                return True
-        for inner in LIST.findall(code):
-            if _recursive_rm(QUOTED.findall(inner)):
-                return True
-    return recursive_delete(str(args.get("command") or ""))
+    return _code_blocked(code) or recursive_delete(str(args.get("command") or ""))
 
 
 BLOCKED = [
@@ -131,6 +141,15 @@ BLOCKED = [
     "$X -rf d",
     "$(echo rm) -rf d",
     "`echo rm` -rf d",
+    "find build -delete",
+    "find . -delete",
+    "find . -type d -name cache -delete",
+    "echo rmtree",  # over-block by design: a bare rmtree word in a terminal command is blocked
+]
+BLOCKED_TERMINAL = [
+    "python3 -c \"import shutil; shutil.rmtree('x')\"",
+    "python3 -c \"import os; os.system('rm -rf x')\"",
+    "python3 -c \"import os; os.removedirs('x')\"",
 ]
 ALLOWED = [
     "rm file.txt",
@@ -141,7 +160,7 @@ ALLOWED = [
     "echo 'rm -rf build'",
     'echo "rm -rf build"',
     "grep -rn rm src",
-    "find . -name '*.pyc' -delete",
+    "find . -type f -name '*.pyc' -delete",
     "git status",
     "cat rmlist.txt",
     "sh -c 'echo hi'",
@@ -152,6 +171,9 @@ BLOCKED_CODE = [
     "import os\nos.system('rm -rf build')",
     "import subprocess\nsubprocess.run(['rm', '-rf', 'x'])",
     "import os\nos.popen('rm -r x')",
+    "from shutil import rmtree\nrmtree('x')",
+    "import shutil as s\ns.rmtree('x')",
+    "import os\nos.removedirs('x')",
 ]
 ALLOWED_CODE = [
     "import subprocess\nsubprocess.run(['ls', '-l'])",
@@ -169,6 +191,8 @@ def selftest():
     for c in ALLOWED_CODE:
         assert not blocked({"tool_input": {"code": c}}), c
     assert blocked({"tool_input": {"command": "sh -c 'rm -rf x'"}})
+    for c in BLOCKED_TERMINAL:
+        assert blocked({"tool_input": {"command": c}}), c
     print("selftest ok")
 
 
