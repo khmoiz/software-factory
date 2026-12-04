@@ -7,6 +7,8 @@ Git hooks that run a repo's checks on the owner's machine. The same checks run i
 - `run_checks.py`: runs the checks for one stage. Stdlib only.
 - `install.py`: writes the `pre-commit` and `pre-push` hooks into the git common dir.
 - `checks.toml`: example check list for a Rust repo.
+- `checks-ste.toml`: example check for staged Markdown, using `ste-lint.py` (ASD-STE100 structural rules. MIT, from the `asd-ste100` skill by Dustin Yuchen Teng). Stdlib only.
+- `ste-lint.py`: the linter. `--selftest` runs its built-in checks. Hard findings exit 1.
 - `tests/`: unit tests. No network.
 
 ## Install
@@ -27,7 +29,7 @@ factory_ref = "<40-hex sha>"
 
 Hooks go in `core.hooksPath` when the repo sets it. A relative `core.hooksPath` starts at the worktree top. Without it, hooks go in the common git dir, so all worktrees share them. The installer keeps a hook that is not a local-checks stub. Rerun with `--force` to replace it.
 
-Each repo keeps its check list in `.github/local-checks.toml`. Copy `checks.toml` as a start. Each check has `name`, `run` (an argv list, no shell), `paths` (globs), and `stage` (`pre-commit` or `pre-push`).
+Each repo keeps its check list in `.github/local-checks.toml`. Copy `checks.toml` as a start. Each check has `name`, `run` (an argv list, no shell), `paths` (globs), and `stage` (`pre-commit` or `pre-push`). In `run`, `{files}` expands to the matched files that still exist, and `{factory}` to the factory checkout root. A check with `{files}` and no existing matched file is skipped.
 
 ## What runs when
 
@@ -46,4 +48,4 @@ The owner's repos are on the free plan. Private repos on the free plan have no b
 ## Checks
 
 - Unit tests: `python3 -m unittest discover baseline/hooks/tests`
-- Writing check: `python3 /Users/gahmak/.hermes/skills/creative/asd-ste100/scripts/ste-lint.py baseline/hooks/README.md`
+- Writing check: `python3 baseline/hooks/ste-lint.py baseline/hooks/README.md`

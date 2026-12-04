@@ -110,11 +110,27 @@ def check_env():
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
-def run_check(check, runner=None):
+def expand_argv(argv, files):
+    """`{factory}` in an arg is the factory checkout root; an arg that is `{files}` becomes the matched files
+    that still exist (a deleted file would make the tool fail). No shell is involved."""
+    factory = os.path.abspath(os.path.join(os.path.dirname(SELF), "..", ".."))
+    out = []
+    for arg in argv:
+        if arg == "{files}":
+            out.extend(f for f in files if os.path.isfile(f))
+        else:
+            out.append(arg.replace("{factory}", factory))
+    return out
+
+
+def run_check(check, runner=None, files=()):
     runner = runner or subprocess.run
     start = time.monotonic()
+    argv = expand_argv(check["run"], files)
+    if "{files}" in check["run"] and not any(os.path.isfile(f) for f in files):
+        return True, time.monotonic() - start, "no files to check"  # a file-list tool with no args would read stdin
     try:
-        proc = runner(check["run"], capture_output=True, text=True, check=False, env=check_env())
+        proc = runner(argv, capture_output=True, text=True, check=False, env=check_env())
     except OSError as exc:
         return False, time.monotonic() - start, f"cannot start {check['run'][0]}: {exc}"
     detail = "" if proc.returncode == 0 else (proc.stdout + proc.stderr)[-2000:]
@@ -296,7 +312,8 @@ def main(argv=None):
 
     failed = 0
     for check in selected:
-        ok, secs, detail = run_check(check)
+        matched = [f for f in files if any(path_matches(f, p) for p in check["paths"])]
+        ok, secs, detail = run_check(check, files=matched)
         print(f"{'PASS' if ok else 'FAIL'} {check['name']} {secs:.2f}s")
         if not ok:
             failed += 1

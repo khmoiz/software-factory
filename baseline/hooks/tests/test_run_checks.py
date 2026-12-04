@@ -282,6 +282,57 @@ class TriagePathTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(rc.TRIAGE), rc.TRIAGE)
 
 
+class FileListTest(unittest.TestCase):
+    def test_files_token_expands_to_existing_files_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            here = os.path.join(tmp, "a.md")
+            Path(here).write_text("x")
+            out = rc.expand_argv(["tool", "{files}"], [here, os.path.join(tmp, "gone.md")])
+        self.assertEqual(out, ["tool", here])
+
+    def test_factory_token_is_the_checkout_root(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(rc.SELF))))
+        self.assertEqual(rc.expand_argv(["python3", "{factory}"], []), ["python3", root])
+
+    def test_no_existing_files_skips_without_running(self):
+        runner = mock.Mock()
+        check = {"name": "md", "run": ["tool", "{files}"], "paths": ["*.md"], "stage": "pre-commit"}
+        ok, _, detail = rc.run_check(check, runner, files=["gone.md"])
+        self.assertTrue(ok)
+        self.assertEqual(detail, "no files to check")
+        runner.assert_not_called()
+
+    def test_ste_lint_example_fails_hard_findings_only(self):
+        check = {
+            "name": "ste",
+            "run": ["python3", "{factory}/baseline/hooks/ste-lint.py", "{files}"],
+            "paths": ["*.md"],
+            "stage": "pre-commit",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            clean, bad = os.path.join(tmp, "clean.md"), os.path.join(tmp, "bad.md")
+            Path(clean).write_text("The tool is set up. It runs.\n")
+            Path(bad).write_text("The tool is set up; it runs.\n")
+            self.assertTrue(rc.run_check(check, files=[clean])[0])
+            self.assertFalse(rc.run_check(check, files=[bad])[0])
+
+    def test_main_passes_only_matching_files_to_the_check(self):
+        seen = []
+        checks = [{"name": "md", "run": ["tool", "{files}"], "paths": ["*.md"], "stage": "pre-commit"}]
+        with (
+            mock.patch.object(rc, "git", side_effect=["/repo\n", "a.md\0b.py\0"]),
+            mock.patch.object(rc.os, "chdir"),
+            mock.patch.object(rc.os.path, "isfile", return_value=True),
+            mock.patch.object(rc, "load_checks", return_value=checks),
+            mock.patch.object(
+                rc, "run_check", side_effect=lambda c, files=(): seen.append(list(files)) or (True, 0.0, "")
+            ),
+            mock.patch("sys.stdout", new=io.StringIO()),
+        ):
+            rc.main(["pre-commit"])
+        self.assertEqual(seen, [["a.md"]])
+
+
 class CheckEnvTest(unittest.TestCase):
     def test_git_vars_do_not_reach_checks(self):
         with mock.patch.dict(os.environ, {"GIT_DIR": "/x/.git", "GIT_INDEX_FILE": "/x/i", "PATH": "/bin"}):

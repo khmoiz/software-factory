@@ -2,5 +2,9 @@
 line-length = 120
 target-version = "py311"
 
+[tool.ruff.format]
+# Vendored from the asd-ste100 skill; kept byte-identical so future copies diff cleanly.
+exclude = ["baseline/hooks/ste-lint.py"]
+
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
