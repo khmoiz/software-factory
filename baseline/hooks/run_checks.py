@@ -9,6 +9,7 @@ Stdlib only. Argv lists only: no shell.
 """
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -90,13 +91,21 @@ def load_checks(path):
             raise HookError(f"{where}: stage must be pre-commit or pre-push")
         if "min_level" in c and c["min_level"] not in LEVELS:
             raise HookError(f"{where}: min_level must be one of {', '.join(LEVELS)}")
+        if "refs" in c and (
+            c.get("stage") != "pre-push"
+            or not isinstance(c["refs"], list)
+            or not c["refs"]
+            or not all(isinstance(r, str) for r in c["refs"])
+        ):
+            raise HookError(f"{where}: refs needs stage pre-push and a non-empty list of ref globs")
     return checks
 
 
 def select(checks, stage, files, level):
     """Stage filter first. S3 and S4 take every check of the stage. Otherwise a check runs when its
-    paths match, or when the PR level is at or above its `min_level` (e.g. tests at S1, render at S2)."""
-    picked = [c for c in checks if c["stage"] == stage]
+    paths match, or when the PR level is at or above its `min_level` (e.g. tests at S1, render at S2).
+    Checks with `refs` are not here: they are ref jobs, see spawn_ref_jobs."""
+    picked = [c for c in checks if c["stage"] == stage and "refs" not in c]
     if level in ALL_LEVELS:
         return picked
     rank = LEVELS.index(level) if level in LEVELS else -1
@@ -287,6 +296,36 @@ def refresh_files(stage, extra, stdin_text):
     return sorted(files)
 
 
+def spawn_ref_jobs(checks, pushed_refs, root):
+    """pre-push ref jobs (`refs` globs, e.g. a v* tag): detached, so the push never waits on them. Output goes to
+    <git-dir>/refresh.log. Jobs run from the git dir; {repo} is the absolute repo root."""
+    git_dir = git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    log = os.path.join(git_dir, "refresh.log")
+    for check in checks:
+        if "refs" not in check or not any(fnmatch.fnmatchcase(r, g) for r in pushed_refs for g in check["refs"]):
+            continue
+        tool = check["run"][0]
+        if shutil.which(tool) is None:
+            print(f"refresh pre-push: skip {check['name']}, {tool} not on PATH")
+            continue
+        argv = [a.replace("{repo}", root) for a in check["run"]]
+        try:
+            with open(log, "ab") as fh:
+                subprocess.Popen(
+                    argv,
+                    cwd=git_dir,
+                    env=check_env(),
+                    stdin=subprocess.DEVNULL,
+                    stdout=fh,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+        except OSError as exc:
+            print(f"refresh pre-push: {check['name']} not started: {exc}")  # never block the push
+            continue
+        print(f"refresh pre-push: {check['name']} started (log: {log})")
+
+
 def refresh_main(argv):
     """Runs in the detached child. Every outcome returns 0: a refresh never fails git."""
     stage, extra = argv[0], argv[1:]
@@ -389,6 +428,8 @@ def main(argv=None):
         selected = select(checks, args.stage, files, level)
         if level in ALL_LEVELS:
             print(f"severity {level}: running all {args.stage} checks")
+        if args.stage == "pre-push":
+            spawn_ref_jobs(checks, [remote_ref for _, remote_ref, _ in pushes], root)
     except HookError as exc:
         print(f"local checks: {exc}")
         return 1

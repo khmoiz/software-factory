@@ -84,3 +84,11 @@ name = "log-decisions-merge"
 run = ["python3", "{factory}/baseline/hooks/log_decisions.py", "ORIG_HEAD..HEAD"]
 paths = ["**"]
 stage = "post-merge"
+
+# Ref job: pre-push of a v* tag. Detached, never blocks the push; logs to <git-dir>/refresh.log. Needs an LLM: once per release.
+[[checks]]
+name = "graphify-label-release"
+run = ["graphify", "label", "{repo}", "--missing-only"]
+paths = ["**"]
+stage = "pre-push"
+refs = ["refs/tags/v*"]

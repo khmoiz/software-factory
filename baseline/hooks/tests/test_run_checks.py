@@ -442,6 +442,77 @@ class RefreshTests(unittest.TestCase):
         run.assert_not_called()
 
 
+LABEL = {
+    "name": "graphify-label-release",
+    "run": ["graphify", "label", "{repo}", "--missing-only"],
+    "paths": ["**"],
+    "stage": "pre-push",
+    "refs": ["refs/tags/v*"],
+}
+
+
+class RefJobTests(unittest.TestCase):
+    """pre-push ref jobs: a `refs` glob picks the job; it runs detached and never blocks or counts toward the push."""
+
+    def push(self, ref, label_error=None):
+        def spawn(argv, **kw):
+            if argv[:2] == ["graphify", "label"] and label_error:
+                raise label_error
+            return mock.Mock()
+
+        popen = mock.Mock(side_effect=spawn)
+        with (
+            mock.patch.object(rc, "git", side_effect=fake_git),
+            mock.patch.object(rc.os, "chdir"),
+            mock.patch.object(rc.os.path, "isfile", side_effect=lambda p: p == rc.CONFIG),
+            mock.patch.object(rc, "load_checks", return_value=[*CHECKS, LABEL]),
+            mock.patch.object(rc, "gh_ready", return_value=None),
+            mock.patch.object(rc, "run_check", return_value=(True, 0.0, "")) as run,
+            mock.patch.object(rc.shutil, "which", return_value="/usr/bin/graphify"),
+            mock.patch.object(rc.subprocess, "Popen", popen),
+            mock.patch.object(rc.subprocess, "run"),
+            mock.patch("builtins.open", mock.mock_open()),
+            mock.patch("sys.stdin", io.StringIO(f"{ref} {SHA} {ref} {'0' * 40}\n")),
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            code = rc.main(["pre-push", "origin"])
+        label_calls = [c for c in popen.call_args_list if c.args[0][:2] == ["graphify", "label"]]
+        return code, label_calls, run, out.getvalue()
+
+    def test_v_tag_push_starts_the_label_job_detached_from_git_dir(self):
+        code, label_calls, run, out = self.push("refs/tags/v1.2.0")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(label_calls), 1)
+        self.assertEqual(label_calls[0].args[0], ["graphify", "label", "/repo", "--missing-only"])
+        self.assertEqual(label_calls[0].kwargs["cwd"], "/repo/.git")
+        self.assertTrue(label_calls[0].kwargs["start_new_session"])
+        self.assertIn("refresh pre-push: graphify-label-release started", out)
+        self.assertNotIn("graphify-label-release", [c.args[0]["name"] for c in run.call_args_list])
+
+    def test_branch_push_does_not_start_the_label_job(self):
+        code, label_calls, _, _ = self.push("refs/heads/feat/x")
+        self.assertEqual(code, 0)
+        self.assertEqual(label_calls, [])
+
+    def test_a_failing_spawn_never_blocks_the_push(self):
+        code, label_calls, _, out = self.push("refs/tags/v1.2.0", label_error=OSError("no fork"))
+        self.assertIn("not started", out)
+        self.assertEqual(code, 0)
+
+    def test_ref_checks_are_not_selected_by_stage_or_level(self):
+        self.assertEqual(rc.select([LABEL], "pre-push", ["a.py"], "S4"), [])
+        self.assertEqual(rc.select([LABEL], "pre-push", ["a.py"], "S0"), [])
+
+    def test_refs_needs_pre_push_stage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            path.write_text(
+                '[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["**"]\nstage = "post-commit"\nrefs = ["refs/tags/v*"]\n'
+            )
+            with self.assertRaisesRegex(rc.HookError, "refs needs"):
+                rc.load_checks(path)
+
+
 if __name__ == "__main__":
     unittest.main()
 
