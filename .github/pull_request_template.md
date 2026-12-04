@@ -15,6 +15,7 @@ Check the text: python3 <factory>/baseline/hooks/ste-lint.py <file>
 <!-- 1-2 lines. The problem. Link the ticket below. -->
 
 Closes #
+<!-- Closes #N. A ticket in another repo: Refs owner/repo#N. No ticket: delete the line. -->
 
 ## Type
 
