@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import adopt  # noqa: E402
 
 FAKE_SHA = "a" * 40
+FAKE_TAG = "v9.9.9"
 
 
 def fake_run(cmd, cwd=None, check=True, text=True, capture_output=True):
@@ -17,7 +18,7 @@ def fake_run(cmd, cwd=None, check=True, text=True, capture_output=True):
         Path(cmd[4]).mkdir(parents=True)
         out = ""
     elif cmd[:2] == ["gh", "api"]:
-        out = FAKE_SHA
+        out = FAKE_TAG if "releases/latest" in cmd[2] else FAKE_SHA
     elif cmd[:3] == ["git", "rev-parse", "--abbrev-ref"]:
         out = "main"
     elif cmd[:2] == ["gh", "pr"]:
@@ -129,6 +130,25 @@ class AdoptRunTest(unittest.TestCase):
         for text in written.values():
             self.assertIn(FAKE_SHA, text)
             self.assertNotIn(adopt.PLACEHOLDER_SHA, text)
+
+    def test_pins_carry_the_version_tag_comment(self):
+        written = {}
+        real_write = Path.write_text
+
+        def spy(self, data, *a, **k):
+            if "/.github/workflows/" in str(self):
+                written[self.name] = data
+            return real_write(self, data, *a, **k)
+
+        with (
+            mock.patch.object(adopt.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(Path, "write_text", spy),
+        ):
+            adopt.main(["khmoiz/job-hunter"])
+        self.assertTrue(written)
+        for name, text in written.items():
+            self.assertIn(f"{FAKE_SHA}  # {FAKE_TAG}", text, name)
+            self.assertNotIn(f"{FAKE_SHA}  # {FAKE_TAG}  #", text, name)
 
 
 class StarterRulesTest(unittest.TestCase):
