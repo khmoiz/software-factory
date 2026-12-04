@@ -33,13 +33,14 @@ def pr41(extra_comments=(), extra_checks=()):
         "comments": load("pr41_comments.json") + list(extra_comments),
         "files": load("pr41_files.json"),
         "commits": load("pr41_commits.json"),
+        "base_merges": set(),
         "checks": load("pr41_checks.json") + list(extra_checks),
     }
 
 
 def pushed(data, when):
     """Make the head commit's committer date `when` (the last push)."""
-    data["commits"] = [{"commit": {"message": "fix(gate): push", "committer": {"date": when}}}]
+    data["commits"] = [{"sha": "push", "commit": {"message": "fix(gate): push", "committer": {"date": when}}}]
     return data
 
 
@@ -253,13 +254,25 @@ class LevelRiseTests(unittest.TestCase):
         s = self.summary()
         merge = {
             "sha": "m",
-            "parents": [{}, {}],
+            "parents": [{"sha": "m-p1"}, {"sha": "m-p2"}],
             "commit": {"message": "Merge branch 'main' into fix/x", "committer": {"date": "2026-12-03T10:00:00Z"}},
         }
         gate.mark_level_rise(
-            s, self.commits() + [merge], {"a": ["README.md"], "b": ["README.md"], "m": ["src/actions.rs"]}, RULES
+            s, self.commits() + [merge], {"a": ["README.md"], "b": ["README.md"], "m": ["src/actions.rs"]}, RULES, {"m"}
         )
         self.assertFalse(s["roles"][0]["stale"])
+
+    def test_hand_merge_changing_pr_code_after_pass_expires_it(self):
+        s = self.summary()
+        merge = {
+            "sha": "m",
+            "parents": [{"sha": "m-p1"}, {"sha": "m-p2"}],
+            "commit": {"message": "resolve", "committer": {"date": "2026-12-03T10:00:00Z"}},
+        }
+        gate.mark_level_rise(
+            s, self.commits() + [merge], {"a": ["README.md"], "b": ["README.md"], "m": ["src/actions.rs"]}, RULES, set()
+        )
+        self.assertTrue(s["roles"][0]["stale"])
 
 
 class RolesOnlyTests(unittest.TestCase):
