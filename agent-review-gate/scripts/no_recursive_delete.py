@@ -47,8 +47,11 @@ def _strings(text):
 
 
 def _find_delete_dirs(tokens):
-    # find -delete is allowed only when the same find is limited to files with -type f
-    return "find" in tokens and "-delete" in tokens and not any(a == "-type" and b == "f" for a, b in zip(tokens, tokens[1:]))
+    # find -delete is allowed only when every -type test is f and there is no -o/-or/!/-not branch
+    if "find" not in tokens or "-delete" not in tokens:
+        return False
+    types = [b for a, b in zip(tokens, tokens[1:]) if a == "-type"]
+    return not types or any(t != "f" for t in types) or bool({"-o", "-or", "!", "-not"} & set(tokens))
 
 
 def _nested(segment, depth):
@@ -130,6 +133,9 @@ BLOCKED = [
     "cd x && rm -rf y",
     "ls | xargs rm -r",
     "find . -type d -name cache -delete",
+    "find d -type f -delete -o -type d -delete",
+    "find d -type f -delete -or -delete",
+    "find d ! -type d -delete",
     "sudo rm -rf /tmp/x",
     "rm file.txt -r",
     "rm -v -R x",
