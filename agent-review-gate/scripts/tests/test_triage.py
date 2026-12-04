@@ -218,6 +218,11 @@ class ReasonTests(unittest.TestCase):
         result = triage.triage(["README.md", "src/actions.rs"], RULES)
         self.assertEqual(result["reason"], {"file": "src/actions.rs", "glob": "src/actions.rs"})
 
+    def test_top_level_tie_reason_names_first_file_in_sort_order(self):
+        result = triage.triage(["src/zeta.rs", "src/actions.rs"], RULES)
+        self.assertEqual(result["level"], "S4")
+        self.assertEqual(result["reason"]["file"], "src/actions.rs")
+
     def test_reason_glob_is_the_matched_pattern(self):
         result = triage.triage([".github/workflows/x.yml"], RULES)
         self.assertEqual(result["reason"], {"file": ".github/workflows/x.yml", "glob": ".github/workflows/**"})
