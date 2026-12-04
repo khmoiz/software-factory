@@ -359,6 +359,160 @@ class CheckEnvTest(unittest.TestCase):
         self.assertEqual(env["PATH"], "/bin")
 
 
+class RefreshTests(unittest.TestCase):
+    """Post stages: file ranges, the job argv (absolute path, neutral cwd), skips, and never failing git."""
+
+    def fake_git(self, *args):
+        if args[0] == "rev-parse":
+            return "/repo\n" if "--show-toplevel" in args else "/repo/.git\n"
+        return "a.py\n"
+
+    def run_refresh(self, stage, extra=(), which="/usr/bin/graphify", ok=True):
+        calls, seen = [], []
+
+        def fake_chdir(path):
+            calls.append(("chdir", path))
+
+        def fake_run_check(check, files=()):
+            calls.append(("run", check["run"]))
+            seen.append(list(files))
+            return ok, 0.0, "boom"
+
+        checks = [{"name": "graph", "run": ["graphify", "update", "{repo}"], "paths": ["*.py"], "stage": stage}]
+        with (
+            mock.patch.object(rc, "git", side_effect=self.fake_git),
+            mock.patch.object(rc.os, "getcwd", return_value="/repo"),
+            mock.patch.object(rc.os, "chdir", side_effect=fake_chdir),
+            mock.patch.object(rc.os.path, "isfile", return_value=True),
+            mock.patch.object(rc, "load_checks", return_value=checks),
+            mock.patch.object(rc.shutil, "which", return_value=which),
+            mock.patch.object(rc, "run_check", side_effect=fake_run_check),
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            code = rc.refresh_main([stage, *extra])
+        return code, calls, seen, out.getvalue()
+
+    def test_job_gets_absolute_path_and_runs_from_git_dir(self):
+        code, calls, seen, _ = self.run_refresh("post-commit")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[-2], ("chdir", "/repo/.git"))  # cwd is neutral right before the job
+        self.assertEqual(calls[-1], ("run", ["graphify", "update", "/repo"]))  # the path, never "."
+        self.assertEqual(seen, [["a.py"]])
+
+    def test_missing_tool_skips_with_one_line(self):
+        code, calls, _, out = self.run_refresh("post-commit", which=None)
+        self.assertEqual(code, 0)
+        self.assertNotIn("run", [c[0] for c in calls])
+        self.assertIn("graphify not on PATH", out)
+
+    def test_failing_job_does_not_fail_git(self):
+        code, _, _, out = self.run_refresh("post-merge", ok=False)
+        self.assertEqual(code, 0)
+        self.assertIn("FAIL graph", out)
+
+    def test_post_checkout_file_checkout_does_nothing(self):
+        code, calls, _, out = self.run_refresh("post-checkout", extra=("old", "new", "0"))
+        self.assertEqual(code, 0)
+        self.assertNotIn("run", [c[0] for c in calls])
+        self.assertIn("file checkout", out)
+
+    def test_file_range_per_stage(self):
+        with mock.patch.object(rc, "git", return_value="x.py\n") as git:
+            rc.refresh_files("post-commit", [], "")
+            self.assertEqual(git.call_args.args[0], "diff-tree")
+            rc.refresh_files("post-merge", [], "")
+            self.assertEqual(git.call_args.args[-2:], ("ORIG_HEAD", "HEAD"))
+            rc.refresh_files("post-checkout", ["o", "n", "1"], "")
+            self.assertEqual(git.call_args.args[-2:], ("o", "n"))
+            self.assertIsNone(rc.refresh_files("post-checkout", ["o", "n", "0"], ""))
+            rc.refresh_files("post-rewrite", [], "a1 b1\nc2 d2\n")
+            self.assertEqual(git.call_args_list[-1].args[-2:], ("c2", "d2"))
+
+    def test_spawn_is_detached_and_returns_at_once(self):
+        with (
+            mock.patch.object(rc, "git", side_effect=self.fake_git),
+            mock.patch.object(rc.subprocess, "Popen") as popen,
+            mock.patch("builtins.open", mock.mock_open()),
+            mock.patch.object(rc, "run_check") as run,
+        ):
+            code = rc.main(["post-checkout", "o", "n", "1"])
+        self.assertEqual(code, 0)
+        self.assertEqual(popen.call_args.args[0], [sys.executable, rc.SELF, "refresh", "post-checkout", "o", "n", "1"])
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        run.assert_not_called()
+
+
+LABEL = {
+    "name": "graphify-label-release",
+    "run": ["graphify", "label", "{repo}", "--missing-only"],
+    "paths": ["**"],
+    "stage": "pre-push",
+    "refs": ["refs/tags/v*"],
+}
+
+
+class RefJobTests(unittest.TestCase):
+    """pre-push ref jobs: a `refs` glob picks the job; it runs detached and never blocks or counts toward the push."""
+
+    def push(self, ref, label_error=None):
+        def spawn(argv, **kw):
+            if argv[:2] == ["graphify", "label"] and label_error:
+                raise label_error
+            return mock.Mock()
+
+        popen = mock.Mock(side_effect=spawn)
+        with (
+            mock.patch.object(rc, "git", side_effect=fake_git),
+            mock.patch.object(rc.os, "chdir"),
+            mock.patch.object(rc.os.path, "isfile", side_effect=lambda p: p == rc.CONFIG),
+            mock.patch.object(rc, "load_checks", return_value=[*CHECKS, LABEL]),
+            mock.patch.object(rc, "gh_ready", return_value=None),
+            mock.patch.object(rc, "run_check", return_value=(True, 0.0, "")) as run,
+            mock.patch.object(rc.shutil, "which", return_value="/usr/bin/graphify"),
+            mock.patch.object(rc.subprocess, "Popen", popen),
+            mock.patch.object(rc.subprocess, "run"),
+            mock.patch("builtins.open", mock.mock_open()),
+            mock.patch("sys.stdin", io.StringIO(f"{ref} {SHA} {ref} {'0' * 40}\n")),
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            code = rc.main(["pre-push", "origin"])
+        label_calls = [c for c in popen.call_args_list if c.args[0][:2] == ["graphify", "label"]]
+        return code, label_calls, run, out.getvalue()
+
+    def test_v_tag_push_starts_the_label_job_detached_from_git_dir(self):
+        code, label_calls, run, out = self.push("refs/tags/v1.2.0")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(label_calls), 1)
+        self.assertEqual(label_calls[0].args[0], ["graphify", "label", "/repo", "--missing-only"])
+        self.assertEqual(label_calls[0].kwargs["cwd"], "/repo/.git")
+        self.assertTrue(label_calls[0].kwargs["start_new_session"])
+        self.assertIn("refresh pre-push: graphify-label-release started", out)
+        self.assertNotIn("graphify-label-release", [c.args[0]["name"] for c in run.call_args_list])
+
+    def test_branch_push_does_not_start_the_label_job(self):
+        code, label_calls, _, _ = self.push("refs/heads/feat/x")
+        self.assertEqual(code, 0)
+        self.assertEqual(label_calls, [])
+
+    def test_a_failing_spawn_never_blocks_the_push(self):
+        code, label_calls, _, out = self.push("refs/tags/v1.2.0", label_error=OSError("no fork"))
+        self.assertIn("not started", out)
+        self.assertEqual(code, 0)
+
+    def test_ref_checks_are_not_selected_by_stage_or_level(self):
+        self.assertEqual(rc.select([LABEL], "pre-push", ["a.py"], "S4"), [])
+        self.assertEqual(rc.select([LABEL], "pre-push", ["a.py"], "S0"), [])
+
+    def test_refs_needs_pre_push_stage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            path.write_text(
+                '[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["**"]\nstage = "post-commit"\nrefs = ["refs/tags/v*"]\n'
+            )
+            with self.assertRaisesRegex(rc.HookError, "refs needs"):
+                rc.load_checks(path)
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -2,14 +2,18 @@
 """Run the repo's local checks for one git stage. On pre-push, post the local/checks commit status.
 
 Usage: run_checks.py pre-commit | pre-push [REMOTE] [--triage PATH]
+       run_checks.py post-commit | post-merge | post-checkout OLD NEW FLAG | post-rewrite (pairs on stdin)
 Reads .github/local-checks.toml. pre-push reads the pushed refs from stdin, as git passes them.
+Post stages refresh in the background: the hook returns at once, and jobs log to <git-dir>/refresh.log.
 Stdlib only. Argv lists only: no shell.
 """
 
 import argparse
+import fnmatch
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -21,7 +25,8 @@ RULES = ".github/review-rules.toml"
 TRIAGE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "agent-review-gate", "scripts", "triage.py"
 )
-STAGES = ("pre-commit", "pre-push")
+REFRESH_STAGES = ("post-commit", "post-merge", "post-checkout", "post-rewrite")
+STAGES = ("pre-commit", "pre-push", *REFRESH_STAGES)
 LEVELS = ("S0", "S1", "S2", "S3", "S4")
 ALL_LEVELS = ("S3", "S4")
 CONTEXT = "local/checks"
@@ -86,13 +91,21 @@ def load_checks(path):
             raise HookError(f"{where}: stage must be pre-commit or pre-push")
         if "min_level" in c and c["min_level"] not in LEVELS:
             raise HookError(f"{where}: min_level must be one of {', '.join(LEVELS)}")
+        if "refs" in c and (
+            c.get("stage") != "pre-push"
+            or not isinstance(c["refs"], list)
+            or not c["refs"]
+            or not all(isinstance(r, str) for r in c["refs"])
+        ):
+            raise HookError(f"{where}: refs needs stage pre-push and a non-empty list of ref globs")
     return checks
 
 
 def select(checks, stage, files, level):
     """Stage filter first. S3 and S4 take every check of the stage. Otherwise a check runs when its
-    paths match, or when the PR level is at or above its `min_level` (e.g. tests at S1, render at S2)."""
-    picked = [c for c in checks if c["stage"] == stage]
+    paths match, or when the PR level is at or above its `min_level` (e.g. tests at S1, render at S2).
+    Checks with `refs` are not here: they are ref jobs, see spawn_ref_jobs."""
+    picked = [c for c in checks if c["stage"] == stage and "refs" not in c]
     if level in ALL_LEVELS:
         return picked
     rank = LEVELS.index(level) if level in LEVELS else -1
@@ -264,12 +277,120 @@ def spawn_poster(repo, sha, state, description, log):
     print(f"status {CONTEXT} {state} queued for {sha[:12]} (log: {log})")
 
 
+def refresh_files(stage, extra, stdin_text):
+    """Changed files for one post stage. None when there is nothing to refresh (a file checkout)."""
+    if stage == "post-commit":
+        return git("diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--no-renames", "HEAD").splitlines()
+    if stage == "post-merge":
+        return git("diff", "--name-only", "--no-renames", "ORIG_HEAD", "HEAD").splitlines()
+    if stage == "post-checkout":
+        old, new, flag = extra
+        if flag != "1":
+            return None  # a file checkout, not a branch switch
+        return git("diff", "--name-only", "--no-renames", old, new).splitlines()
+    files = set()  # post-rewrite: one "<old> <new>" pair per rewritten commit
+    for line in stdin_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            files.update(git("diff", "--name-only", "--no-renames", parts[0], parts[1]).splitlines())
+    return sorted(files)
+
+
+def spawn_ref_jobs(checks, pushed_refs, root):
+    """pre-push ref jobs (`refs` globs, e.g. a v* tag): detached, so the push never waits on them. Output goes to
+    <git-dir>/refresh.log. Jobs run from the git dir; {repo} is the absolute repo root."""
+    git_dir = git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    log = os.path.join(git_dir, "refresh.log")
+    for check in checks:
+        if "refs" not in check or not any(fnmatch.fnmatchcase(r, g) for r in pushed_refs for g in check["refs"]):
+            continue
+        tool = check["run"][0]
+        if shutil.which(tool) is None:
+            print(f"refresh pre-push: skip {check['name']}, {tool} not on PATH")
+            continue
+        argv = [a.replace("{repo}", root) for a in check["run"]]
+        try:
+            with open(log, "ab") as fh:
+                subprocess.Popen(
+                    argv,
+                    cwd=git_dir,
+                    env=check_env(),
+                    stdin=subprocess.DEVNULL,
+                    stdout=fh,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+        except OSError as exc:
+            print(f"refresh pre-push: {check['name']} not started: {exc}")  # never block the push
+            continue
+        print(f"refresh pre-push: {check['name']} started (log: {log})")
+
+
+def refresh_main(argv):
+    """Runs in the detached child. Every outcome returns 0: a refresh never fails git."""
+    stage, extra = argv[0], argv[1:]
+    stdin_text = sys.stdin.read() if stage == "post-rewrite" else ""
+    try:
+        os.chdir(git("rev-parse", "--show-toplevel").strip())
+        if not os.path.isfile(CONFIG):
+            print(f"refresh {stage}: no {CONFIG}; nothing to run")
+            return 0
+        checks = load_checks(CONFIG)
+        files = refresh_files(stage, extra, stdin_text)
+    except (HookError, ValueError) as exc:
+        print(f"refresh {stage}: {exc}")
+        return 0
+    if files is None:
+        print(f"refresh {stage}: file checkout, nothing to do")
+        return 0
+    root = os.getcwd()
+    # Jobs run from the git dir, not the repo: a folder with its own queue.py shadows the stdlib.
+    os.chdir(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    for check in select(checks, stage, files, None):
+        tool = check["run"][0]
+        if shutil.which(tool) is None:
+            print(f"refresh {stage}: skip {check['name']}, {tool} not on PATH")
+            continue
+        matched = [f for f in files if any(path_matches(f, p) for p in check["paths"])]
+        job = {**check, "run": [a.replace("{repo}", root) for a in check["run"]]}  # {repo}: absolute path
+        ok, secs, detail = run_check(job, files=matched)
+        print(f"{'PASS' if ok else 'FAIL'} {check['name']} {secs:.2f}s")
+        if not ok:
+            print(detail.rstrip())
+    return 0
+
+
+def spawn_refresh(stage, extra):
+    """Detached child: the hook returns at once. Post-rewrite passes its stdin on to the child."""
+    try:
+        stdin_text = sys.stdin.read() if stage == "post-rewrite" else ""
+        log = os.path.join(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip(), "refresh.log")
+        with open(log, "ab") as fh:
+            child = subprocess.Popen(
+                [sys.executable, SELF, "refresh", stage, *extra],
+                stdin=subprocess.PIPE,
+                stdout=fh,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        if child.stdin:
+            child.stdin.write(stdin_text.encode())
+            child.stdin.close()
+    except (HookError, OSError, ValueError) as exc:
+        print(f"refresh {stage}: not started: {exc}")  # never block git
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["post-status"]:
         return post_status_main(argv[1:])
+    if argv[:1] == ["refresh"]:
+        return refresh_main(argv[1:])
+    if argv[:1] and argv[0] in REFRESH_STAGES:
+        return spawn_refresh(argv[0], argv[1:])
     ap = argparse.ArgumentParser(description="Run local checks for one git stage.")
-    ap.add_argument("stage", choices=STAGES)
+    ap.add_argument("stage", choices=("pre-commit", "pre-push"))
     ap.add_argument("remote", nargs="?", default="origin")
     ap.add_argument(
         "--triage", default=TRIAGE, help="path to triage.py (default: the factory copy next to this script)"
@@ -307,6 +428,8 @@ def main(argv=None):
         selected = select(checks, args.stage, files, level)
         if level in ALL_LEVELS:
             print(f"severity {level}: running all {args.stage} checks")
+        if args.stage == "pre-push":
+            spawn_ref_jobs(checks, [remote_ref for _, remote_ref, _ in pushes], root)
     except HookError as exc:
         print(f"local checks: {exc}")
         return 1

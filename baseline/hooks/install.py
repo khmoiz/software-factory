@@ -29,8 +29,14 @@ class InstallError(Exception):
     pass
 
 
+EXTRA_ARGS = {
+    "pre-push": ' "$1"',  # git passes the remote name to pre-push
+    "post-checkout": ' "$1" "$2" "$3"',  # old sha, new sha, branch-switch flag
+}
+
+
 def stub(stage, run_path, ref, sha):
-    extra = ' "$1"' if stage == "pre-push" else ""  # git passes the remote name to pre-push
+    extra = EXTRA_ARGS.get(stage, "")
     return f"#!/bin/sh\n{MARK}\n# factory ref {ref} = sha {sha}\nexec python3 {shlex.quote(str(run_path))} {stage}{extra}\n"
 
 
