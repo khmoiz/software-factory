@@ -40,21 +40,22 @@ models = { "software dev" = "opus", alignment = "haiku" }
 name = "screen"
 means = "gate, baseline scripts and hooks"
 paths = ["agent-review-gate/scripts/**", "baseline/scripts/**", "baseline/hooks/**"]
-reviewers = ["UI/UX", "software dev", "alignment"]
+# No screens in this repo: no UI/UX role. Gate code decides merges, so security reviews it.
+reviewers = ["software dev", "alignment", "security"]
 qa = ["unit tests"]
-models = { "UI/UX" = "haiku", "software dev" = "opus", alignment = "haiku" }
+models = { "software dev" = "haiku", alignment = "haiku", security = "haiku" }
 
 [levels.S3]
 name = "data"
 paths = []
-reviewers = ["UI/UX", "software dev", "alignment", "AI dev", "security"]
+reviewers = ["software dev", "alignment", "AI dev", "security"]
 qa = ["hostile-input tests", "mutation check"]
-models = { "UI/UX" = "haiku", "software dev" = "opus", alignment = "haiku", "AI dev" = "haiku", security = "opus" }
+models = { "software dev" = "haiku", alignment = "haiku", "AI dev" = "haiku", security = "opus" }
 
 [levels.S4]
 name = "exec"
 # Workflows are S4 by path: a path cannot show whether a job has write permission.
 paths = [".github/workflows/**", "baseline/workflows/**", ".github/review-rules.toml"]
-reviewers = ["UI/UX", "software dev", "alignment", "AI dev", "security"]
+reviewers = ["software dev", "alignment", "AI dev", "security"]
 qa = ["hostile-input tests", "mutation check", "live run with harmless commands"]
-models = { "UI/UX" = "haiku", "software dev" = "opus", alignment = "haiku", "AI dev" = "haiku", security = "opus" }
+models = { "software dev" = "haiku", alignment = "haiku", "AI dev" = "haiku", security = "opus" }
