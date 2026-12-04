@@ -14,6 +14,14 @@ release_base = "release/*"
 "Scripts and hooks" = '^(agent-review-gate|baseline)/(scripts|hooks)/'
 "Other" = '.'
 
+# Optional. A PR with at most max_lines changed lines (additions + deletions) takes only these
+# reviewers and models instead of the path level's. The level still sets the QA steps.
+# A PR that changes review-rules.toml or triage.py is never small.
+[small_diff]
+max_lines = 10
+reviewers = ["security", "alignment"]
+models = { security = "opus", alignment = "haiku" }
+
 [levels.S0]
 name = "docs"
 paths = ["**/*.md"]

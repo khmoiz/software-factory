@@ -125,6 +125,85 @@ class RuleTests(unittest.TestCase):
         self.assertIsNone(triage.build_result(None, "dev", [], RULES)["pr"])
 
 
+SMALL_RULES = dict(RULES, small_diff=triage.validate_small({}))
+S4_FULL = ["UI/UX", "software dev", "alignment", "AI dev", "security"]
+
+
+class SmallDiffTests(unittest.TestCase):
+    def test_two_line_workflow_change_at_s4_needs_two_roles(self):
+        result = triage.triage([".github/workflows/ci.yml"], SMALL_RULES, lines=2)
+        self.assertEqual(result["level"], "S4")
+        self.assertTrue(result["small_diff"])
+        self.assertEqual(result["reviewers"], ["security", "alignment"])
+        self.assertEqual(result["models"], {"security": "opus", "alignment": "haiku"})
+        self.assertEqual(result["qa"], RULES["levels"]["S4"]["qa"])
+
+    def test_eleven_line_workflow_change_at_s4_needs_full_set(self):
+        result = triage.triage([".github/workflows/ci.yml"], SMALL_RULES, lines=11)
+        self.assertFalse(result["small_diff"])
+        self.assertEqual(result["reviewers"], S4_FULL)
+
+    def test_small_change_to_rules_file_needs_full_set(self):
+        result = triage.triage([".github/review-rules.toml"], SMALL_RULES, lines=2)
+        self.assertEqual(result["level"], "S4")
+        self.assertFalse(result["small_diff"])
+        self.assertEqual(result["reviewers"], S4_FULL)
+
+    def test_small_change_to_triage_py_needs_full_set(self):
+        result = triage.triage(["scripts/triage.py"], SMALL_RULES, lines=1)
+        self.assertFalse(result["small_diff"])
+        self.assertEqual(result["reviewers"], S4_FULL)
+
+    def test_release_base_is_never_small(self):
+        result = triage.triage([".github/workflows/ci.yml"], SMALL_RULES, base="release/v0.4", lines=2)
+        self.assertFalse(result["small_diff"])
+        self.assertEqual(result["reviewers"], S4_FULL)
+
+    def test_threshold_is_inclusive(self):
+        self.assertTrue(triage.triage(["src/actions.rs"], SMALL_RULES, lines=10)["small_diff"])
+        self.assertFalse(triage.triage(["src/actions.rs"], SMALL_RULES, lines=None)["small_diff"])
+
+    def test_absent_table_keeps_full_set(self):
+        self.assertIsNone(RULES["small_diff"])
+        result = triage.triage([".github/workflows/ci.yml"], RULES, lines=2)
+        self.assertFalse(result["small_diff"])
+        self.assertEqual(result["reviewers"], S4_FULL)
+
+    def test_custom_small_reviewers_and_models(self):
+        rules = dict(
+            RULES,
+            small_diff=triage.validate_small({"max_lines": 3, "reviewers": ["AI dev"], "models": {"AI dev": "sonnet"}}),
+        )
+        result = triage.triage(["src/actions.rs"], rules, lines=3)
+        self.assertEqual(result["reviewers"], ["AI dev"])
+        self.assertEqual(result["models"], {"AI dev": "sonnet"})
+
+    def test_changed_lines_sums_additions_and_deletions(self):
+        items = [
+            {"filename": "a.md", "additions": 3, "deletions": 4},
+            {"filename": "b.md", "additions": 1, "deletions": 0},
+        ]
+        self.assertEqual(triage.changed_lines(items), 8)
+        result = triage.build_result(7, "main", ["a.md", "b.md"], SMALL_RULES, triage.changed_lines(items))
+        self.assertEqual(result["changed_lines"], 8)
+        self.assertTrue(result["small_diff"])
+
+    def test_small_diff_render_line(self):
+        text = triage.render(triage.triage([".github/workflows/ci.yml"], SMALL_RULES, lines=2))
+        self.assertIn("Small diff: 2 changed lines", text)
+
+    def test_bad_small_diff_tables_are_rejected(self):
+        for bad in (
+            {"max_lines": -1},
+            {"max_lines": True},
+            {"reviewers": []},
+            {"reviewers": ["UI/UX"]},
+            {"models": {"security": "opus"}},
+        ):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                triage.validate_small(bad)
+
+
 class RulesFileTests(unittest.TestCase):
     def test_missing_rules_file_exits_nonzero_with_message(self):
         err = io.StringIO()
@@ -206,6 +285,38 @@ class BaseRefTests(unittest.TestCase):
         self.assertEqual(result["level"], "S4")
         self.assertEqual(result["base"], "main")
         self.assertEqual(result["reason"], {"file": ".github/workflows/ci.yml", "glob": ".github/workflows/**"})
+
+    def test_base_small_workflow_change_is_two_roles(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.git(tmp, "init", "-q", "-b", "main")
+        os.makedirs(os.path.join(tmp, ".github", "workflows"))
+        ci = os.path.join(tmp, ".github", "workflows", "ci.yml")
+        with open(ci, "w", encoding="utf-8") as fh:
+            fh.write("on: push\njobs: {}\n")
+        self.git(tmp, "add", ".github/workflows/ci.yml")
+        self.git(tmp, "commit", "-q", "-m", "base")
+        self.git(tmp, "checkout", "-q", "-b", "feat")
+        with open(ci, "w", encoding="utf-8") as fh:
+            fh.write("on: pull_request\njobs: {}\n")
+        self.git(tmp, "commit", "-q", "-am", "pin")
+        with open(os.path.join(FIXTURES, "review-rules.toml"), encoding="utf-8") as fh:
+            rules_text = fh.read()
+        rules_path = os.path.join(tmp, "rules.toml")
+        with open(rules_path, "w", encoding="utf-8") as fh:
+            fh.write(rules_text + "\n[small_diff]\n")
+        cwd = os.getcwd()
+        os.chdir(tmp)
+        self.addCleanup(os.chdir, cwd)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = triage.main(["--base", "main", "--rules", rules_path, "--json"])
+        self.assertEqual(code, 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["level"], "S4")
+        self.assertEqual(result["changed_lines"], 2)
+        self.assertTrue(result["small_diff"])
+        self.assertEqual(result["reviewers"], ["security", "alignment"])
 
 
 if __name__ == "__main__":
