@@ -17,6 +17,7 @@ BRANCH = "chore/adopt-baseline"
 PLACEHOLDER_SHA = "0" * 40  # caller templates carry this; replaced with the factory main sha
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
+TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
 MARK_RE = re.compile(r"# \[(/?)(\w+)\]")  # dependabot language blocks: "# [rust]" ... "# [/rust]"
 HERE = Path(__file__).resolve().parent.parent  # the baseline/ folder
 TITLE = "chore: adopt environment baseline"
@@ -85,6 +86,11 @@ def settings_check(text, private):
     return text.replace("check_settings: true", "check_settings: false") if private else text
 
 
+def pin_text(text, sha, tag):
+    """Replace the placeholder sha, and any comment after it, with the sha and a `# vX.Y.Z` tag comment (pinact needs it)."""
+    return re.sub(rf"{PLACEHOLDER_SHA}(?:[ \t]*#[^\n]*)?", f"{sha}  # {tag}", text)
+
+
 def sh(cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
 
@@ -101,6 +107,9 @@ def adopt(repo, dry_run, langs=()):
     sha = sh(["gh", "api", f"repos/{FACTORY}/commits/main", "--jq", ".sha"])
     if not SHA_RE.fullmatch(sha):
         raise RuntimeError("could not resolve the software-factory main sha")
+    tag = sh(["gh", "api", f"repos/{FACTORY}/releases/latest", "--jq", ".tag_name"])
+    if not TAG_RE.fullmatch(tag):
+        raise RuntimeError(f"could not resolve the software-factory release tag: {tag!r}")
 
     private = sh(["gh", "repo", "view", repo, "--json", "isPrivate", "--jq", ".isPrivate"]) == "true"
 
@@ -124,7 +133,7 @@ def adopt(repo, dry_run, langs=()):
                 text = keep_langs(text, langs)
             if dest == ".github/workflows/drift.yml":
                 text = settings_check(text, private)
-            out.write_text(text.replace(PLACEHOLDER_SHA, sha))
+            out.write_text(pin_text(text, sha, tag))
             added.append(dest)
         if not added:
             print("nothing to add; no PR")
