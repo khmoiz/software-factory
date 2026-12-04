@@ -10,6 +10,7 @@ Each repo owns its own env values. This folder owns the system.
 - `templates/.python-version`: Python pin. Copied for `--lang python`.
 - `templates/dependabot.yml`: Dependabot config. Copy it to `.github/dependabot.yml`. It adds a cargo or pip block per `--lang`.
 - `templates/settings.yml`: branch protection for `main` and security switches. Copy it to `.github/settings.yml`.
+- `templates/pull_request_template.md`: PR body template. Copy it to `.github/pull_request_template.md`. Agents fill it for each PR.
 - `workflows/*.yml`: caller workflows. Each calls one reusable workflow from this repo, pinned by commit sha.
 - `scripts/adopt.py`: opens one adoption PR in a target repo.
 - `scripts/status.py`: prints one status row per registered repo.
@@ -51,6 +52,11 @@ The drift workflow does not compare settings. Its token cannot read branch prote
 2. Run `python3 baseline/scripts/adopt.py owner/repo --lang rust,python --dry-run` to list the files.
 3. Run `python3 baseline/scripts/adopt.py owner/repo --lang rust,python`. It opens one PR on branch `chore/adopt-baseline`.
 4. Review and merge that PR in the target repo. The script never pushes to `main`.
+
+## How an agent fills a PR body
+
+`cp .github/pull_request_template.md "$F"`, fill it, then `gh pr create --body-file "$F"`.
+`gh` does not apply the template when `--body` or `--body-file` is given.
 
 Existing files in the target repo are not overwritten. Resolve them by hand.
 

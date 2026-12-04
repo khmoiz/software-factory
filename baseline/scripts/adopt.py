@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent.parent  # the baseline/ folder
 TITLE = "chore: adopt environment baseline"
 BODY = (
     "Adds the environment baseline from khmoiz/software-factory/baseline:\n"
-    "- mise.toml, .github/dependabot.yml, .github/settings.yml\n"
+    "- mise.toml, .github/dependabot.yml, .github/settings.yml, .github/pull_request_template.md\n"
     "- caller workflows pinned to the software-factory main sha\n"
     "- PR view callers (pr-report, triage) and a starter .github/review-rules.toml when none exists\n"
     "- language pins for the chosen --lang values\n"
@@ -56,6 +56,7 @@ def file_map(langs):
         ("templates/mise.toml", "mise.toml"),
         ("templates/dependabot.yml", ".github/dependabot.yml"),
         ("templates/settings.yml", ".github/settings.yml"),
+        ("templates/pull_request_template.md", ".github/pull_request_template.md"),
         ("../agent-review-gate/examples/review-rules.toml", ".github/review-rules.toml"),  # starter; kept if present
     ]
     for lang in langs:
