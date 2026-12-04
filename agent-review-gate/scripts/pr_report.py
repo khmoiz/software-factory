@@ -19,10 +19,17 @@ Parsing rules (heuristics, documented so reviewers can check them):
   Other verdicts and overrides are listed as `ignored` and never counted.
 - `Blocker:` lines of a CHANGES verdict are blockers, numbered 1..n in order.
   The old short label `B:` is accepted too. `Follow-up:` (or `F:`) lines are notes.
-  Blocker i is cleared by a later worker line that starts with `Blocker <i>`
-  or `Blocker<i>` (or `B<i>`) and contains `fixed in`, or that names the
-  blocker's `file:line` and contains `fixed in`. A later PASS from the same
-  role clears all of its blockers.
+  Labels are case-sensitive: `blocker:` or `Follow up:` is prose, not a label.
+- Clearing a blocker. A worker line counts only if it contains `fixed in <sha>`.
+  Only a CHANGES verdict posted BEFORE that line can be cleared by it.
+  (1) Numbered clear: `Blocker <i> fixed in <sha>` (or `Blocker<i>`, `B<i>`)
+  clears blocker i of the newest CHANGES verdict before the line, from any role.
+  (2) Role-named clear: `<Role> blocker <i> fixed in <sha>` clears blocker i of
+  that role's newest CHANGES verdict before the line. Role match is exact and
+  case-insensitive; the name is the one the verdict uses (`Ticket alignment`).
+  (3) File clear: a line that names the blocker's `file:line` as a whole token
+  (`src/a.rs:1` does not match `src/a.rs:10`) clears that blocker.
+  A later PASS from the same role clears all of its blockers.
 - Round = number of verdicts by one role; the cap is ROUND_CAP.
 - Required roles and the level come from triage.py for the PR's files. A required
   role with no verdict is `missing`, and the status stays `Waiting on review`.
@@ -45,7 +52,8 @@ REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 VERDICT_RE = re.compile(r"^\s*([A-Za-z][A-Za-z /&-]{0,40}?)\s*:\s*(PASS|CHANGES)\s*$")
 TAG_LINE_RE = r"^\s*(?:{tags}):\s*(.*\S)\s*$"
 FIXED_RE = re.compile(r"fixed in\s+[0-9a-f]{7,40}", re.IGNORECASE)
-BLOCKER_TAG_RE = re.compile(r"^\s*(?:Blocker|B)\s*(\d+)\b", re.IGNORECASE)
+# Worker clear line: optional role name, then `Blocker <n>` or `B<n>`. Group 1 is the role, group 2 the number.
+BLOCKER_TAG_RE = re.compile(r"^\s*(?:([A-Za-z][A-Za-z /&-]*?)\s+)?(?:Blocker|B)\s*(\d+)\b", re.IGNORECASE)
 LOCATION_RE = re.compile(r"[\w./-]+\.\w+:\d+")
 OVERRIDE_RE = re.compile(r"^\s*Orchestrator: gate override\s+(.*\S)\s*$")
 FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
@@ -64,8 +72,7 @@ DEFAULT_AREAS = {
     "Other": r".",
 }
 CONVENTIONAL_RE = re.compile(
-    r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"
-    r"(\([^()\r\n]+\))?!?: \S"
+    r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)" r"(\([^()\r\n]+\))?!?: \S"
 )
 
 DEFAULT_LEVEL_MEANS = {
@@ -215,9 +222,9 @@ def find_role(roles, name):
 
 
 def tagged(lines, *tags):
-    """Text of every line that starts with one of `tags` (`Blocker:`, `B:`, ...), case-insensitive."""
+    """Text of every line that starts with one of `tags` (`Blocker:`, `B:`, ...). Case-sensitive."""
     alts = "|".join(re.escape(t) for t in tags)
-    rx = re.compile(TAG_LINE_RE.format(tags=alts), re.IGNORECASE)
+    rx = re.compile(TAG_LINE_RE.format(tags=alts))
     out = []
     for line in lines:
         m = rx.match(line)
@@ -233,20 +240,36 @@ def quote(text):
     return text.replace("[", "\\[").replace("]", "\\]").replace("!", "\\!")
 
 
-def open_blockers(blockers, later_lines):
-    """Return the blockers no later `fixed in` line clears."""
+def whole_location(loc, text):
+    """True when `loc` (`src/a.rs:1`) appears in `text` as a whole token: `src/a.rs:10` does not match."""
+    return re.search(r"(?<![\w./-])" + re.escape(loc) + r"(?![\w]|[./-]\w)", text) is not None
+
+
+def clears(n, loc, verdict, changes, fix_idx, line):
+    """True when worker line `line` (at comment index `fix_idx`) clears blocker `n` (text `loc`) of `verdict`."""
+    if loc and whole_location(loc, line):
+        return True
+    tag = BLOCKER_TAG_RE.match(line)
+    if not tag or int(tag.group(2)) != n:
+        return False
+    named = tag.group(1)
+    before = [c for c in changes if c["index"] < fix_idx and (not named or c["role"].casefold() == named.casefold())]
+    # The newest CHANGES verdict before the line is the target: any role when unnamed, the named role otherwise.
+    target = max(before, key=lambda c: c["index"], default=None)
+    return target is verdict
+
+
+def open_blockers(verdict, changes, fixes):
+    """Blockers of one CHANGES verdict that no later fix line clears.
+
+    `changes`: every CHANGES verdict dict. `fixes`: (comment index, line) for each worker line with `fixed in`.
+    """
     still_open = []
-    for n, text in enumerate(blockers, 1):
+    for n, text in enumerate(verdict["blockers"], 1):
         loc = LOCATION_RE.search(text)
-        cleared = False
-        for line in later_lines:
-            if not FIXED_RE.search(line):
-                continue
-            tag = BLOCKER_TAG_RE.match(line)
-            if (tag and int(tag.group(1)) == n) or (loc and loc.group(0) in line):
-                cleared = True
-                break
-        if not cleared:
+        loc = loc.group(0) if loc else None
+        later = [(idx, line) for idx, line in fixes if idx > verdict["index"]]
+        if not any(clears(n, loc, verdict, changes, idx, line) for idx, line in later):
             still_open.append(text)
     return still_open
 
@@ -280,8 +303,9 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
         ignored.extend({"kind": k, "login": login, "association": association} for k in kinds)
 
     verdicts = {}  # role -> list of verdict dicts, oldest first
+    changes = []  # every CHANGES verdict, any role, in comment order
     override = None  # latest trusted `Orchestrator: gate override <reason>`
-    worker_lines = []  # (index, line) for every non-verdict comment
+    fixes = []  # (index, line) for every worker line with `fixed in`
     orchestrator = []  # (line, link)
     followups = []  # (role, text, link)
 
@@ -293,18 +317,20 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
         if m:
             role, verdict = m.group(1).strip(), m.group(2)
             notes = tagged(lines, "Follow-up", "F")
-            verdicts.setdefault(role, []).append(
-                {
-                    "index": idx,
-                    "verdict": verdict,
-                    "blockers": tagged(lines, "Blocker", "B"),
-                    "link": link,
-                    "created_at": c.get("created_at"),
-                }
-            )
+            record = {
+                "index": idx,
+                "role": role,
+                "verdict": verdict,
+                "blockers": tagged(lines, "Blocker", "B"),
+                "link": link,
+                "created_at": c.get("created_at"),
+            }
+            verdicts.setdefault(role, []).append(record)
+            if verdict == "CHANGES":
+                changes.append(record)
             followups.extend((role, t, link) for t in notes)
         else:
-            worker_lines.extend((idx, ln.strip()) for ln in lines)
+            fixes.extend((idx, ln.strip()) for ln in lines if FIXED_RE.search(ln))
         orchestrator.extend((ln.strip(), link) for ln in lines if ln.strip().startswith("Orchestrator:"))
         for ln in lines:
             m = OVERRIDE_RE.match(ln)
@@ -320,8 +346,7 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
         latest = history[-1]
         open_list = []
         if latest["verdict"] == "CHANGES":
-            later = [ln for idx, ln in worker_lines if idx > latest["index"]]
-            open_list = open_blockers(latest["blockers"], later)
+            open_list = open_blockers(latest, changes, fixes)
         # A role that once asked for CHANGES needs a PASS after the last push; PASS-only roles keep theirs.
         # gate.py also expires a PASS-only role when a later push raises the triage level.
         passed_at = parse_time(latest.get("created_at"))
