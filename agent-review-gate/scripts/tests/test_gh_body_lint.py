@@ -72,6 +72,37 @@ class GhBodyLintTests(unittest.TestCase):
                          ["no-such-t58.md:0 write-first"])  # fmt: skip
         self.assertEqual(hook.findings("cd sub && gh pr comment 1 -F ../good.md", self.dir.name), [])
 
+    def test_pushd_and_popd_resolve_relative_body_paths(self):
+        bad = hook.findings(f"pushd {self.dir.name} && gh pr comment 1 -F bad.md", "/")
+        clean = hook.findings(f"pushd {self.dir.name} && gh pr comment 1 -F good.md", "/")
+        self.assertIn("bad.md:2 phrasal-verb", bad)
+        self.assertEqual(clean, [])
+
+    def test_pushd_and_popd_restore_relative_body_path(self):
+        blocked = hook.findings("pushd sub && popd && gh pr comment 1 -F bad.md", self.dir.name)
+        allowed = hook.findings("pushd sub && popd && gh pr comment 1 -F good.md", self.dir.name)
+        self.assertIn("bad.md:2 phrasal-verb", blocked)
+        self.assertEqual(allowed, [])
+
+    def test_joined_short_flags_linted(self):
+        blocked = [
+            "gh api repos/o/r/issues/1/comments -fbody='we kick off'",
+            "gh api repos/o/r/issues/1/comments -Fbody='we kick off'",
+            "gh api repos/o/r/issues/1/comments -Fbody=@bad.md",
+            "gh pr comment 1 -b'we kick off'",
+        ]
+        for cmd in blocked:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd).returncode, 2)
+        allowed = [
+            "gh api repos/o/r/issues/1/comments -fbody='The tool runs in 2 s.'",
+            f"gh api repos/o/r/issues/1/comments -Fbody=@{self.good}",
+            "gh pr comment 1 -b'The tool runs in 2 s.'",
+        ]
+        for cmd in allowed:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd).returncode, 0)
+
     def test_write_first_blocked(self):
         for cmd in [
             f"gh issue comment 1 --body-file {self.dir.name}/missing.md",
