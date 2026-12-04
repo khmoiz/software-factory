@@ -124,11 +124,14 @@ def fetch(repo, pr):
             titles[n] = json.loads(gh_api(f"{base}/issues/{n}"))["title"]
         except (GhError, KeyError, ValueError):
             titles[n] = None
+    files = gh_list(f"{base}/pulls/{pr}/files")
+    commits = gh_list(f"{base}/pulls/{pr}/commits")
     return {
         "meta": meta,
         "comments": gh_list(f"{base}/issues/{pr}/comments"),
-        "files": gh_list(f"{base}/pulls/{pr}/files"),
-        "commits": gh_list(f"{base}/pulls/{pr}/commits"),
+        "files": files,
+        "commits": commits,
+        "base_merges": base_merge_shas(repo, commits, files, meta["base"]["ref"]),
         "checks": gh_list(f"{base}/commits/{meta['head']['sha']}/check-runs", key="check_runs"),
         "titles": titles,
     }
@@ -172,11 +175,30 @@ def parse_time(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
 
 
-def last_push(commits):
-    """Committer date of the head commit (the newest push), or None."""
-    if not commits:
+def base_merge_shas(repo, commits, files, base_ref):
+    """Shas of merges that bring in only the base branch: the merged parent is on the base branch, and the
+    merge changes no PR file against its first (PR-side) parent. These are not code pushes."""
+    pr_files = {f["filename"] for f in files}
+    found = set()
+    for c in commits or []:
+        parents = c.get("parents") or []
+        if len(parents) == 2:
+            on_base = json.loads(gh_api(f"repos/{repo}/compare/{base_ref}...{parents[1]['sha']}"))
+            if on_base.get("status") not in ("behind", "identical"):
+                continue  # merged another branch, not the base: its code needs review
+            compared = json.loads(gh_api(f"repos/{repo}/compare/{parents[0]['sha']}...{c['sha']}"))
+            # A merge that changes a PR file (conflict fix, hand edit) is a code push.
+            if not {f["filename"] for f in compared.get("files", [])} & pr_files:
+                found.add(c["sha"])
+    return found
+
+
+def last_push(commits, base_merges=frozenset()):
+    """Committer date of the newest commit that is not a base-merge, or None."""
+    pushes = [c for c in commits or [] if c.get("sha") not in base_merges]
+    if not pushes:
         return None
-    return parse_time(((commits[-1].get("commit") or {}).get("committer") or {}).get("date"))
+    return parse_time(((pushes[-1].get("commit") or {}).get("committer") or {}).get("date"))
 
 
 # Reviewer comments use the display name from the reviewer brief; rules use the short role key.
@@ -234,7 +256,7 @@ def required_rows(plan, roles):
     return rows
 
 
-def summarise(meta, comments, files, commits, checks, plan=None, titles=None, now=None):
+def summarise(meta, comments, files, commits, checks, plan=None, titles=None, now=None, base_merges=frozenset()):
     """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result."""
     checks = [r for r in checks if check_key(r.get("name", "")) not in IGNORED_CHECKS]
     humans = [c for c in comments if not is_bot(c) and MARKER not in (c.get("body") or "")]
@@ -288,7 +310,7 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
 
     roles = []
     blockers_out = []
-    pushed = last_push(commits)
+    pushed = last_push(commits, base_merges)
     for role in sorted(verdicts):
         history = verdicts[role]
         latest = history[-1]
@@ -558,8 +580,8 @@ def render(s):
     return body
 
 
-def build_report(meta, comments, files, commits, checks, plan=None, titles=None, now=None):
-    return render(summarise(meta, comments, files, commits, checks, plan, titles, now))
+def build_report(meta, comments, files, commits, checks, plan=None, titles=None, now=None, base_merges=frozenset()):
+    return render(summarise(meta, comments, files, commits, checks, plan, titles, now, base_merges))
 
 
 # ---------- posting ----------
@@ -625,7 +647,14 @@ def main(argv=None):
             triage.changed_lines(data["files"]),
         )
         body = build_report(
-            data["meta"], data["comments"], data["files"], data["commits"], data["checks"], plan, data["titles"]
+            data["meta"],
+            data["comments"],
+            data["files"],
+            data["commits"],
+            data["checks"],
+            plan,
+            data["titles"],
+            base_merges=data["base_merges"],
         )
         print(body)
         if args.post:

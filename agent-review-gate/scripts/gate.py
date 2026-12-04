@@ -49,7 +49,7 @@ def level_rose(rules, before, after):
     return triage.rank(triage.triage(after, rules)["level"]) > triage.rank(triage.triage(before, rules)["level"])
 
 
-def mark_level_rise(summary, commits, commit_files, rules):
+def mark_level_rise(summary, commits, commit_files, rules, base_merges=frozenset()):
     """A PASS-only role keeps its PASS across pushes unless a push after it raises the level (#78 item 2)."""
     for role in summary["roles"]:
         at = pr_report.parse_time(role.get("at"))
@@ -57,6 +57,8 @@ def mark_level_rise(summary, commits, commit_files, rules):
             continue
         before, after = set(), set()
         for c in commits:
+            if c.get("sha") in base_merges:  # update-branch merges bring base files, not PR changes
+                continue
             when = pr_report.parse_time(((c.get("commit") or {}).get("committer") or {}).get("date"))
             (after if when and when > at else before).update(commit_files.get(c.get("sha"), ()))
         if level_rose(rules, sorted(before), sorted(after)):
@@ -124,9 +126,15 @@ def main(argv=None):
             triage.changed_lines(data["files"]),
         )
         summary = pr_report.summarise(
-            data["meta"], data["comments"], data["files"], data["commits"], data["checks"], plan
+            data["meta"],
+            data["comments"],
+            data["files"],
+            data["commits"],
+            data["checks"],
+            plan,
+            base_merges=data["base_merges"],
         )
-        last = pr_report.last_push(data["commits"])
+        last = pr_report.last_push(data["commits"], data["base_merges"])
         if last and any(
             r["verdict"] == "PASS" and not r["stale"] and (pr_report.parse_time(r.get("at")) or last) < last
             for r in summary["roles"]
@@ -139,7 +147,7 @@ def main(argv=None):
                 for c in data["commits"]
                 if c.get("sha")
             }
-            mark_level_rise(summary, data["commits"], commit_files, rules)
+            mark_level_rise(summary, data["commits"], commit_files, rules, data["base_merges"])
         statuses = (
             {} if args.roles_only else latest_states(pr_report.gh_list(f"repos/{args.repo}/commits/{head}/statuses"))
         )

@@ -50,9 +50,11 @@ def check(cid, name, status="completed", conclusion="success"):
     }
 
 
-def run(m=None, comments=(), files=(), commits=None, checks=()):
+def run(m=None, comments=(), files=(), commits=None, checks=(), base_merges=frozenset()):
     commits = commits if commits is not None else [{"sha": "a", "commit": {"message": "feat(x): add thing"}}]
-    return pr_report.build_report(m or meta(), list(comments), list(files), commits, list(checks))
+    return pr_report.build_report(
+        m or meta(), list(comments), list(files), commits, list(checks), base_merges=base_merges
+    )
 
 
 def heading(text):
@@ -164,6 +166,88 @@ class ParsingTests(unittest.TestCase):
     def test_bot_comments_are_not_parsed(self):
         text = run(comments=[comment(1, "Security: CHANGES\nB: a.rs:1 x", kind="Bot", login="github-actions[bot]")])
         self.assertIn("runs reviewers", heading(text))
+
+
+class BaseMergeTests(unittest.TestCase):
+    PR_FILES = [{"filename": "src/a.rs"}]
+
+    def timed(self, cid, body, when):
+        c = comment(cid, body)
+        c["created_at"] = when
+        return c
+
+    def commit(self, sha, message, when, parents=1):
+        return {
+            "sha": sha,
+            "parents": [{"sha": f"{sha}-p{i}"} for i in range(parents)],
+            "commit": {"message": message, "committer": {"date": when}},
+        }
+
+    def verdicts(self):
+        return [
+            self.timed(1, "Security: CHANGES\nB: a.rs:1 x", "2026-12-03T08:00:00Z"),
+            self.timed(2, "Security: PASS", "2026-12-03T09:00:00Z"),
+        ]
+
+    def base_merges(self, commits, compare_files, status="behind"):
+        """Run the real detection with both compare calls mocked: `status` for base...P2, `compare_files` for P1...M."""
+        body = json.dumps({"status": status, "files": [{"filename": f} for f in compare_files]})
+        with mock.patch.object(pr_report, "gh_api", return_value=body) as api:
+            found = pr_report.base_merge_shas("o/r", commits, self.PR_FILES, "main")
+        return found, api
+
+    def test_base_merge_touching_no_pr_file_keeps_pass(self):
+        commits = [
+            self.commit("a", "fix(x): real", "2026-12-03T07:00:00Z"),
+            self.commit("m", "Merge branch 'main' into fix/x", "2026-12-03T10:00:00Z", parents=2),
+        ]
+        found, api = self.base_merges(commits, ["README.md"])
+        self.assertEqual(found, {"m"})
+        self.assertEqual(  # two compare calls, merge commit only
+            [c.args[0] for c in api.call_args_list], ["repos/o/r/compare/main...m-p1", "repos/o/r/compare/m-p0...m"]
+        )
+        text = run(comments=self.verdicts(), commits=commits, base_merges=found)
+        self.assertIn("All reviewers pass", heading(text))
+        self.assertNotIn("re-review", text)
+
+    def test_merge_of_another_branch_is_stale(self):
+        commits = [
+            self.commit("a", "fix(x): real", "2026-12-03T07:00:00Z"),
+            self.commit("m", "Merge branch 'feat/y' into fix/x", "2026-12-03T10:00:00Z", parents=2),
+        ]
+        found, _ = self.base_merges(commits, ["README.md"], status="diverged")
+        self.assertEqual(found, set())
+
+    def test_merge_changing_pr_file_is_stale(self):
+        commits = [
+            self.commit("a", "fix(x): real", "2026-12-03T07:00:00Z"),
+            self.commit("m", "Merge branch 'main' into fix/x", "2026-12-03T10:00:00Z", parents=2),
+        ]
+        found, _ = self.base_merges(commits, ["README.md", "src/a.rs"])
+        self.assertEqual(found, set())
+        text = run(comments=self.verdicts(), commits=commits, base_merges=found)
+        self.assertIn("runs reviewers: Security", heading(text))
+        self.assertIn("⚠️ re-review", text)
+
+    def test_hand_merge_message_does_not_matter(self):
+        commits = [
+            self.commit("a", "fix(x): real", "2026-12-03T07:00:00Z"),
+            self.commit("m", "resolve stuff", "2026-12-03T10:00:00Z", parents=2),
+        ]
+        found, _ = self.base_merges(commits, ["docs/x.md"])
+        self.assertEqual(found, {"m"})
+        text = run(comments=self.verdicts(), commits=commits, base_merges=found)
+        self.assertIn("All reviewers pass", heading(text))
+
+    def test_real_fix_after_pass_is_stale_even_with_base_merge_last(self):
+        commits = [
+            self.commit("f", "fix(x): real", "2026-12-03T10:00:00Z"),
+            self.commit("m", "Merge branch 'main' into fix/x", "2026-12-03T11:00:00Z", parents=2),
+        ]
+        found, _ = self.base_merges(commits, ["README.md"])
+        text = run(comments=self.verdicts(), commits=commits, base_merges=found)
+        self.assertIn("runs reviewers: Security", heading(text))
+        self.assertIn("⚠️ re-review", text)
 
 
 class RequiredRolesTests(unittest.TestCase):
@@ -365,6 +449,7 @@ class SmallDiffViewTests(unittest.TestCase):
             "commits": [],
             "checks": [],
             "titles": {},
+            "base_merges": set(),
         }
         out = io.StringIO()
         with mock.patch.object(pr_report, "fetch", return_value=data), contextlib.redirect_stdout(out):
