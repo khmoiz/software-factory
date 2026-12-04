@@ -24,6 +24,7 @@ The reusable workflows live in `.github/workflows/reusable-*.yml`. GitHub calls 
 - `reusable-dependency-review.yml`: fails a pull request that adds a high severity advisory.
 - `reusable-scorecard.yml`: OpenSSF Scorecard. Uploads SARIF to the Security tab.
 - `reusable-drift.yml`: installs the mise tools, runs actionlint, fails on any action without a sha pin, and runs `check_versions.py`.
+- `reusable-pr-body.yml`: runs ste-lint on the PR body. Fails on a hard finding or a local path. The caller template is `workflows/pr-body.yml`.
 - `reusable-review-gate.yml`: runs `agent-review-gate/scripts/gate.py --roles-only` on one PR and posts the result as the `review-gate` commit status on the PR head. That status is the required context. The caller template is `workflows/review-gate.yml`, triggered by `pull_request` and `issue_comment` only.
 
 The merge rule is `gate.py <pr> ... && gh pr merge`. Private repos on the free plan have no branch protection, so the orchestrator checks the gate before it merges.
