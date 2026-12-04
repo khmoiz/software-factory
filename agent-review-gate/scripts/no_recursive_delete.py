@@ -93,6 +93,13 @@ def _nested(segment, depth):
                     return True
         elif name == "eval" and recursive_delete(" ".join(segment[i + 1 :]), depth + 1):
             return True
+        elif name.startswith("python") or name == "perl":
+            # python -c / perl -e: the quoted string is code, checked as code
+            for j, arg in enumerate(segment[i + 1 :], start=i + 1):
+                if arg in ("-c", "-e") and j + 1 < len(segment):
+                    if _code_blocked(segment[j + 1], depth + 1):
+                        return True
+                    break
     return False
 
 
@@ -107,8 +114,11 @@ def _check_segment(segment, depth):
 
 def recursive_delete(command, depth=0):
     """True when a shell command text contains a recursive delete."""
-    if depth > MAX_DEPTH or _code_blocked(command, depth):
+    # quoted text is data for the word check; shell wrappers and python -c are checked below
+    if depth > MAX_DEPTH or CODE.search(QUOTED.sub(" ", command)):
         return True
+    if re.search(r"\bpython", command) and "<<" in command and _code_blocked(command, depth):
+        return True  # python heredoc body is code, quotes included
     for line in command.splitlines():
         try:
             lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
