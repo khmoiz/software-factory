@@ -5,15 +5,15 @@ Built clone: ~/.hermes/cache/scratch/pr-{pr} (read HEATMAP.md first; TESTS.txt; 
 
 Focus: {role_focus}
 
-Blocker = a user hits it, or a ticket item is not met. Edge cases and polish are follow-ups, not blockers. Items marked "owner" in the ticket go under X:, never B:.
+Blocker = a user hits it, or a ticket item is not met. Edge cases and polish are follow-ups, not blockers. Items marked "owner" in the ticket go under Not checked:, never Blocker:.
 {round_line}
 
 Post ONE comment (`gh pr comment {pr} -R {repo} --body-file <file>`, file under ~/.hermes/cache/scratch; keep the file if the post fails). Write it in ASD-STE100 (load skill `asd-ste100`): short sentences, active voice, no semicolons, one finding per line, no tables, no headings except the first line. Before you post, run `python3 ~/.hermes/skills/creative/asd-ste100/scripts/ste-lint.py <file>` and fix every hard finding. Maximum 8 lines:
 
 {role_name}: PASS | CHANGES
-B: <file:line> <problem>. Fix: <fix>.        (one line per blocker)
-F: <follow-up, not blocking>.                (at most 3 lines)
-X: <what you could not check>.               (only if it is in your core area)
+Blocker: <file:line> <problem>. Fix: <fix>.   (one line per blocker)
+Follow-up: <follow-up, not blocking>.         (at most 3 lines)
+Not checked: <what you could not check>.     (only if it is in your core area)
 
 Your answer to me: one line, the verdict and the comment URL.
 
