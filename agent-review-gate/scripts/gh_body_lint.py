@@ -4,7 +4,7 @@
 Checks `gh issue|pr create|comment|edit`, `gh pr review`, `gh release create|edit` and `gh api` body
 fields. The body comes from --body-file / -F / --notes-file (a file) or --body / -b / --notes (text);
 for `gh api` from -f/-F/--field/--raw-field body=... (`@file` reads a file) or --input file.
-A relative file resolves against the payload cwd and each earlier `cd` in the command.
+A relative file resolves against the payload cwd and each earlier `cd` or `pushd` in the command.
 A stdin body, a missing file or a file written earlier in the same command blocks (write first).
 Every other command passes at once. Exit 2 with a block JSON stops the call.
 Install: see "GitHub post lint hook" in agent-review-gate/README.md. Run --selftest after install.
@@ -49,6 +49,10 @@ def _bodies(seg, api):
     """(name, text, path) for each body in one gh segment; text is None when the body is a file."""
     for j, tok in enumerate(seg):
         flag, eq, val = tok.partition("=") if tok.startswith("--") else (tok, "", "")
+        if not eq and tok.startswith("-") and not tok.startswith("--"):
+            short, joined = tok[:2], tok[2:]
+            if short in FILE_FLAGS | TEXT_FLAGS | API_FIELDS and joined:
+                flag, eq, val = short, "=", joined[1:] if joined.startswith("=") and len(short) == 2 else joined
         if not eq:
             if j + 1 >= len(seg):
                 continue
@@ -74,15 +78,32 @@ def findings(command, cwd=None):
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
         lexer.whitespace_split = True
-        tokens = list(lexer)
+        tokens = [
+            t.strip("()") or t for t in lexer
+        ]  # `(gh ...)` subshell: the folder rule below covers the parentheses
     except ValueError:
         return ["<command>:0 parse-error"]  # fail closed
     base = Path(cwd or Path.cwd()).expanduser()
-    out, seg, written = [], [], set()
+    out, seg, written, dirs = [], [], set(), []
+    # subshells and command substitution can change the folder where we cannot follow: relative body paths need to be absolute
+    uncertain_cwd = any(c in command for c in "()`")
     for tok in tokens + [";"]:
         if tok and set(tok) <= set(";&|"):
-            if seg[:1] == ["cd"]:
+            if seg[:1] in (["cd"], ["pushd"], ["popd"]) and (tok not in (";", "&&") or "$" in " ".join(seg)):
+                # `cd d &` / `cd d | ...` run in a subshell; `cd $D` goes to a folder we cannot know
+                uncertain_cwd = True
+            elif seg[:1] == ["cd"]:
                 base = base / Path(seg[1] if len(seg) > 1 else "~").expanduser()
+            elif seg[:1] == ["pushd"]:
+                if len(seg) == 2 and not re.fullmatch(r"[+-]\d+", seg[1]):
+                    dirs.append(base)
+                    base = base / Path(seg[1]).expanduser()
+                else:
+                    uncertain_cwd = True
+            elif seg[:1] == ["popd"] and dirs:
+                base = dirs.pop()
+            elif seg[:1] == ["popd"]:
+                uncertain_cwd = True
             written |= {base / Path(seg[i + 1]).expanduser() for i, t in enumerate(seg[:-1]) if t in REDIRECTS}
             if seg[:1] == ["tee"]:
                 written |= {base / Path(t).expanduser() for t in seg[1:] if not t.startswith("-")}
@@ -92,6 +113,9 @@ def findings(command, cwd=None):
             if sub in SUBS or api:
                 for name, text, path in _bodies(seg[gh[0] + (2 if api else 3) :], api):
                     if path is not None:
+                        if uncertain_cwd and not Path(path).expanduser().is_absolute():
+                            out.append(f"{name}:0 use an absolute path")
+                            continue
                         full = base / Path(path).expanduser()
                         try:
                             if path == "-" or full in written:
@@ -136,8 +160,22 @@ def selftest():
         assert findings("gh issue comment 1 -F -") == ["-:0 write-first"]
         assert findings(f"cd {d} && gh pr review 1 -F bad.md", cwd="/") == ["bad.md:2 marketing-adjective"]
         assert findings(f"echo hi > {good} && gh pr comment 1 -F {good}") == [f"{good}:0 write-first"]
+        assert findings(f"pushd {d} && gh pr comment 1 -F bad.md && popd && gh pr comment 1 -F {bad}") == [
+            "bad.md:2 marketing-adjective",
+            f"{bad}:2 marketing-adjective",
+        ]
+        assert findings(f"pushd {d} && gh pr comment 1 -F good.md && popd && gh pr comment 1 -F {good}") == []
         assert findings("gh api repos/o/r/issues/1/comments -f body='is seamless'") == ["<body>:1 marketing-adjective"]
-        assert findings(f"gh api x -F body=@{good}") == []
+        assert findings("gh api x -fbody='is seamless'") == ["<body>:1 marketing-adjective"]
+        assert findings(f"gh api x -Fbody=@{bad}") == [f"{bad}:2 marketing-adjective"]
+        assert findings("gh pr comment 1 -b'is seamless'") == ["<body>:1 marketing-adjective"]
+        assert findings(f"gh pr comment 1 -F={good}") == []
+        assert findings("gh api x -fbody='The tool runs in 2 s.'") == []
+        for form in ("pushd", "pushd +1", "pushd -1"):
+            assert findings(f"{form} && gh pr comment 1 -F good.md", d) == ["good.md:0 use an absolute path"]
+            assert findings(f"{form} && gh pr comment 1 -F {good}", d) == []
+        assert findings(f"gh api x -Fbody=@{good}") == []
+        assert findings("gh pr comment 1 -b'The tool runs in 2 s.'") == []
         assert findings("echo 'is seamless' | gh issue list") == []
     assert check(None)
     print("selftest ok")

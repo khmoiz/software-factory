@@ -72,6 +72,70 @@ class GhBodyLintTests(unittest.TestCase):
                          ["no-such-t58.md:0 write-first"])  # fmt: skip
         self.assertEqual(hook.findings("cd sub && gh pr comment 1 -F ../good.md", self.dir.name), [])
 
+    def test_pushd_and_popd_resolve_relative_body_paths(self):
+        bad = hook.findings(f"pushd {self.dir.name} && gh pr comment 1 -F bad.md", "/")
+        clean = hook.findings(f"pushd {self.dir.name} && gh pr comment 1 -F good.md", "/")
+        self.assertIn("bad.md:2 phrasal-verb", bad)
+        self.assertEqual(clean, [])
+
+    def test_pushd_and_popd_restore_relative_body_path(self):
+        blocked = hook.findings("pushd sub && popd && gh pr comment 1 -F bad.md", self.dir.name)
+        allowed = hook.findings("pushd sub && popd && gh pr comment 1 -F good.md", self.dir.name)
+        self.assertIn("bad.md:2 phrasal-verb", blocked)
+        self.assertEqual(allowed, [])
+
+    def test_single_letter_joined_equals_is_stripped(self):
+        self.assertEqual(hook.findings(f"gh pr comment 1 -F={self.good}"), [])
+        self.assertEqual(hook.findings("gh api x -fbody='The tool runs in 2 s.'"), [])
+
+    def test_unmodeled_pushd_requires_absolute_body_path(self):
+        for form in ["pushd", "pushd +1", "pushd -1"]:
+            with self.subTest(form=form):
+                self.assertEqual(
+                    hook.findings(f"{form} && gh pr comment 1 -F good.md", self.dir.name),
+                    ["good.md:0 use an absolute path"],
+                )
+                self.assertEqual(hook.findings(f"{form} && gh pr comment 1 -F {self.good}", self.dir.name), [])
+
+    def test_folder_change_in_subshell_requires_absolute_body_path(self):
+        # `pushd d & gh ...` and `(cd d; gh ...)` change the folder where the lint cannot follow
+        for cmd in [
+            "pushd d & gh pr comment 1 -F good.md",
+            "cd d | gh pr comment 1 -F good.md",
+            "(cd d; gh pr comment 1 -F good.md)",
+            "cd `echo d` && gh pr comment 1 -F good.md",
+        ]:
+            with self.subTest(cmd=cmd):
+                found = hook.findings(cmd, self.dir.name)
+                self.assertEqual(len(found), 1)
+                self.assertTrue(found[0].endswith(":0 use an absolute path"), found)
+        self.assertEqual(hook.findings(f"(cd d) ; gh pr comment 1 -F {self.good}", self.dir.name), [])
+
+    def test_gh_in_parentheses_and_cd_variable(self):
+        self.assertNotEqual(hook.findings("(gh pr comment 1 -b 'We kick off the job.')", self.dir.name), [])
+        self.assertEqual(hook.findings("(gh pr comment 1 -b 'Run the tests.')", self.dir.name), [])
+        found = hook.findings('cd "$D" && gh pr comment 1 -F good.md', self.dir.name)
+        self.assertEqual(found, ["good.md:0 use an absolute path"])
+
+    def test_joined_short_flags_linted(self):
+        blocked = [
+            "gh api repos/o/r/issues/1/comments -fbody='we kick off'",
+            "gh api repos/o/r/issues/1/comments -Fbody='we kick off'",
+            "gh api repos/o/r/issues/1/comments -Fbody=@bad.md",
+            "gh pr comment 1 -b'we kick off'",
+        ]
+        for cmd in blocked:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd).returncode, 2)
+        allowed = [
+            "gh api repos/o/r/issues/1/comments -fbody='The tool runs in 2 s.'",
+            f"gh api repos/o/r/issues/1/comments -Fbody=@{self.good}",
+            "gh pr comment 1 -b'The tool runs in 2 s.'",
+        ]
+        for cmd in allowed:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd).returncode, 0)
+
     def test_write_first_blocked(self):
         for cmd in [
             f"gh issue comment 1 --body-file {self.dir.name}/missing.md",
