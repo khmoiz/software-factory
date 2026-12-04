@@ -97,6 +97,20 @@ class GhBodyLintTests(unittest.TestCase):
                 )
                 self.assertEqual(hook.findings(f"{form} && gh pr comment 1 -F {self.good}", self.dir.name), [])
 
+    def test_folder_change_in_subshell_requires_absolute_body_path(self):
+        # `pushd d & gh ...` and `(cd d; gh ...)` change the folder where the lint cannot follow
+        for cmd in [
+            "pushd d & gh pr comment 1 -F good.md",
+            "cd d | gh pr comment 1 -F good.md",
+            "(cd d; gh pr comment 1 -F good.md)",
+            "cd `echo d` && gh pr comment 1 -F good.md",
+        ]:
+            with self.subTest(cmd=cmd):
+                found = hook.findings(cmd, self.dir.name)
+                self.assertEqual(len(found), 1)
+                self.assertTrue(found[0].endswith(":0 use an absolute path"), found)
+        self.assertEqual(hook.findings(f"(cd d) ; gh pr comment 1 -F {self.good}", self.dir.name), [])
+
     def test_joined_short_flags_linted(self):
         blocked = [
             "gh api repos/o/r/issues/1/comments -fbody='we kick off'",

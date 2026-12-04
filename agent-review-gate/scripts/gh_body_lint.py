@@ -83,10 +83,15 @@ def findings(command, cwd=None):
         return ["<command>:0 parse-error"]  # fail closed
     base = Path(cwd or Path.cwd()).expanduser()
     out, seg, written, dirs = [], [], set(), []
-    uncertain_cwd = False
+    # subshells and command substitution can change the folder where we cannot follow: relative body paths need to be absolute
+    uncertain_cwd = any(c in command for c in "()`")
     for tok in tokens + [";"]:
         if tok and set(tok) <= set(";&|"):
-            if seg[:1] == ["cd"]:
+            if seg[:1] in (["cd"], ["pushd"], ["popd"]) and tok not in (";", "&&"):
+                uncertain_cwd = (
+                    True  # `cd d &` or `cd d | ...` runs in a subshell: the next command keeps the old folder
+                )
+            elif seg[:1] == ["cd"]:
                 base = base / Path(seg[1] if len(seg) > 1 else "~").expanduser()
             elif seg[:1] == ["pushd"]:
                 if len(seg) == 2 and not re.fullmatch(r"[+-]\d+", seg[1]):
