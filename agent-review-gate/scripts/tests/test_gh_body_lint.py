@@ -45,13 +45,64 @@ class GhBodyLintTests(unittest.TestCase):
             f"gh pr create --title t -F {self.good}",
             "ls -la; git status",
             "echo 'we kick off' | grep kick",
-            f"gh issue comment 1 --body-file {self.dir.name}/missing.md",
-            "gh issue comment 1 -F -",
             "gh issue list --search 'kick off'",
+            f"gh pr review 1 --approve -F {self.good}",
+            f"gh api repos/o/r/issues/1/comments -F body=@{self.good}",
+            f"gh api repos/o/r/pulls/1/reviews --input {self.good}",
+            "gh api repos/o/r/issues -f title='kick off'",
         ]:
             with self.subTest(cmd=cmd):
                 r = run(cmd)
                 self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_relative_path_uses_cwd_and_cd(self):
+        sub = pathlib.Path(self.dir.name, "sub")
+        sub.mkdir()
+        cases = [
+            ("gh pr comment 1 -F bad.md", self.dir.name),
+            ("cd sub && cd .. && gh pr comment 1 -F bad.md", self.dir.name),
+            (f"cd {self.dir.name}; gh pr comment 1 --body-file=bad.md", "/"),
+            ("cd .. && gh pr comment 1 -F bad.md", str(sub)),
+        ]
+        for cmd, cwd in cases:
+            with self.subTest(cmd=cmd):
+                msg = hook.check({"cwd": cwd, "tool_input": {"command": cmd}})
+                self.assertIn("bad.md:2 phrasal-verb", msg or "")
+        self.assertEqual(hook.findings("cd ~ && gh pr comment 1 -F no-such-t58.md", self.dir.name),
+                         ["no-such-t58.md:0 write-first"])  # fmt: skip
+        self.assertEqual(hook.findings("cd sub && gh pr comment 1 -F ../good.md", self.dir.name), [])
+
+    def test_write_first_blocked(self):
+        for cmd in [
+            f"gh issue comment 1 --body-file {self.dir.name}/missing.md",
+            "gh issue comment 1 -F -",
+            "gh pr comment 1 --body-file -",
+            f"echo hi > {self.good} && gh pr comment 1 -F {self.good}",
+            f"echo hi >> {self.good}; gh pr comment 1 -F {self.good}",
+            f"echo hi | tee {self.good} && gh pr comment 1 -F {self.good}",
+            f"cd {self.dir.name} && echo hi > good.md && gh pr comment 1 -F good.md",
+            "gh api repos/o/r/issues/1/comments -F body=@-",
+            "gh api repos/o/r/issues/1/comments --input -",
+        ]:
+            with self.subTest(cmd=cmd):
+                r = run(cmd)
+                self.assertEqual(r.returncode, 2)
+                self.assertTrue(json.loads(r.stdout)["message"].endswith(hook.WRITE_FIRST))
+
+    def test_pr_review_and_api_bodies_linted(self):
+        for cmd in [
+            "gh pr review 1 --comment --body 'we kick off'",
+            "gh pr review 1 -r -b 'we kick off'",
+            f"gh pr review 1 --comment --body-file {self.bad}",
+            f"gh pr review 1 --comment -F {self.bad}",
+            "gh api repos/o/r/issues/1/comments -f body='we kick off'",
+            "gh api repos/o/r/issues/1/comments --raw-field body='we kick off'",
+            "gh api repos/o/r/issues/1/comments --field=body='we kick off'",
+            f"gh api repos/o/r/issues/1/comments -F body=@{self.bad}",
+            f"gh api repos/o/r/pulls/1/reviews --input {self.bad}",
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd).returncode, 2)
 
     def test_message_capped(self):
         self.bad.write_text("".join(f"We kick off {i}.\n" for i in range(20)))

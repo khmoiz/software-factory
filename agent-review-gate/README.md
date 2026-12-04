@@ -64,7 +64,9 @@ python3 agent-review-gate/scripts/pr_report.py <pr> --repo OWNER/NAME --rules .g
 
 ## GitHub post lint hook
 
-`agent-review-gate/scripts/gh_body_lint.py` blocks `gh issue|pr create|comment|edit` and `gh release create|edit` when the body has a hard ste-lint finding or a local path (`/Users/<x>/`, `/home/<x>/`). The block message gives one line per finding (`file:line rule`). Other commands pass at once.
+`agent-review-gate/scripts/gh_body_lint.py` blocks `gh issue|pr create|comment|edit` and `gh release create|edit`, `gh pr review` and `gh api` body fields when the body has a hard ste-lint finding or a local path (`/Users/<x>/`, `/home/<x>/`). The block message gives one line per finding (`file:line rule`). Other commands pass at once.
+
+Rule: write the body file in one command, then post it in its own command. A body from stdin, a missing file or a file written in the same command is blocked.
 
 Owner wiring (guard G17, the same steps as the delete guard):
 
