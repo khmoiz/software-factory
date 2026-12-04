@@ -25,6 +25,11 @@ class RecursiveDeleteTests(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertTrue(guard.blocked({"tool_input": {"code": code}}))
 
+    def test_env_split_string_and_variable_rm_flags_blocked(self):
+        for cmd in ['env -S "rm -rf x"', "env --split-string='rm -fr x'", "X=-rf; rm $X d", "rm $(echo -rf) d"]:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(guard.recursive_delete(cmd))
+
     def test_code_payload_allowed(self):
         for code in guard.ALLOWED_CODE:
             with self.subTest(code=code):
