@@ -80,12 +80,13 @@ def _nested(segment, depth):
         elif name == "env":
             # env -S / --split-string runs its string as a command: check it too
             for j, arg in enumerate(segment[i + 1 :], start=i + 1):
-                if arg in ("-S", "--split-string") and j + 1 < len(segment):
+                if arg == "--split-string" and j + 1 < len(segment):
                     split = segment[j + 1]
                 elif arg.startswith("--split-string="):
                     split = arg.split("=", 1)[1]
-                elif arg.startswith("-S") and not arg.startswith("--"):
-                    split = arg[2:]
+                elif arg.startswith("-") and not arg.startswith("--") and "S" in arg:
+                    # S anywhere in a short-option group (-S, -iS, -vS'...'): the rest, or the next arg, is the string
+                    split = arg[arg.index("S") + 1 :] or (segment[j + 1] if j + 1 < len(segment) else "")
                 else:
                     continue
                 if recursive_delete(split, depth + 1):
@@ -179,6 +180,9 @@ BLOCKED = [
     'env -S "rm -rf x"',
     "env -S'rm -rf x'",
     "env --split-string='rm -rf x'",
+    "env -iS 'rm -rf x'",
+    "env -i -S 'rm -rf x'",
+    "env -vS'rm -rf x'",
     "env --split-string 'rm -rf x'",
     "env -i -S 'sh -c \"rm -R x\"'",
     "X=-rf; rm $X d",
