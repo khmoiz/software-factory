@@ -115,6 +115,55 @@ class ParsingTests(unittest.TestCase):
         )
         self.assertNotIn("src/b.rs:2 other", text)
 
+    def test_full_word_blocker_label_counts_blockers(self):
+        c = [comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 bad name.\nBlocker: src/b.rs:2 other")]
+        text = run(comments=c)
+        self.assertIn("**Worker** fixes 2 blockers below", heading(text))
+        self.assertIn("src/a.rs:10 bad name.", text)
+        self.assertIn("src/b.rs:2 other", text)
+
+    def test_follow_up_label_is_a_note_not_a_blocker(self):
+        c = [comment(1, "Security: PASS\nFollow-up: tidy the helper names.\nF: old short label.")]
+        text = run(comments=c)
+        self.assertIn("All reviewers pass", heading(text))
+        self.assertIn("tidy the helper names.", text)
+        self.assertIn("old short label.", text)
+
+    def test_follow_up_does_not_count_as_blocker(self):
+        c = [comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 bad name.\nFollow-up: nit.")]
+        text = run(comments=c)
+        self.assertIn("src/a.rs:10 bad name.", text)
+        self.assertNotIn("nit.", text.split("src/a.rs:10 bad name.")[1].split("\n")[0])
+
+    def test_blocker_word_fixed_in_clears_blocker(self):
+        c = [
+            comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 bad name.\nBlocker: src/b.rs:2 other"),
+            comment(2, "Blocker 1 fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertNotIn("bad name.", text)
+        self.assertIn("src/b.rs:2 other", text)
+        self.assertIn("**Worker** fixes 1 blocker below", heading(text))
+
+    def test_blocker_word_without_space_clears_blocker(self):
+        c = [
+            comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 bad name."),
+            comment(2, "Blocker1 fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertNotIn("bad name.", text)
+        self.assertNotIn("**Worker** fixes", heading(text))
+
+    def test_old_short_labels_still_parse(self):
+        c = [
+            comment(1, "Security: CHANGES\nB: src/a.rs:10 bad name.\nF: nit"),
+            comment(2, "B1 (src/a.rs:10): fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertNotIn("bad name.", text)
+        self.assertNotIn("**Worker** fixes", heading(text))
+        self.assertIn("nit", text)
+
     def test_two_roles_different_rounds(self):
         c = [
             comment(1, "Security: PASS"),

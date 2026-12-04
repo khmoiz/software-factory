@@ -17,10 +17,12 @@ Parsing rules (heuristics, documented so reviewers can check them):
   contains the marker are not parsed.
 - Only comments whose `author_association` is OWNER, MEMBER or COLLABORATOR count.
   Other verdicts and overrides are listed as `ignored` and never counted.
-- `B:` lines of a CHANGES verdict are blockers, numbered 1..n in order.
-  Blocker i is cleared by a later worker line that starts with `B<i>` and
-  contains `fixed in`, or that names the blocker's `file:line` and contains
-  `fixed in`. A later PASS from the same role clears all of its blockers.
+- `Blocker:` lines of a CHANGES verdict are blockers, numbered 1..n in order.
+  The old short label `B:` is accepted too. `Follow-up:` (or `F:`) lines are notes.
+  Blocker i is cleared by a later worker line that starts with `Blocker <i>`
+  or `Blocker<i>` (or `B<i>`) and contains `fixed in`, or that names the
+  blocker's `file:line` and contains `fixed in`. A later PASS from the same
+  role clears all of its blockers.
 - Round = number of verdicts by one role; the cap is ROUND_CAP.
 - Required roles and the level come from triage.py for the PR's files. A required
   role with no verdict is `missing`, and the status stays `Waiting on review`.
@@ -41,9 +43,9 @@ GITHUB_BODY_LIMIT = 65000
 PR_NUMBER_RE = re.compile(r"[0-9]{1,9}")
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 VERDICT_RE = re.compile(r"^\s*([A-Za-z][A-Za-z /&-]{0,40}?)\s*:\s*(PASS|CHANGES)\s*$")
-TAG_LINE_RE = r"^\s*{tag}:\s*(.*\S)\s*$"
+TAG_LINE_RE = r"^\s*(?:{tags}):\s*(.*\S)\s*$"
 FIXED_RE = re.compile(r"fixed in\s+[0-9a-f]{7,40}", re.IGNORECASE)
-BLOCKER_TAG_RE = re.compile(r"^\s*B(\d+)\b")
+BLOCKER_TAG_RE = re.compile(r"^\s*(?:Blocker|B)\s*(\d+)\b", re.IGNORECASE)
 LOCATION_RE = re.compile(r"[\w./-]+\.\w+:\d+")
 OVERRIDE_RE = re.compile(r"^\s*Orchestrator: gate override\s+(.*\S)\s*$")
 FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
@@ -212,8 +214,10 @@ def find_role(roles, name):
     return next((r for r in roles if r["role"].casefold() in names), None)
 
 
-def tagged(lines, tag):
-    rx = re.compile(TAG_LINE_RE.format(tag=re.escape(tag)))
+def tagged(lines, *tags):
+    """Text of every line that starts with one of `tags` (`Blocker:`, `B:`, ...), case-insensitive."""
+    alts = "|".join(re.escape(t) for t in tags)
+    rx = re.compile(TAG_LINE_RE.format(tags=alts), re.IGNORECASE)
     out = []
     for line in lines:
         m = rx.match(line)
@@ -288,12 +292,12 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
         m = VERDICT_RE.match(first)
         if m:
             role, verdict = m.group(1).strip(), m.group(2)
-            notes = tagged(lines, "F")
+            notes = tagged(lines, "Follow-up", "F")
             verdicts.setdefault(role, []).append(
                 {
                     "index": idx,
                     "verdict": verdict,
-                    "blockers": tagged(lines, "B"),
+                    "blockers": tagged(lines, "Blocker", "B"),
                     "link": link,
                     "created_at": c.get("created_at"),
                 }
