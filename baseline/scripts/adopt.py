@@ -14,7 +14,7 @@ from pathlib import Path
 
 FACTORY = "khmoiz/software-factory"
 BRANCH = "chore/adopt-baseline"
-PLACEHOLDER_SHA = "0" * 40  # caller templates carry this; replaced with the factory main sha
+PLACEHOLDER_SHA = "0" * 40  # caller templates carry this; replaced with the latest release sha
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
@@ -24,7 +24,7 @@ TITLE = "chore: adopt environment baseline"
 BODY = (
     "Adds the environment baseline from khmoiz/software-factory/baseline:\n"
     "- mise.toml, .github/dependabot.yml, .github/settings.yml, .github/pull_request_template.md\n"
-    "- caller workflows pinned to the software-factory main sha\n"
+    "- caller workflows pinned to the latest software-factory release (sha and tag comment)\n"
     "- PR view callers (pr-report, triage) and a starter .github/review-rules.toml when none exists\n"
     "- language pins for the chosen --lang values\n"
     "Existing files are not overwritten. Review before merge."
@@ -104,12 +104,13 @@ def adopt(repo, dry_run, langs=()):
             print(f"  {dest}")
         return 0
 
-    sha = sh(["gh", "api", f"repos/{FACTORY}/commits/main", "--jq", ".sha"])
-    if not SHA_RE.fullmatch(sha):
-        raise RuntimeError("could not resolve the software-factory main sha")
+    # pin the latest release, so the sha and its `# vX.Y.Z` comment always match
     tag = sh(["gh", "api", f"repos/{FACTORY}/releases/latest", "--jq", ".tag_name"])
     if not TAG_RE.fullmatch(tag):
         raise RuntimeError(f"could not resolve the software-factory release tag: {tag!r}")
+    sha = sh(["gh", "api", f"repos/{FACTORY}/commits/{tag}", "--jq", ".sha"])
+    if not SHA_RE.fullmatch(sha):
+        raise RuntimeError(f"could not resolve the software-factory sha for {tag}")
 
     private = sh(["gh", "repo", "view", repo, "--json", "isPrivate", "--jq", ".isPrivate"]) == "true"
 
