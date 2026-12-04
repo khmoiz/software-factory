@@ -17,8 +17,8 @@ Review tooling for pull requests: severity triage, a sticky PR status report, an
 ## Use in a repo
 
 1. Copy `agent-review-gate/examples/review-rules.toml` to `.github/review-rules.toml` and set the paths for your levels.
-2. Copy `agent-review-gate/examples/workflows/triage.yml`, `pr-report.yml` and `secrets.yml` to `.github/workflows/`.
-3. Pin the gate. Set `ref:` in each workflow to a release tag (the examples use `v0.2.0`) or, better, its full commit sha.
+2. Run `baseline/scripts/adopt.py`. It copies every workflow in `baseline/workflows/` to `.github/workflows/`.
+3. Pin the gate to the full commit sha of a release, with the tag in a comment (`@<sha>  # v0.8.0`). Never pin to a tag alone.
 4. A pin change is a reviewed PR.
 
 ## Review gate
