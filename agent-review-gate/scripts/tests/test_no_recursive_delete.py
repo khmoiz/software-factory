@@ -55,6 +55,50 @@ class RecursiveDeleteTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(SCRIPT), "--selftest"], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_quoted_data_of_non_shell_commands_allowed(self):
+        for cmd in [
+            'gh issue comment 1 --body "do not run rm -rf"',
+            'git commit -m "note: rm -rf is blocked"',
+            'gh issue comment 1 --body "use shutil.rmtree later"',
+            'base decision log --rationale "os.removedirs cleans up"',
+            "gh issue comment 1 --body \"os.system('rm -rf x')\"",
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(guard.blocked({"tool_input": {"command": cmd}}))
+
+    def test_shell_wrappers_and_code_still_blocked(self):
+        for cmd in [
+            'bash -c "rm -rf x"',
+            "sh -c \"python3 -c 'import shutil; shutil.rmtree(1)'\"",
+            "perl -e \"rmtree('x')\"",
+            "python3 -c \"import os; os.removedirs('x')\"",
+            "python3 - <<EOF\nimport shutil\nshutil.rmtree('x')\nEOF",
+            "python3 - <<EOF\nsubprocess.run(['rm', '-rf', 'x'])\nEOF",
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(guard.blocked({"tool_input": {"command": cmd}}))
+
+    def test_review_round1_bypasses_blocked(self):
+        for cmd in [
+            'git -c alias.z="!rm -rf x" z',
+            'git -c core.pager="rm -rf x" log',
+            'gh alias set z "!rm -rf x"',
+            'ssh h "rm -rf x"',
+            'watch "rm -rf x"',
+            'gh issue comment 1 --body "$(rm -rf x)"',
+            'git commit -m "`rm -rf x`"',
+            "python3 -c\"import shutil; shutil.rmtree('x')\"",
+            "perl -e'rmtree(1)'",
+            "node -e 'fs.removedirs(1)'",
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(guard.blocked({"tool_input": {"command": cmd}}))
+
+    def test_code_word_outside_code_allowed(self):
+        for cmd in ["grep rmtree src/", "git log --grep removedirs", 'base task add -n "drop rm -rf"']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(guard.blocked({"tool_input": {"command": cmd}}))
+
 
 if __name__ == "__main__":
     unittest.main()
