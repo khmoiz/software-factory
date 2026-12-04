@@ -21,6 +21,16 @@ CODE_EXEC = re.compile(r"os\.system|subprocess|popen", re.I)
 QUOTED = re.compile(r"""'([^']*)'|"([^"]*)\"""")
 LIST = re.compile(r"[\[(]([^\[\]()]*)[\])]")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+INTERPRETERS = re.compile(r"\b(?:python[\d.]*|perl|node)\b")
+# allowlist: (command, subcommand sets, flags) whose value is data, not a command
+DATA_FLAGS = [
+    ("gh", ({"issue", "pr"}, {"comment", "create", "edit"}), {"--body", "-b", "--title", "-t"}),
+    ("git", ({"commit"},), {"-m", "--message"}),
+    ("git", ({"tag"},), {"-m"}),
+    ("base", ({"decision"}, {"log"}), {"--decision", "--rationale", "--recall"}),
+    ("base", ({"task"}, {"add", "update"}), {"-n", "--name"}),
+]
+PRINTERS = {"echo", "printf"}
 SEP_CHARS = set(";&|")
 MAX_DEPTH = 3
 
@@ -93,13 +103,45 @@ def _nested(segment, depth):
                     return True
         elif name == "eval" and recursive_delete(" ".join(segment[i + 1 :]), depth + 1):
             return True
-        elif name.startswith("python") or name == "perl":
-            # python -c / perl -e: the quoted string is code, checked as code
+        elif INTERPRETERS.fullmatch(name):
+            # python -c / perl -e / node -e, attached (-c"...") or not: the text is code, checked as code
             for j, arg in enumerate(segment[i + 1 :], start=i + 1):
-                if arg in ("-c", "-e") and j + 1 < len(segment):
-                    if _code_blocked(segment[j + 1], depth + 1):
+                if arg[:2] in ("-c", "-e"):
+                    code = arg[2:] or (segment[j + 1] if j + 1 < len(segment) else "")
+                    if _code_blocked(code, depth + 1):
                         return True
                     break
+    return False
+
+
+def _data_indexes(segment):
+    # indexes of tokens that are an allowlisted flag value (--body x, --body=x)
+    name = _name(segment[0])
+    out = set()
+    for cmd, subs, flags in DATA_FLAGS:
+        if name != cmd or len(segment) <= len(subs) or any(segment[k + 1] not in sub for k, sub in enumerate(subs)):
+            continue
+        for j, tok in enumerate(segment):
+            if tok in flags:
+                out.add(j + 1)
+            elif "=" in tok and tok.split("=", 1)[0] in flags:
+                out.add(j)
+    return out
+
+
+def _quoted_args(segment, depth):
+    # a token with whitespace was quoted: check it as a command, unless it is allowlisted data or echo text;
+    # data holding $( or a backtick is expanded by the shell, so it is checked as a command too
+    # shortcut: the lexer drops the quote type, so single-quoted '$(...)' data is over-blocked; upgrade if it bites
+    printer = _name(segment[0]) in PRINTERS
+    data = _data_indexes(segment)
+    for j, tok in enumerate(segment[1:], start=1):
+        text = tok.split("=", 1)[-1].lstrip("!")  # key="cmd" and git alias "!cmd" forms
+        if printer or j in data:
+            if ("$(" in tok or "`" in tok) and recursive_delete(tok, depth + 1):
+                return True
+        elif any(c.isspace() for c in tok) and recursive_delete(text, depth + 1):
+            return True
     return False
 
 
@@ -109,16 +151,18 @@ def _check_segment(segment, depth):
     # shortcut: any $ or backtick command word followed by a recursive flag is blocked, even if it is not rm
     if segment[0][:1] in ("$", "`") and _recursive_flag(segment[1:]):
         return True
-    return _recursive_rm(segment) or _find_delete_dirs(segment) or _nested(segment, depth)
+    return (
+        _recursive_rm(segment) or _find_delete_dirs(segment) or _nested(segment, depth) or _quoted_args(segment, depth)
+    )
 
 
 def recursive_delete(command, depth=0):
     """True when a shell command text contains a recursive delete."""
-    # quoted text is data for the word check; shell wrappers and python -c are checked below
-    if depth > MAX_DEPTH or CODE.search(QUOTED.sub(" ", command)):
+    # the code-word match runs only on code: interpreter -c/-e text and heredocs fed to an interpreter
+    if depth > MAX_DEPTH:
         return True
-    if re.search(r"\bpython", command) and "<<" in command and _code_blocked(command, depth):
-        return True  # python heredoc body is code, quotes included
+    if INTERPRETERS.search(command) and "<<" in command and _code_blocked(command, depth):
+        return True  # interpreter heredoc body is code, quotes included
     for line in command.splitlines():
         try:
             lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
@@ -199,7 +243,6 @@ BLOCKED = [
     "rm $(echo -rf) d",
     "rm `echo -rf` d",
     'rm "$f" d',  # over-block by design: a quoted variable may hold a flag
-    "echo rmtree",  # over-block by design: a bare rmtree word in a terminal command is blocked
 ]
 BLOCKED_TERMINAL = [
     "python3 -c \"import shutil; shutil.rmtree('x')\"",
@@ -223,6 +266,7 @@ ALLOWED = [
     "rm -- $f",
     "env -S 'echo hi'",
     "env FOO=1 ls",
+    "echo rmtree",  # the code-word match runs only on code (#50 review)
 ]
 BLOCKED_CODE = [
     "import shutil; shutil.rmtree('x')",
