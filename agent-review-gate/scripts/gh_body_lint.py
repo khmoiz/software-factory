@@ -78,7 +78,9 @@ def findings(command, cwd=None):
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
         lexer.whitespace_split = True
-        tokens = list(lexer)
+        tokens = [
+            t.strip("()") or t for t in lexer
+        ]  # `(gh ...)` subshell: the folder rule below covers the parentheses
     except ValueError:
         return ["<command>:0 parse-error"]  # fail closed
     base = Path(cwd or Path.cwd()).expanduser()
@@ -87,10 +89,9 @@ def findings(command, cwd=None):
     uncertain_cwd = any(c in command for c in "()`")
     for tok in tokens + [";"]:
         if tok and set(tok) <= set(";&|"):
-            if seg[:1] in (["cd"], ["pushd"], ["popd"]) and tok not in (";", "&&"):
-                uncertain_cwd = (
-                    True  # `cd d &` or `cd d | ...` runs in a subshell: the next command keeps the old folder
-                )
+            if seg[:1] in (["cd"], ["pushd"], ["popd"]) and (tok not in (";", "&&") or "$" in " ".join(seg)):
+                # `cd d &` / `cd d | ...` run in a subshell; `cd $D` goes to a folder we cannot know
+                uncertain_cwd = True
             elif seg[:1] == ["cd"]:
                 base = base / Path(seg[1] if len(seg) > 1 else "~").expanduser()
             elif seg[:1] == ["pushd"]:

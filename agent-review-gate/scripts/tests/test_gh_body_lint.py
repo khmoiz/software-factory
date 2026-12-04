@@ -111,6 +111,12 @@ class GhBodyLintTests(unittest.TestCase):
                 self.assertTrue(found[0].endswith(":0 use an absolute path"), found)
         self.assertEqual(hook.findings(f"(cd d) ; gh pr comment 1 -F {self.good}", self.dir.name), [])
 
+    def test_gh_in_parentheses_and_cd_variable(self):
+        self.assertNotEqual(hook.findings("(gh pr comment 1 -b 'We kick off the job.')", self.dir.name), [])
+        self.assertEqual(hook.findings("(gh pr comment 1 -b 'Run the tests.')", self.dir.name), [])
+        found = hook.findings('cd "$D" && gh pr comment 1 -F good.md', self.dir.name)
+        self.assertEqual(found, ["good.md:0 use an absolute path"])
+
     def test_joined_short_flags_linted(self):
         blocked = [
             "gh api repos/o/r/issues/1/comments -fbody='we kick off'",
