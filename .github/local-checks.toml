@@ -87,14 +87,14 @@ paths = ["*.py", "baseline/**", "agent-review-gate/**"]
 stage = "post-checkout"
 
 [[checks]]
-name = "base-ast-ensure"
-run = ["base", "ast", "ensure", "{repo}"]
+name = "base-ast-sync-checkout"
+run = ["env", "BASE_AST_SKIP_REGISTER=1", "base", "sync", "--ast", "--incremental", "--yes", "--target", "{repo}"]
 paths = ["**"]
 stage = "post-checkout"
 
 [[checks]]
-name = "base-ast-ensure-merge"
-run = ["base", "ast", "ensure", "{repo}"]
+name = "base-ast-sync-merge"
+run = ["env", "BASE_AST_SKIP_REGISTER=1", "base", "sync", "--ast", "--incremental", "--yes", "--target", "{repo}"]
 paths = ["**"]
 stage = "post-merge"
 
