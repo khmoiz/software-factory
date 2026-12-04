@@ -46,6 +46,7 @@ class DryRunTest(unittest.TestCase):
         self.assertIn("  mise.toml", lines)
         self.assertIn("  .github/dependabot.yml", lines)
         self.assertIn("  .github/settings.yml", lines)
+        self.assertIn("  .github/pull_request_template.md", lines)
         self.assertIn("  .github/workflows/drift.yml", lines)
         self.assertIn("  .github/workflows/secrets.yml", lines)
         self.assertIn("  .github/workflows/pr-report.yml", lines)
