@@ -18,14 +18,14 @@ TRAILER = re.compile(r"^(Decision|Rationale|Supersedes): (.+?)\s*$", re.M)
 
 
 def parse_decision(body):
-    """The decision in a commit message, or None. The Decision value keeps its slug: '<domain>.<slug>: <text>'."""
+    """The decision in a commit message, or None. Decision '<domain>.<slug>: <text>' becomes domain + '<slug>: <text>' (base's --domain is not repeated). No Rationale: 'none given'."""
     found = dict(TRAILER.findall(body))
     value = found.get("Decision", "")
     head, sep, text = value.partition(": ")
-    domain = head.partition(".")[0]
-    if not (sep and "." in head and domain and text and found.get("Rationale")):
+    domain, dot, slug = head.partition(".")
+    if not (sep and dot and domain and slug and text):
         return None
-    out = {"domain": domain, "decision": value, "rationale": found["Rationale"]}
+    out = {"domain": domain, "decision": f"{slug}: {text}", "rationale": found.get("Rationale", "none given")}
     if "Supersedes" in found:
         out["supersedes"] = found["Supersedes"]
     return out

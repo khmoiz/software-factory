@@ -26,15 +26,19 @@ class ParseTests(unittest.TestCase):
             got,
             {
                 "domain": "hooks",
-                "decision": "hooks.refresh: run jobs in the background",
+                "decision": "refresh: run jobs in the background",
                 "rationale": "never block git",
                 "supersedes": "hooks.old",
             },
         )
 
-    def test_missing_rationale_or_bad_slug_is_skipped(self):
-        self.assertIsNone(ld.parse_decision("Decision: hooks.refresh: x\n"))
+    def test_missing_rationale_is_logged_as_none_given(self):
+        got = ld.parse_decision("Decision: hooks.refresh: x\n")
+        self.assertEqual(got, {"domain": "hooks", "decision": "refresh: x", "rationale": "none given"})
+
+    def test_bad_slug_is_skipped(self):
         self.assertIsNone(ld.parse_decision("Decision: nodot: x\nRationale: why\n"))
+        self.assertIsNone(ld.parse_decision("Decision: hooks.: x\nRationale: why\n"))
         self.assertIsNone(ld.parse_decision("no trailers here\n"))
 
 
@@ -72,6 +76,24 @@ class MainTests(unittest.TestCase):
         base_calls = [c for c in run.call_args_list if c.args[0][0] == "base"]
         self.assertEqual(len(base_calls), 1)
         self.assertEqual(self.seen.read_text().split(), [SHA])
+
+    def test_base_argv_matches_existing_records(self):
+        code, run = self.run_main(f"{SHA}\x1f{BODY}\x1e")
+        argv = [c.args[0] for c in run.call_args_list if c.args[0][0] == "base"][0]
+        self.assertEqual(
+            argv,
+            [
+                "base",
+                "decision",
+                "log",
+                "--domain",
+                "hooks",
+                "--decision",
+                "refresh: run jobs in the background",
+                "--rationale",
+                "never block git",
+            ],
+        )
 
     def test_failed_base_is_not_recorded(self):
         with redirect_stdout(io.StringIO()):
