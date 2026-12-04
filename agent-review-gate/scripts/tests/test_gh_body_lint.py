@@ -84,6 +84,19 @@ class GhBodyLintTests(unittest.TestCase):
         self.assertIn("bad.md:2 phrasal-verb", blocked)
         self.assertEqual(allowed, [])
 
+    def test_single_letter_joined_equals_is_stripped(self):
+        self.assertEqual(hook.findings(f"gh pr comment 1 -F={self.good}"), [])
+        self.assertEqual(hook.findings("gh api x -fbody='The tool runs in 2 s.'"), [])
+
+    def test_unmodeled_pushd_requires_absolute_body_path(self):
+        for form in ["pushd", "pushd +1", "pushd -1"]:
+            with self.subTest(form=form):
+                self.assertEqual(
+                    hook.findings(f"{form} && gh pr comment 1 -F good.md", self.dir.name),
+                    ["good.md:0 use an absolute path"],
+                )
+                self.assertEqual(hook.findings(f"{form} && gh pr comment 1 -F {self.good}", self.dir.name), [])
+
     def test_joined_short_flags_linted(self):
         blocked = [
             "gh api repos/o/r/issues/1/comments -fbody='we kick off'",

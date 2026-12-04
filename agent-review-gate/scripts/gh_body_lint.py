@@ -52,7 +52,7 @@ def _bodies(seg, api):
         if not eq and tok.startswith("-") and not tok.startswith("--"):
             short, joined = tok[:2], tok[2:]
             if short in FILE_FLAGS | TEXT_FLAGS | API_FIELDS and joined:
-                flag, eq, val = short, "=", joined
+                flag, eq, val = short, "=", joined[1:] if joined.startswith("=") and len(short) == 2 else joined
         if not eq:
             if j + 1 >= len(seg):
                 continue
@@ -83,15 +83,21 @@ def findings(command, cwd=None):
         return ["<command>:0 parse-error"]  # fail closed
     base = Path(cwd or Path.cwd()).expanduser()
     out, seg, written, dirs = [], [], set(), []
+    uncertain_cwd = False
     for tok in tokens + [";"]:
         if tok and set(tok) <= set(";&|"):
             if seg[:1] == ["cd"]:
                 base = base / Path(seg[1] if len(seg) > 1 else "~").expanduser()
-            elif seg[:1] == ["pushd"] and len(seg) > 1:
-                dirs.append(base)
-                base = base / Path(seg[1]).expanduser()
+            elif seg[:1] == ["pushd"]:
+                if len(seg) == 2 and not re.fullmatch(r"[+-]\d+", seg[1]):
+                    dirs.append(base)
+                    base = base / Path(seg[1]).expanduser()
+                else:
+                    uncertain_cwd = True
             elif seg[:1] == ["popd"] and dirs:
                 base = dirs.pop()
+            elif seg[:1] == ["popd"]:
+                uncertain_cwd = True
             written |= {base / Path(seg[i + 1]).expanduser() for i, t in enumerate(seg[:-1]) if t in REDIRECTS}
             if seg[:1] == ["tee"]:
                 written |= {base / Path(t).expanduser() for t in seg[1:] if not t.startswith("-")}
@@ -101,6 +107,9 @@ def findings(command, cwd=None):
             if sub in SUBS or api:
                 for name, text, path in _bodies(seg[gh[0] + (2 if api else 3) :], api):
                     if path is not None:
+                        if uncertain_cwd and not Path(path).expanduser().is_absolute():
+                            out.append(f"{name}:0 use an absolute path")
+                            continue
                         full = base / Path(path).expanduser()
                         try:
                             if path == "-" or full in written:
@@ -154,7 +163,11 @@ def selftest():
         assert findings("gh api x -fbody='is seamless'") == ["<body>:1 marketing-adjective"]
         assert findings(f"gh api x -Fbody=@{bad}") == [f"{bad}:2 marketing-adjective"]
         assert findings("gh pr comment 1 -b'is seamless'") == ["<body>:1 marketing-adjective"]
-        assert findings(f"gh pr comment 1 -F{good}") == []
+        assert findings(f"gh pr comment 1 -F={good}") == []
+        assert findings("gh api x -fbody='The tool runs in 2 s.'") == []
+        for form in ("pushd", "pushd +1", "pushd -1"):
+            assert findings(f"{form} && gh pr comment 1 -F good.md", d) == ["good.md:0 use an absolute path"]
+            assert findings(f"{form} && gh pr comment 1 -F {good}", d) == []
         assert findings(f"gh api x -Fbody=@{good}") == []
         assert findings("gh pr comment 1 -b'The tool runs in 2 s.'") == []
         assert findings("echo 'is seamless' | gh issue list") == []
