@@ -618,7 +618,11 @@ def main(argv=None):
         import triage  # lazy: triage imports this module
 
         plan = triage.build_result(
-            args.pr, data["meta"]["base"]["ref"], triage.changed_paths(data["files"]), triage.load_rules(rules_path)
+            args.pr,
+            data["meta"]["base"]["ref"],
+            triage.changed_paths(data["files"]),
+            triage.load_rules(rules_path),
+            triage.changed_lines(data["files"]),
         )
         body = build_report(
             data["meta"], data["comments"], data["files"], data["commits"], data["checks"], plan, data["titles"]

@@ -116,7 +116,13 @@ def main(argv=None):
         data = pr_report.fetch(args.repo, args.pr)
         head = data["meta"]["head"]["sha"]
         rules = triage.load_rules(rules_path)
-        plan = triage.build_result(args.pr, data["meta"]["base"]["ref"], triage.changed_paths(data["files"]), rules)
+        plan = triage.build_result(
+            args.pr,
+            data["meta"]["base"]["ref"],
+            triage.changed_paths(data["files"]),
+            rules,
+            triage.changed_lines(data["files"]),
+        )
         summary = pr_report.summarise(
             data["meta"], data["comments"], data["files"], data["commits"], data["checks"], plan
         )
