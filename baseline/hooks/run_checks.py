@@ -313,6 +313,9 @@ def refresh_files(stage, extra, stdin_text):
         old, new, flag = extra
         if flag != "1":
             return None  # a file checkout, not a branch switch
+        if not old.strip("0"):
+            # new worktree or clone: git passes an all-zero old commit, so every file is new
+            return git("ls-tree", "-r", "--name-only", new).splitlines()
         return git("diff", "--name-only", "--no-renames", old, new).splitlines()
     files = set()  # post-rewrite: one "<old> <new>" pair per rewritten commit
     for line in stdin_text.splitlines():

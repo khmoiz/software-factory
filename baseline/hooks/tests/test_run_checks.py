@@ -473,6 +473,8 @@ class RefreshTests(unittest.TestCase):
             rc.refresh_files("post-checkout", ["o", "n", "1"], "")
             self.assertEqual(git.call_args.args[-2:], ("o", "n"))
             self.assertIsNone(rc.refresh_files("post-checkout", ["o", "n", "0"], ""))
+            rc.refresh_files("post-checkout", ["0" * 40, "n", "1"], "")  # new worktree: no old commit
+            self.assertEqual(git.call_args.args, ("ls-tree", "-r", "--name-only", "n"))
             rc.refresh_files("post-rewrite", [], "a1 b1\nc2 d2\n")
             self.assertEqual(git.call_args_list[-1].args[-2:], ("c2", "d2"))
 
