@@ -62,6 +62,19 @@ python3 agent-review-gate/scripts/pr_report.py <pr> --repo OWNER/NAME --rules .g
 - Known gaps: a `;` inside quotes can split a command in the wrong place; commands built from variables or computed strings can be missed, and such commands may also over-block (any `rm` argument containing `$` or a backtick is blocked, so `rm "$f"` is blocked too: its value may be a flag); code in other languages (perl, node, ruby) is not checked; encoded text piped into a shell (for example base64 output) is not decoded.
 - Any new bypass goes to a new issue, with the exact command that passed.
 
+## GitHub post lint hook
+
+`agent-review-gate/scripts/gh_body_lint.py` blocks `gh issue|pr create|comment|edit` and `gh release create|edit` when the body has a hard ste-lint finding or a local path (`/Users/<x>/`, `/home/<x>/`). The block message gives one line per finding (`file:line rule`). Other commands pass at once.
+
+Owner wiring (guard G17, the same steps as the delete guard):
+
+1. Keep the script in this checkout. It loads `baseline/hooks/ste-lint.py` from the same checkout.
+2. Add a `pre_tool_call` entry to each profile config: `matcher: terminal`, command `python3 <checkout>/agent-review-gate/scripts/gh_body_lint.py`, fail_closed.
+3. Add the same command line to the hook allowlist.
+4. Run `python3 agent-review-gate/scripts/gh_body_lint.py --selftest`.
+
+The `pr-body` workflow runs the same check on each PR body. Add `pr-body / pr-body` to the required checks.
+
 ## Local use
 
 ```sh

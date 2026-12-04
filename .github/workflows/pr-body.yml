@@ -1,0 +1,15 @@
+# PR body check caller. The local path runs the reusable workflow from this commit.
+name: pr-body
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-body:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reusable-pr-body.yml

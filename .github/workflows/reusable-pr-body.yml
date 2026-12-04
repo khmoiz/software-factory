@@ -1,0 +1,35 @@
+name: reusable-pr-body
+
+# PR body check: runs ste-lint on the PR body. Fails on a hard finding or a local path (/Users/<x>/ or /home/<x>/).
+# The body goes to a file through an env var, never inline in the script, so body text cannot inject shell.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  pr-body:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out ste-lint at this workflow's sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: khmoiz/software-factory
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          sparse-checkout: baseline/hooks/ste-lint.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Lint the PR body
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s\n' "$BODY" > "$RUNNER_TEMP/pr-body.md"
+          rc=0
+          python3 factory/baseline/hooks/ste-lint.py "$RUNNER_TEMP/pr-body.md" || rc=1
+          if grep -nE '/(Users|home)/[^/[:space:]]+/' "$RUNNER_TEMP/pr-body.md"; then
+            echo "::error::The PR body holds a local path. Remove it."; rc=1
+          fi
+          exit "$rc"
