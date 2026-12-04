@@ -144,6 +144,7 @@ def selftest():
         assert findings(f"gh pr create -F {Path(d, 'missing.md')}") == [f"{Path(d, 'missing.md')}:0 write-first"]
         assert findings("gh issue comment 1 -F -") == ["-:0 write-first"]
         assert findings(f"cd {d} && gh pr review 1 -F bad.md", cwd="/") == ["bad.md:2 marketing-adjective"]
+        assert findings(f"echo hi > {good} && gh pr comment 1 -F {good}") == [f"{good}:0 write-first"]
         assert findings(f"pushd {d} && gh pr comment 1 -F bad.md && popd && gh pr comment 1 -F {bad}") == [
             "bad.md:2 marketing-adjective",
             f"{bad}:2 marketing-adjective",
