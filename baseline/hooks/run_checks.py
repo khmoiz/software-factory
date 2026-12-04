@@ -87,8 +87,11 @@ def load_checks(path):
         paths = c.get("paths")
         if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
             raise HookError(f"{where}: paths must be a non-empty list of globs")
-        if c.get("stage") not in STAGES:
-            raise HookError(f"{where}: stage must be pre-commit or pre-push")
+        if not isinstance(c.get("stage"), str):
+            raise HookError(f"{where}: stage must be a string")
+        if c["stage"] not in STAGES:
+            print(f"skip {c['name']}: stage {c['stage']} is newer than this runner", file=sys.stderr)
+            continue
         if "min_level" in c and c["min_level"] not in LEVELS:
             raise HookError(f"{where}: min_level must be one of {', '.join(LEVELS)}")
         if "refs" in c and (
@@ -98,7 +101,7 @@ def load_checks(path):
             or not all(isinstance(r, str) for r in c["refs"])
         ):
             raise HookError(f"{where}: refs needs stage pre-push and a non-empty list of ref globs")
-    return checks
+    return [c for c in checks if c["stage"] in STAGES]
 
 
 def select(checks, stage, files, level):

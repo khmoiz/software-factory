@@ -5,7 +5,7 @@ import sys
 import tempfile
 import os
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -247,12 +247,44 @@ class TriageTests(unittest.TestCase):
 
 
 class LoadTests(unittest.TestCase):
-    def test_bad_stage_rejected(self):
+    def test_non_string_stage_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            path.write_text('[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["*"]\nstage = 1\n')
+            with self.assertRaisesRegex(rc.HookError, "stage must be a string"):
+                rc.load_checks(path)
+
+    def test_unknown_stage_skipped_with_one_stderr_line(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "c.toml"
             path.write_text('[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["*"]\nstage = "always"\n')
-            with self.assertRaisesRegex(rc.HookError, "stage must be"):
-                rc.load_checks(path)
+            err = io.StringIO()
+            with redirect_stderr(err):
+                self.assertEqual(rc.load_checks(path), [])
+            self.assertEqual(err.getvalue(), "skip a: stage always is newer than this runner\n")
+
+    def test_known_and_unknown_stage_runs_known_and_exits_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, ".github").mkdir()
+            Path(tmp, ".github", "local-checks.toml").write_text(
+                '[[checks]]\nname = "known"\nrun = ["true"]\npaths = ["*"]\nstage = "pre-commit"\n\n'
+                '[[checks]]\nname = "future"\nrun = ["true"]\npaths = ["*"]\nstage = "future-stage"\n'
+            )
+            Path(tmp, "a.txt").write_text("x\n")
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            subprocess.run(["git", "-C", tmp, "add", "a.txt"], check=True)
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = rc.main(["pre-commit"])
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(code, 0)
+            self.assertIn("PASS known", out.getvalue())
+            self.assertNotIn("future", out.getvalue())
+            self.assertEqual(err.getvalue(), "skip future: stage future-stage is newer than this runner\n")
 
     def test_shell_string_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
