@@ -186,11 +186,11 @@ class BaseMergeTests(unittest.TestCase):
             self.timed(2, "Security: PASS", "2026-12-03T09:00:00Z"),
         ]
 
-    def base_merges(self, commits, compare_files):
-        """Run the real detection with the compare call mocked to return `compare_files`."""
-        body = json.dumps({"files": [{"filename": f} for f in compare_files]})
+    def base_merges(self, commits, compare_files, status="behind"):
+        """Run the real detection with both compare calls mocked: `status` for base...P2, `compare_files` for P1...M."""
+        body = json.dumps({"status": status, "files": [{"filename": f} for f in compare_files]})
         with mock.patch.object(pr_report, "gh_api", return_value=body) as api:
-            found = pr_report.base_merge_shas("o/r", commits, self.PR_FILES)
+            found = pr_report.base_merge_shas("o/r", commits, self.PR_FILES, "main")
         return found, api
 
     def test_base_merge_touching_no_pr_file_keeps_pass(self):
@@ -200,10 +200,20 @@ class BaseMergeTests(unittest.TestCase):
         ]
         found, api = self.base_merges(commits, ["README.md"])
         self.assertEqual(found, {"m"})
-        api.assert_called_once_with("repos/o/r/compare/m-p0...m")  # one compare call, merge only
+        self.assertEqual(  # two compare calls, merge commit only
+            [c.args[0] for c in api.call_args_list], ["repos/o/r/compare/main...m-p1", "repos/o/r/compare/m-p0...m"]
+        )
         text = run(comments=self.verdicts(), commits=commits, base_merges=found)
         self.assertIn("All reviewers pass", heading(text))
         self.assertNotIn("re-review", text)
+
+    def test_merge_of_another_branch_is_stale(self):
+        commits = [
+            self.commit("a", "fix(x): real", "2026-12-03T07:00:00Z"),
+            self.commit("m", "Merge branch 'feat/y' into fix/x", "2026-12-03T10:00:00Z", parents=2),
+        ]
+        found, _ = self.base_merges(commits, ["README.md"], status="diverged")
+        self.assertEqual(found, set())
 
     def test_merge_changing_pr_file_is_stale(self):
         commits = [

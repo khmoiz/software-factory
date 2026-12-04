@@ -131,7 +131,7 @@ def fetch(repo, pr):
         "comments": gh_list(f"{base}/issues/{pr}/comments"),
         "files": files,
         "commits": commits,
-        "base_merges": base_merge_shas(repo, commits, files),
+        "base_merges": base_merge_shas(repo, commits, files, meta["base"]["ref"]),
         "checks": gh_list(f"{base}/commits/{meta['head']['sha']}/check-runs", key="check_runs"),
         "titles": titles,
     }
@@ -175,13 +175,17 @@ def parse_time(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
 
 
-def base_merge_shas(repo, commits, files):
-    """Shas of 2+ parent merges that change no PR file against their first (PR-side) parent: not code pushes."""
+def base_merge_shas(repo, commits, files, base_ref):
+    """Shas of merges that bring in only the base branch: the merged parent is on the base branch, and the
+    merge changes no PR file against its first (PR-side) parent. These are not code pushes."""
     pr_files = {f["filename"] for f in files}
     found = set()
     for c in commits or []:
         parents = c.get("parents") or []
-        if len(parents) > 1:
+        if len(parents) == 2:
+            on_base = json.loads(gh_api(f"repos/{repo}/compare/{base_ref}...{parents[1]['sha']}"))
+            if on_base.get("status") not in ("behind", "identical"):
+                continue  # merged another branch, not the base: its code needs review
             compared = json.loads(gh_api(f"repos/{repo}/compare/{parents[0]['sha']}...{c['sha']}"))
             # A merge that changes a PR file (conflict fix, hand edit) is a code push.
             if not {f["filename"] for f in compared.get("files", [])} & pr_files:
