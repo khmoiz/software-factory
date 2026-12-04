@@ -5,7 +5,7 @@ import sys
 import tempfile
 import os
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -247,12 +247,60 @@ class TriageTests(unittest.TestCase):
 
 
 class LoadTests(unittest.TestCase):
-    def test_bad_stage_rejected(self):
+    def test_non_string_stage_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "c.toml"
-            path.write_text('[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["*"]\nstage = "always"\n')
-            with self.assertRaisesRegex(rc.HookError, "stage must be"):
+            path.write_text('[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["*"]\nstage = 1\n')
+            with self.assertRaisesRegex(rc.HookError, "stage must be a string"):
                 rc.load_checks(path)
+
+    def test_git_hook_stage_this_runner_lacks_is_skipped_with_one_stderr_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            path.write_text('[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["*"]\nstage = "commit-msg"\n')
+            err = io.StringIO()
+            with redirect_stderr(err):
+                self.assertEqual(rc.load_checks(path), [])
+            self.assertEqual(err.getvalue(), "skip a: stage commit-msg is newer than this runner\n")
+
+    def test_stage_typo_fails_loudly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            path.write_text('[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["*"]\nstage = "pre-psuh"\n')
+            with self.assertRaisesRegex(rc.HookError, "pre-psuh is not a git hook name"):
+                rc.load_checks(path)
+
+    def test_skipped_stage_still_validates_min_level(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            path.write_text(
+                '[[checks]]\nname = "a"\nrun = ["x"]\npaths = ["*"]\nstage = "commit-msg"\nmin_level = "S9"\n'
+            )
+            with self.assertRaisesRegex(rc.HookError, "min_level"):
+                rc.load_checks(path)
+
+    def test_known_and_unknown_stage_runs_known_and_exits_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, ".github").mkdir()
+            Path(tmp, ".github", "local-checks.toml").write_text(
+                '[[checks]]\nname = "known"\nrun = ["true"]\npaths = ["*"]\nstage = "pre-commit"\n\n'
+                '[[checks]]\nname = "future"\nrun = ["true"]\npaths = ["*"]\nstage = "commit-msg"\n'
+            )
+            Path(tmp, "a.txt").write_text("x\n")
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            subprocess.run(["git", "-C", tmp, "add", "a.txt"], check=True)
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = rc.main(["pre-commit"])
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(code, 0)
+            self.assertIn("PASS known", out.getvalue())
+            self.assertNotIn("future", out.getvalue())
+            self.assertEqual(err.getvalue(), "skip future: stage commit-msg is newer than this runner\n")
 
     def test_shell_string_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
