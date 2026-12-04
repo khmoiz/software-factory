@@ -27,6 +27,28 @@ TRIAGE = os.path.join(
 )
 REFRESH_STAGES = ("post-commit", "post-merge", "post-checkout", "post-rewrite")
 STAGES = ("pre-commit", "pre-push", *REFRESH_STAGES)
+# Every client-side hook git knows (githooks(5)). A stage from this list that this runner does not run yet is skipped,
+# so a newer config does not break an older runner. Any other stage name is a typo and fails loudly.
+GIT_HOOKS = (
+    "applypatch-msg",
+    "pre-applypatch",
+    "post-applypatch",
+    "pre-commit",
+    "pre-merge-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "pre-rebase",
+    "post-checkout",
+    "post-merge",
+    "pre-push",
+    "pre-auto-gc",
+    "post-rewrite",
+    "sendemail-validate",
+    "fsmonitor-watchman",
+    "post-index-change",
+    "reference-transaction",
+)
 LEVELS = ("S0", "S1", "S2", "S3", "S4")
 ALL_LEVELS = ("S3", "S4")
 CONTEXT = "local/checks"
@@ -89,9 +111,8 @@ def load_checks(path):
             raise HookError(f"{where}: paths must be a non-empty list of globs")
         if not isinstance(c.get("stage"), str):
             raise HookError(f"{where}: stage must be a string")
-        if c["stage"] not in STAGES:
-            print(f"skip {c['name']}: stage {c['stage']} is newer than this runner", file=sys.stderr)
-            continue
+        if c["stage"] not in GIT_HOOKS:
+            raise HookError(f"{where}: stage {c['stage']} is not a git hook name")
         if "min_level" in c and c["min_level"] not in LEVELS:
             raise HookError(f"{where}: min_level must be one of {', '.join(LEVELS)}")
         if "refs" in c and (
@@ -101,6 +122,8 @@ def load_checks(path):
             or not all(isinstance(r, str) for r in c["refs"])
         ):
             raise HookError(f"{where}: refs needs stage pre-push and a non-empty list of ref globs")
+        if c["stage"] not in STAGES:
+            print(f"skip {c['name']}: stage {c['stage']} is newer than this runner", file=sys.stderr)
     return [c for c in checks if c["stage"] in STAGES]
 
 
