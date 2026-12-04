@@ -1,8 +1,11 @@
 """Tests for agent-review-gate/scripts/pr_report.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
 
+import contextlib
+import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -428,6 +431,33 @@ class RulesTests(unittest.TestCase):
     def test_rules_validator_rejects_bad_area_pattern(self):
         with self.assertRaises(Exception):
             triage.validate_rules(dict(RULES, areas={"Broken": "("}))
+
+
+class SmallDiffViewTests(unittest.TestCase):
+    def test_small_pr_view_lists_only_small_roles(self):
+        fd, rules = tempfile.mkstemp(suffix=".toml")
+        self.addCleanup(os.unlink, rules)
+        with (
+            os.fdopen(fd, "w", encoding="utf-8") as fh,
+            open(os.path.join(FIXTURES, "review-rules.toml"), encoding="utf-8") as src,
+        ):
+            fh.write(src.read() + "\n[small_diff]\n")
+        data = {
+            "meta": meta(),
+            "comments": [],
+            "files": [{"filename": ".github/workflows/ci.yml", "additions": 1, "deletions": 1, "status": "modified"}],
+            "commits": [],
+            "checks": [],
+            "titles": {},
+        }
+        out = io.StringIO()
+        with mock.patch.object(pr_report, "fetch", return_value=data), contextlib.redirect_stdout(out):
+            pr_report.main(["1", "--repo", "khmoiz/loopview", "--rules", rules])
+        body = out.getvalue()
+        self.assertIn("| security |", body)
+        self.assertIn("| alignment |", body)
+        self.assertNotIn("| UI/UX |", body)
+        self.assertNotIn("| software dev |", body)
 
 
 class QuoteLinkTest(unittest.TestCase):
