@@ -37,7 +37,7 @@ Each repo keeps its check list in `.github/local-checks.toml`. Copy `checks.toml
 - **pre-commit**: the checks of stage `pre-commit` whose `paths` match the staged files.
 - **pre-push**: the checks of stage `pre-push` whose `paths` match the files between the pushed remote sha and the pushed local sha. For a new branch (no remote sha), the base is the merge-base with the remote's default branch.
 - **Severity**: if the repo has `.github/review-rules.toml`, pre-push asks the gate's `triage.py --base` for the level. At S3 or S4 the run covers every check of the stage, whatever the paths. Below that, a check with `min_level` also runs when the level is at or above it (for example tests at S1, render tests at S2). If triage fails, the run covers every check. Pre-commit does not run triage, because triage reads a branch diff, not the index. Pre-commit uses paths only.
-- **Refresh (post-commit, post-merge, post-checkout, post-rewrite)**: the hook starts a detached child and returns at once. It never blocks or fails git. Output goes to `.git/refresh.log`. Files: post-commit `HEAD`, post-merge `ORIG_HEAD..HEAD`, post-checkout `<old>..<new>` (branch switch only, flag 1), post-rewrite each `<old> <new>` pair. A job whose tool is not on PATH logs one line and skips. Jobs run from the git dir, and `{repo}` in `run` is the absolute repo root, so a folder's own modules cannot shadow the stdlib. `checks.toml` has the entries: `graphify update {repo} --no-cluster` on commit and rewrite, `graphify update {repo}` on merge and checkout, `base ast ensure {repo}` on merge and checkout, and `log_decisions.py` on commit and merge.
+- **Refresh (post-commit, post-merge, post-checkout, post-rewrite)**: the hook starts a detached child and returns at once. It never blocks or fails git. Output goes to `.git/refresh.log`. Files: post-commit `HEAD`, post-merge `ORIG_HEAD..HEAD`, post-checkout `<old>..<new>` (branch switch only, flag 1), post-rewrite each `<old> <new>` pair. A job whose tool is not on PATH logs one line and skips. Jobs run from the git dir, and `{repo}` in `run` is the absolute repo root, so a folder's own modules cannot shadow the stdlib. `checks.toml` has the entries: `graphify update {repo} --no-cluster` on commit and rewrite, `graphify update {repo}` on merge and checkout, `env BASE_AST_SKIP_REGISTER=1 base sync --ast --incremental --yes --target {repo}` on merge and checkout, and `log_decisions.py` on commit and merge.
 - **Result**: one line per check (`PASS` or `FAIL`, with seconds). The hook exits non-zero when any check fails.
 - **Status**: after a pre-push run, the hook posts commit status `local/checks` on the pushed sha. The description is `<n> passed, <m> failed`. If `gh` is missing or not logged in, the hook prints a line and exits non-zero.
 
@@ -49,7 +49,7 @@ The level sets how much work each event does. Post stages use paths only, so no 
 |---|---|---|
 | post-commit, post-rewrite with code paths | `graphify update {repo} --no-cluster` | re-extract code, no LLM |
 | post-merge, post-checkout with code paths | `graphify update {repo}` | re-extract and re-cluster, no LLM |
-| post-checkout, post-merge | `base ast ensure {repo}` | build the code map on first contact |
+| post-checkout, post-merge | `base sync --ast --incremental` (same command base's own hooks run) | refresh the code map |
 | post-commit, post-merge | `log_decisions.py` | log trailers to base |
 
 Pre-push on a `v*` tag: the `refs` field (a glob on the pushed ref) picks a ref job. `checks.toml` has `graphify label {repo} --missing-only`. It starts detached, logs to `.git/refresh.log`, and never blocks the push or counts in the `local/checks` status. Only a pre-push check can have `refs`.
@@ -76,3 +76,5 @@ The owner's repos are on the free plan. Private repos on the free plan have no b
 
 - Unit tests: `python3 -m unittest discover baseline/hooks/tests`. They mock graphify, base and git. No real tool runs.
 - Writing check: `python3 baseline/hooks/ste-lint.py baseline/hooks/README.md`
+
+base installs its own post-merge and post-checkout hooks (`base-ast-regen`) in `.git/hooks`. `install.py --force` replaces them, and the `base-ast-sync-*` entries run the same command, so nothing is lost.
