@@ -279,6 +279,15 @@ class ClearRuleTests(unittest.TestCase):
         self.assertIn("ten issue.", text)
         self.assertNotIn("one issue.", text)
 
+    def test_file_line_clear_of_a_longer_line_number_keeps_the_shorter(self):
+        # Old code: "src/a.rs:10 fixed in" cleared the blocker on src/a.rs:1 (substring match).
+        c = [
+            comment(1, "Security: CHANGES\nBlocker: src/a.rs:1 one issue."),
+            comment(2, "src/a.rs:10 fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertIn("one issue.", text)
+
     def test_file_line_clear_matches_the_exact_location(self):
         c = [
             comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 ten issue."),
