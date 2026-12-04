@@ -172,11 +172,18 @@ def parse_time(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
 
 
+def is_base_merge(commit):
+    """A 2+ parent `Merge ... into <head>` commit, as `gh pr update-branch` makes: not a code push."""
+    message = (commit.get("commit") or {}).get("message") or ""
+    return len(commit.get("parents") or []) > 1 and re.match(r"Merge .+ into ", message) is not None
+
+
 def last_push(commits):
-    """Committer date of the head commit (the newest push), or None."""
-    if not commits:
+    """Committer date of the newest commit that is not a base-merge, or None."""
+    pushes = [c for c in commits or [] if not is_base_merge(c)]
+    if not pushes:
         return None
-    return parse_time(((commits[-1].get("commit") or {}).get("committer") or {}).get("date"))
+    return parse_time(((pushes[-1].get("commit") or {}).get("committer") or {}).get("date"))
 
 
 # Reviewer comments use the display name from the reviewer brief; rules use the short role key.

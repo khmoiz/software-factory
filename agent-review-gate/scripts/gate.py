@@ -57,6 +57,8 @@ def mark_level_rise(summary, commits, commit_files, rules):
             continue
         before, after = set(), set()
         for c in commits:
+            if pr_report.is_base_merge(c):  # update-branch merges bring base files, not PR changes
+                continue
             when = pr_report.parse_time(((c.get("commit") or {}).get("committer") or {}).get("date"))
             (after if when and when > at else before).update(commit_files.get(c.get("sha"), ()))
         if level_rose(rules, sorted(before), sorted(after)):

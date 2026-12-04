@@ -249,6 +249,18 @@ class LevelRiseTests(unittest.TestCase):
         gate.mark_level_rise(s, self.commits(), {"a": ["src/actions.rs"], "b": ["README.md"]}, RULES)
         self.assertFalse(s["roles"][0]["stale"])
 
+    def test_base_merge_after_pass_does_not_expire_it(self):
+        s = self.summary()
+        merge = {
+            "sha": "m",
+            "parents": [{}, {}],
+            "commit": {"message": "Merge branch 'main' into fix/x", "committer": {"date": "2026-12-03T10:00:00Z"}},
+        }
+        gate.mark_level_rise(
+            s, self.commits() + [merge], {"a": ["README.md"], "b": ["README.md"], "m": ["src/actions.rs"]}, RULES
+        )
+        self.assertFalse(s["roles"][0]["stale"])
+
 
 class RolesOnlyTests(unittest.TestCase):
     def test_roles_only_ignores_failed_check_and_missing_status(self):

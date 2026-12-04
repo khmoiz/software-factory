@@ -163,6 +163,40 @@ class ParsingTests(unittest.TestCase):
         self.assertIn("runs reviewers", heading(text))
 
 
+class BaseMergeTests(unittest.TestCase):
+    def timed(self, cid, body, when):
+        c = comment(cid, body)
+        c["created_at"] = when
+        return c
+
+    def commit(self, sha, message, when, parents=1):
+        return {"sha": sha, "parents": [{}] * parents, "commit": {"message": message, "committer": {"date": when}}}
+
+    def verdicts(self):
+        return [
+            self.timed(1, "Security: CHANGES\nB: a.rs:1 x", "2026-12-03T08:00:00Z"),
+            self.timed(2, "Security: PASS", "2026-12-03T09:00:00Z"),
+        ]
+
+    def test_base_merge_after_pass_keeps_pass(self):
+        commits = [
+            self.commit("a", "fix(x): real", "2026-12-03T07:00:00Z"),
+            self.commit("m", "Merge branch 'main' into fix/x", "2026-12-03T10:00:00Z", parents=2),
+        ]
+        text = run(comments=self.verdicts(), commits=commits)
+        self.assertIn("All reviewers pass", heading(text))
+        self.assertNotIn("re-review", text)
+
+    def test_real_fix_after_pass_is_stale_even_with_base_merge_last(self):
+        commits = [
+            self.commit("f", "fix(x): real", "2026-12-03T10:00:00Z"),
+            self.commit("m", "Merge branch 'main' into fix/x", "2026-12-03T11:00:00Z", parents=2),
+        ]
+        text = run(comments=self.verdicts(), commits=commits)
+        self.assertIn("runs reviewers: Security", heading(text))
+        self.assertIn("⚠️ re-review", text)
+
+
 class RequiredRolesTests(unittest.TestCase):
     def plan(self):
         return triage.build_result(80, "main", ["src/actions.rs"], RULES)
