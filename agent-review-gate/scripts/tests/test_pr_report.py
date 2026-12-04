@@ -449,6 +449,7 @@ class SmallDiffViewTests(unittest.TestCase):
             "commits": [],
             "checks": [],
             "titles": {},
+            "base_merges": set(),
         }
         out = io.StringIO()
         with mock.patch.object(pr_report, "fetch", return_value=data), contextlib.redirect_stdout(out):
