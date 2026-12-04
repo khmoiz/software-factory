@@ -112,12 +112,13 @@ def check_env():
 
 def expand_argv(argv, files):
     """`{factory}` in an arg is the factory checkout root; an arg that is `{files}` becomes the matched files
-    that still exist (a deleted file would make the tool fail). No shell is involved."""
+    that still exist (a deleted file would make the tool fail). A name that starts with "-" gets "./",
+    so no tool reads it as an option. No shell is involved."""
     factory = os.path.abspath(os.path.join(os.path.dirname(SELF), "..", ".."))
     out = []
     for arg in argv:
         if arg == "{files}":
-            out.extend(f for f in files if os.path.isfile(f))
+            out.extend(("./" + f if f.startswith("-") else f) for f in files if os.path.isfile(f))
         else:
             out.append(arg.replace("{factory}", factory))
     return out

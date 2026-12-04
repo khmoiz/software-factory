@@ -1,5 +1,5 @@
 # Example: ASD-STE100 lint for staged Markdown. Copy into .github/local-checks.toml (or merge the [[checks]] block).
-# {factory} is the pinned factory checkout; {files} is the staged *.md files. Blockquoted text is skipped by the linter.
+# {factory} is the pinned factory checkout; {files} is the staged *.md files. The linter skips blockquotes, fenced code, and text between <!-- ste:off --> and <!-- ste:on -->.
 # Hard findings fail the commit; advisory findings (passive voice, compound tenses) never do.
 
 [[checks]]

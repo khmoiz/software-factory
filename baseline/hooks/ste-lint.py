@@ -123,6 +123,8 @@ TABLE_SEPARATOR_CELL = re.compile(r"^:?-+:?$")
 # Headings, thematic breaks, front-matter delimiters, and HTML lines stand alone.
 STANDALONE_LINE = re.compile(r"^ {0,3}(?:#|<|(?:[-*_=] *){3,}$)")
 BLOCKQUOTE_PREFIX = re.compile(r"^ {0,3}(?:> ?)+")
+# Copied or scraped text between these markers is not linted; line numbers stay true.
+STE_MARKER = re.compile(r"<!--\s*ste:(on|off)\s*-->")
 # A GitHub alert marker, alone on the first line of a quote: "> [!NOTE]".
 GITHUB_ALERT = re.compile(r"\[!(?:note|tip|important|warning|caution)\]", re.I)
 # MkDocs admonition title lines. Four spaces allow a title inside a list item.
@@ -1440,6 +1442,7 @@ def lint(text, filename="<stdin>"):
     block = []
     in_quote = False
     after_boundary = True
+    ste_off = False  # inside an <!-- ste:off --> region
 
     # the end index and backtick run index of the paragraph that holds the current line
     span_end, span_runs = -1, {}
@@ -1594,6 +1597,13 @@ def lint(text, filename="<stdin>"):
         is_table = (lineno - 1) in table_cells
         quote = BLOCKQUOTE_PREFIX.match(raw_line)
         is_quote = bool(quote)
+        # Blockquotes (quoted or copied text) and ste:off regions are not linted. The
+        # markers themselves are skipped too; the state still follows every line.
+        was_off = ste_off
+        marker = STE_MARKER.search(raw_line)
+        if marker:
+            ste_off = marker.group(1) == "off"
+        skip_line = is_quote or was_off or ste_off
         # judge block boundaries on the text inside any blockquote prefix
         content = raw_line[quote.end():] if quote else raw_line
         # a GitHub alert marker is a label that stands alone, as a heading does.
@@ -1613,7 +1623,7 @@ def lint(text, filename="<stdin>"):
             flush()
         in_quote = is_quote
         after_boundary = not raw_line.strip()
-        for segment, source_column in segments:
+        for segment, source_column in ([] if skip_line else segments):
             if in_html:
                 # an HTML block has no Markdown links; backtick pairs stay blanked
                 line = _mask_non_prose(_mask_inline_code(segment))
@@ -1763,10 +1773,10 @@ def selftest():
                  "It may\nhave failed.", "- It may\n  have run.", "> - It may\n>   have run."):
         findings, _ = lint(text)
         assert not any(f["rule"] == "present-perfect" for f in findings), (text, findings)
-    for text in ("> It may\n>\n> have failed.", "> It may\n>> have failed."):
+    for text, want in (("It may\n\nhave failed.", [3]), ("It may\nhave failed.", []), ("> It may\n>\n> have failed.", [])):
         findings, _ = lint(text)
         perfect_lines = [f["line"] for f in findings if f["rule"] == "present-perfect"]
-        assert perfect_lines == [text.count("\n") + 1], (text, findings)
+        assert perfect_lines == want, (text, findings)
     # an adverb without a modal is not a hedge
     findings, _ = lint("The task already has run. They probably have finished.")
     assert sum(f["rule"] == "present-perfect" for f in findings) == 2, findings
@@ -1988,8 +1998,8 @@ def selftest():
     # a tab is indent up to the next tab stop of 4, from its real column, also after ">"
     for text, line in (("\t```\n\tx = 1\n\t```\n\nProse; here.", 5),
                        ("```\nx\n\t```\ny; z\n```\n\nProse; here.", 7),
-                       ("> ```\n> x\n>\t```\n> Use a; b.", 4),
-                       ("> ```\n> x\n>  \t```\n> Use a; b.", 4),
+                       ("> ```\n> x\n>\t```\nUse a; b.", 4),
+                       ("> ```\n> x\n>  \t```\nUse a; b.", 4),
                        (">\t> ```\n>\t> x; y\n>\t> ```\n\nProse; here.", 5),
                        ("- Item\n  ```\n\t```\n\nProse; here.", 5)):
         findings, _ = lint(text)
@@ -1999,55 +2009,55 @@ def selftest():
     assert findings == [], findings
     # a ">" line in an HTML block is text, not a quoted fence. A blank line ends a
     # block that starts with a tag, and a quoted fence after it is a fence.
-    for text, lines in (("<div>\n> ```\n> Prose; here.\n> ```\n</div>", [3]),
-                        ("<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [3]),
-                        ("<!--\n> ```\n> Prose; here.\n> ```\n-->", [3]),
-                        ("<div>\n\n> ```\n> x; y\n> ```\n\nProse; here.", [7]),
-                        ("<details>\n\n> ```\n> a; b\n> ```\n\n</details>\n\nProse; here.", [9]),
-                        ("<pre>\n> ```\n> Prose; here.\n> ```\n</pre>", [3]),
-                        ("<?php\n> ```\n> Prose; here.\n> ```\n?>", [3]),
-                        ("<![CDATA[\n> ```\n> Prose; here.\n> ```\n]]>", [3]),
+    for text, lines in (("<div>\n```\nProse; here.\n```\n</div>", [3]),
+                        ("<custom>\n```\nProse; here.\n```\n</custom>", [3]),
+                        ("<!--\n```\nProse; here.\n```\n-->", [3]),
+                        ("<div>\n\n```\nx; y\n```\n\nProse; here.", [7]),
+                        ("<details>\n\n```\na; b\n```\n\n</details>\n\nProse; here.", [9]),
+                        ("<pre>\n```\nProse; here.\n```\n</pre>", [3]),
+                        ("<?php\n```\nProse; here.\n```\n?>", [3]),
+                        ("<![CDATA[\n```\nProse; here.\n```\n]]>", [3]),
                         # inline HTML is no HTML block: the quoted fence after it is a fence
-                        ("<span>Label</span>\n> ```\n> a; b\n> ```", []),
-                        ("<kbd>Enter</kbd> starts the job.\n> ```\n> a; b\n> ```", []),
-                        ("Text.\n<custom>\n> ```\n> a; b\n> ```", []),
+                        ("<span>Label</span>\n```\na; b\n```", []),
+                        ("<kbd>Enter</kbd> starts the job.\n```\na; b\n```", []),
+                        ("Text.\n<custom>\n```\na; b\n```", []),
                         # a type 7 tag after a heading or a fence starts a block
-                        ("# Title\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [4]),
-                        ("```\nx\n```\n<img src=\"a.png\">\n> ```\n> Prose; here.\n> ```", [6]),
-                        # attribute values may hold "<" and ">", an invalid attribute is no tag
-                        ('<span title="a > b">\n> ```\n> Prose; here.\n> ```', [3]),
-                        ("<custom a=>\n> ```\n> a; b\n> ```", []),
+                        ("# Title\n<custom>\n```\nProse; here.\n```\n</custom>", [4]),
+                        ("```\nx\n```\n<img src=\"a.png\">\n```\nProse; here.\n```", [6]),
+                        # attribute values may hold "<" and "", an invalid attribute is no tag
+                        ('<span title="a > b">\n```\nProse; here.\n```', [3]),
+                        ("<custom a=>\n```\na; b\n```", []),
                         # a setext underline, an empty quote line and a thematic break of one
                         # character end a paragraph, so a type 7 tag after them starts a block
-                        ("Title\n=====\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
-                        ("> Quote.\n>\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
-                        ("-*-\n<custom>\n> ```\n> a; b\n> ```", []),
-                        ("Title\n-\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
-                        ("> Quote.\n> >\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
+                        ("Title\n=====\n<custom>\n```\nProse; here.\n```\n</custom>", [5]),
+                        ("Quote.\n\n<custom>\n```\nProse; here.\n```\n</custom>", [5]),
+                        ("-*-\n<custom>\n```\na; b\n```", []),
+                        ("Title\n-\n<custom>\n```\nProse; here.\n```\n</custom>", [5]),
+                        ("Quote.\n\n<custom>\n```\nProse; here.\n```\n</custom>", [5]),
                         # an underline with no paragraph, or as a lazy line, is text
-                        ("Intro.\n\n==\n<custom>\n> ```\n> a; b\n> ```", []),
-                        ("> Title\n===\n<custom>\n> ```\n> a; b\n> ```", []),
-                        ("> > Title\n> lazy\n> ===\n<custom>\n> ```\n> a; b\n> ```", []),
+                        ("Intro.\n\n==\n<custom>\n```\na; b\n```", []),
+                        ("Title\n===\n<custom>\n```\na; b\n```", [5]),
+                        ("> Title\nlazy\n===\n<custom>\n```\na; b\n```", []),
                         # a quoted heading or thematic break is no paragraph line
-                        ("> # Note\n> ===\n<custom>\n> ```\n> a; b\n> ```", []),
-                        ("> Note\n> ***\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
+                        ("# Note\n===\n<custom>\n```\na; b\n```", []),
+                        ("Note\n***\n<custom>\n```\nProse; here.\n```\n</custom>", [5]),
                         # the line that ends a quoted fence can start an HTML block
-                        ("> ```\n> x\n<custom>\n> ```\n> Prose; here.", [5]),
+                        ("```\nx\n<custom>\n```\nProse; here.", [5]),
                         # a type 1 name is no type 7 tag
-                        ("<pre/>\n> ```\n> a; b\n> ```", []),
-                        ("</pre>\n> ```\n> a; b\n> ```", []),
-                        ("<pre-x>\n> ```\n> Prose; here.\n> ```", [3]),
-                        # no fence opens in an HTML block, also without ">"
+                        ("<pre/>\n```\na; b\n```", []),
+                        ("</pre>\n```\na; b\n```", []),
+                        ("<pre-x>\n```\nProse; here.\n```", [3]),
+                        # no fence opens in an HTML block, also without ""
                         ("<pre>\n```\nsample\n</pre>\n\nThe paragraph is here; it must be checked.", [6]),
                         ("<div>\n```\n\nProse; here.", [4]),
-                        ("<DIV class=x>text\n> ```\n> Prose; here.\n> ```", [3])):
+                        ("<DIV class=x>text\n```\nProse; here.\n```", [3])):
         findings, _ = lint(text)
         assert [f["line"] for f in findings if f["rule"] == "semicolon"] == lines, (text, findings)
     # a fence at column 0 ends a list item
     findings, _ = lint("- Do this and\n```\nx\n```\n  done")
     assert [(f["rule"], f["line"]) for f in findings] == [("dangling-conjunction", 1)], findings
     # a quoted fence also ends on a line with fewer quote levels that is not blank
-    for text, line in (("> ```\n> x\nProse; here.", 3), ("> > ```\n> x; y", 2)):
+    for text, line in (("> ```\n> x\nProse; here.", 3), ("> > ```\nProse; here.", 2)):
         findings, _ = lint(text)
         assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", line)], (text, findings)
     # a closing fence up to three columns deeper than the opening fence closes it
@@ -2058,7 +2068,7 @@ def selftest():
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 5)], findings
     # an alert marker after a fence in the same quote is text, as GitHub shows it
     body = " ".join(["word"] * 25) + "."
-    findings, _ = lint(f"> ```\n> x\n> ```\n> [!NOTE]\n> {body}")
+    findings, _ = lint(f"```\nx\n```\n[!NOTE]\n{body}")
     assert [f["rule"] for f in findings] == ["long-sentence"], findings
     # a quoted fence after a list item does not join the item
     findings, _ = lint("- Do this and\n\n> ```\n> code\n> ```\n  done")
@@ -2340,10 +2350,10 @@ def selftest():
     assert semicolon_lines("- Press the ` key; it opens.\n- Run `x` now.\n") == [1]
     assert semicolon_lines("Press the ` key; it opens.\n# Run `x` now\n") == [1]
     assert semicolon_lines("Type ` to start; then stop.\n```\ncode\n```\nThe ` mark ends it.\n") == [1]
-    assert semicolon_lines("> A ` mark; here.\n>\n> And ` there; too.\n") == [1, 3]
+    assert semicolon_lines("A ` mark; here.\n\nAnd ` there; too.\n") == [1, 3]
     assert semicolon_lines("# Title ` x\nText; with ` more\n") == [2]
     assert semicolon_lines("A ` mark; here.\n---\nAnd ` there; too.") == [1, 3]
-    assert semicolon_lines("> A ` mark; here.\n> > And ` there; too.") == [1, 2]
+    assert semicolon_lines("> A ` mark; here.\n> > And ` there; too.") == []
     # a span still wraps inside a list item and a quote, also with a double run
     assert semicolon_lines("Run `a;\nb` now.\n") == []
     assert semicolon_lines("- Run `a;\n  b` now.\n") == []
@@ -2352,11 +2362,11 @@ def selftest():
     # a line ends a span only where it ends the paragraph: "#" with no space is text,
     # a lazy line with fewer ">" continues the quote, "2." cannot start a list in a
     # paragraph, and inline HTML is text
-    for text in ("A `foo;\n#bar`; done.", "> Run `code;\ncontinued` text; here.",
+    for text in ("A `foo;\n#bar`; done.", "Run `code;\ncontinued` text; here.",
                  "Run `code;\n2. continued` text; here.",
                  "Run `code;\n#hashtag continued` text; here.",
                  "Run `code;\n<span>continued` text; here.",
-                 "> > Run `code;\n> lazy\n> > continued` text; here."):
+                 "Run `code;\nlazy\ncontinued` text; here."):
         assert semicolon_lines(text) == [text.count("\n") + 1], text
     # a next item of the open list, a setext underline, and an HTML block end the span
     assert semicolon_lines("1. Run `a;\n2. b` now; x") == [1, 2]
@@ -2373,12 +2383,12 @@ def selftest():
     assert semicolon_lines("- Item; here.\n* * *\n    x = 1; y = 2") == [1]
     assert semicolon_lines("Run `a;\n    ```\nb` x;") == []
     assert semicolon_lines("Run `a;\n    - b` x;") == [2]
-    assert semicolon_lines("> Run `a;\n>\t- b` x;") == [1, 2]
-    # any list item after a quote ends the quote: it is no lazy line
-    assert semicolon_lines("> Press the ` key; it opens.\n2. Run `x` now; then stop.") == [1, 2]
-    assert semicolon_lines("> Run `a;\n*\nb` x;") == [1, 3]
+    assert semicolon_lines("Run `a;\n\t- b` x;") == [2]
+    # a span ends at the next backtick, even across a list item line
+    assert semicolon_lines("Press the ` key; it opens.\n2. Run `x` now; then stop.") == [2]
+    assert semicolon_lines("Run `a;\n*\nb` x;") == [3]
     assert semicolon_lines("> Quote text.\n- Press the ` key; it opens.\n> Run `x` now.") == [2]
-    assert semicolon_lines("> > t w1; `\n> - q w2; `\n> > t w3; `") == [1, 2, 3]
+    assert semicolon_lines("> > t w1; `\n> - q w2; `\n> > t w3; `") == []
     # each paragraph gets its own run index; a span in a quote uses the quote depth
     assert semicolon_lines("Run `a;\nb` x\n\nRun `c;\nd` y") == []
     assert semicolon_lines("> Run `a\n> b; c` now") == []
@@ -2492,7 +2502,7 @@ def selftest():
     for opening, closing in (("<details>", "</details>"),
                              ('<DIV class="note">', "</DIV>"),
                              ("<section><details>", "</details></section>")):
-        findings, _ = lint(f"{opening}\n\n> [!NOTE]\n> {body}\n\n{closing}")
+        findings, _ = lint(f"{opening}\n\n[!NOTE]\n{body}\n\n{closing}")
         long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
         assert [f["match"] for f in long_sentences] == ["26 words"], (opening, findings)
         findings, _ = lint(f"{opening}\n{closing}\n\n> [!NOTE]\n> {body}")
@@ -2502,7 +2512,7 @@ def selftest():
     # An inner close or a fenced closing tag must not close the outer container.
     for content in ("<details>\n<div>\n</div>",
                     "<details>\n\n~~~\n</details>\n~~~"):
-        findings, _ = lint(f"{content}\n\n> [!NOTE]\n> {body}\n\n</details>")
+        findings, _ = lint(f"{content}\n\n[!NOTE]\n{body}\n\n</details>")
         long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
         assert [f["match"] for f in long_sentences] == ["26 words"], (content, findings)
     # Directly after <details>, ~~~ is HTML text, not a fence. So the </details> line after
@@ -2517,10 +2527,10 @@ def selftest():
         assert not any(f["rule"] == "long-sentence" for f in findings), (content, findings)
     # GitHub shows these markers as text, so they stay words. GitHub shows the
     # last two as alerts, but no blank line or fence proves that a quote starts.
-    for text in (f"> [!FOO]\n> {body}", f"> [!NOTE] {body}", f"> Intro.\n> [!NOTE]\n> {body}",
-                 f"> > [!NOTE]\n> > {body}", f"> Intro.\ncontinuation.\n> [!NOTE]\n> {body}",
-                 f"- Item.\n\n  > [!NOTE]\n  > {body}",
-                 f"Text.\n> [!NOTE]\n> {body}", f"   > [!NOTE]\n   > {body}"):
+    for text in (f"[!FOO]\n{body}", f"[!NOTE] {body}", f"Intro.\n[!NOTE]\n{body}",
+                 f"[!NOTE]\n{body}", f"Intro.\ncontinuation.\n[!NOTE]\n{body}",
+                 f"- Item.\n\n  [!NOTE]\n  {body}",
+                 f"Text.\n[!NOTE]\n{body}", f"   [!NOTE]\n   {body}"):
         findings, _ = lint(text)
         long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
         assert [f["match"] for f in long_sentences] == ["26 words"], (text, long_sentences)
@@ -2604,18 +2614,27 @@ def selftest():
             raise AssertionError(bad)
     assert _rule_list("passive-voice,present-perfect") == {"passive-voice", "present-perfect"}
     # an HTML block in a block quote holds text, and it ends with its quote
-    findings, _ = lint("> <div>\n> ```\n> This is prose; keep it.\n> ```\n> </div>")
+    findings, _ = lint("<div>\n```\nThis is prose; keep it.\n```\n</div>")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 3)], findings
-    findings, _ = lint("> <div>\n\n```\nx; y\n```\n\nProse; here.")
+    findings, _ = lint("<div>\n\n```\nx; y\n```\n\nProse; here.")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 7)], findings
-    # a ">" line in an open HTML block is its text, not a quote end
+    # quoted lines in an open HTML block are not linted either
     findings, _ = lint("<div>\n> Note.\n>\n> ```\n> a; b\n> ```\n</div>")
-    assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 5)], findings
+    assert findings == [], findings
     findings, _ = lint("<div>\n>\n```\nText; here.\n```")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 4)], findings
     # a quote after a paragraph starts a block quote, so a type 7 tag in it starts a block
-    findings, _ = lint("Paragraph.\n> <widget>\n> ```\n> Text; here.\n> ```")
-    assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 4)], findings
+    findings, _ = lint("Paragraph.\n<widget>\n```\nText; here.\n```\nAfter; here.")
+    assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 6)], findings
+    # a blockquote is copied text: its findings are not reported, and the lines around it keep their numbers
+    findings, _ = lint("> The tool is set up; it runs.\n\nBad; here.")
+    assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 3)], findings
+    # a fenced block is code, so its semicolons are not linted
+    findings, _ = lint("Intro.\n\n```\nx = 1; y = 2\n```\n\nBad; here.")
+    assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 7)], findings
+    # an ste:off region is not linted; its markers are not text, and lines after it keep their numbers
+    findings, _ = lint("A; one.\n<!-- ste:off -->\nCopied; text.\n<!-- ste:on -->\nB; two.")
+    assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 1), ("semicolon", 5)], findings
     print("selftest OK")
 
 

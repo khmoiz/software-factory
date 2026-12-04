@@ -8,7 +8,7 @@ Git hooks that run a repo's checks on the owner's machine. The same checks run i
 - `install.py`: writes the `pre-commit` and `pre-push` hooks into the git common dir.
 - `checks.toml`: example check list for a Rust repo.
 - `checks-ste.toml`: example check for staged Markdown, using `ste-lint.py` (ASD-STE100 structural rules. MIT, from the `asd-ste100` skill by Dustin Yuchen Teng). Stdlib only.
-- `ste-lint.py`: the linter. `--selftest` runs its built-in checks. Hard findings exit 1.
+- `ste-lint.py`: the linter. `--selftest` runs its built-in checks. Hard findings exit 1. It skips blockquotes, fenced code, and text between `<!-- ste:off -->` and `<!-- ste:on -->` (copied or scraped text).
 - `tests/`: unit tests. No network.
 
 ## Install
