@@ -28,7 +28,7 @@ DATA_FLAGS = [
     ("git", ({"commit"},), {"-m", "--message"}),
     ("git", ({"tag"},), {"-m"}),
     ("base", ({"decision"}, {"log"}), {"--decision", "--rationale", "--recall"}),
-    ("base", ({"task"}, {"add", "update"}), {"-n", "--name"}),
+    ("base", ({"task"}, {"add", "update"}), {"-n", "--name", "--description", "--notes"}),
 ]
 PRINTERS = {"echo", "printf"}
 SEP_CHARS = set(";&|")
@@ -36,7 +36,8 @@ MAX_DEPTH = 3
 
 
 def _name(tok):
-    return tok.lstrip("$({`").rstrip(")}`").rsplit("/", 1)[-1]
+    # <( and >( are process substitution: the shell runs the text inside
+    return tok.lstrip("<>$({`").rstrip(")}`").rsplit("/", 1)[-1]
 
 
 def _recursive_flag(args):
@@ -129,11 +130,12 @@ def _data_indexes(segment):
     return out
 
 
-def _quoted_args(segment, depth):
+def _quoted_args(segment, depth, piped=False):
     # a token with whitespace was quoted: check it as a command, unless it is allowlisted data or echo text;
     # data holding $( or a backtick is expanded by the shell, so it is checked as a command too
+    # echo text is data only on a line with no pipe: `echo "..." | sh` runs it
     # shortcut: the lexer drops the quote type, so single-quoted '$(...)' data is over-blocked; upgrade if it bites
-    printer = _name(segment[0]) in PRINTERS
+    printer = _name(segment[0]) in PRINTERS and not piped
     data = _data_indexes(segment)
     for j, tok in enumerate(segment[1:], start=1):
         text = tok.split("=", 1)[-1].lstrip("!")  # key="cmd" and git alias "!cmd" forms
@@ -145,14 +147,17 @@ def _quoted_args(segment, depth):
     return False
 
 
-def _check_segment(segment, depth):
+def _check_segment(segment, depth, piped=False):
     if not segment:
         return False
     # shortcut: any $ or backtick command word followed by a recursive flag is blocked, even if it is not rm
     if segment[0][:1] in ("$", "`") and _recursive_flag(segment[1:]):
         return True
     return (
-        _recursive_rm(segment) or _find_delete_dirs(segment) or _nested(segment, depth) or _quoted_args(segment, depth)
+        _recursive_rm(segment)
+        or _find_delete_dirs(segment)
+        or _nested(segment, depth)
+        or _quoted_args(segment, depth, piped)
     )
 
 
@@ -171,10 +176,11 @@ def recursive_delete(command, depth=0):
         except ValueError:
             tokens = line.split()
         # split on command separators so each command is checked on its own
+        piped = any(tok and set(tok) <= SEP_CHARS and "|" in tok for tok in tokens)
         segment = []
         for tok in tokens + [";"]:
             if tok and set(tok) <= SEP_CHARS:
-                if _check_segment(segment, depth):
+                if _check_segment(segment, depth, piped):
                     return True
                 segment = []
             else:
@@ -243,6 +249,11 @@ BLOCKED = [
     "rm $(echo -rf) d",
     "rm `echo -rf` d",
     'rm "$f" d',  # over-block by design: a quoted variable may hold a flag
+    'echo "rm -rf x" | sh',  # #51 round 2: echo text piped into a shell runs
+    "printf 'rm -rf x' | bash",
+    "cat <(rm -rf x)",  # process substitution runs its text
+    "gh issue comment 1 --body-file <(rm -rf x)",
+    "diff >(rm -rf x) y",
 ]
 BLOCKED_TERMINAL = [
     "python3 -c \"import shutil; shutil.rmtree('x')\"",
@@ -267,6 +278,9 @@ ALLOWED = [
     "env -S 'echo hi'",
     "env FOO=1 ls",
     "echo rmtree",  # the code-word match runs only on code (#50 review)
+    'base task update x --description "drop rm -rf x"',  # #51 round 2: base task text is data
+    'base task add -n "no rm -rf" --notes "use trash, not rm -rf"',
+    'echo "rm -rf build" > notes.txt',  # no pipe: echo text stays data
 ]
 BLOCKED_CODE = [
     "import shutil; shutil.rmtree('x')",
