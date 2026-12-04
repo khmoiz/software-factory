@@ -59,7 +59,7 @@ python3 agent-review-gate/scripts/pr_report.py <pr> --repo OWNER/NAME --rules .g
 
 `agent-review-gate/scripts/no_recursive_delete.py` is a seatbelt against common recursive deletes by agents. It is not a sandbox.
 
-- Known gaps: a `;` inside quotes can split a command in the wrong place; commands built from variables or computed strings can be missed, and such commands may also over-block; code in other languages (perl, node, ruby) is not checked.
+- Known gaps: a `;` inside quotes can split a command in the wrong place; commands built from variables or computed strings can be missed, and such commands may also over-block (any `rm` argument containing `$` or a backtick is blocked, so `rm "$f"` is blocked too: its value may be a flag); code in other languages (perl, node, ruby) is not checked.
 - Any new bypass goes to a new issue, with the exact command that passed.
 
 ## Local use

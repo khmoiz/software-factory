@@ -38,8 +38,21 @@ def _recursive_flag(args):
     return False
 
 
+def _var_arg(args):
+    # shortcut: any $ or backtick argument to rm is blocked, quoted or not, since its value may be a flag; over-blocks rm "$f"; upgrade when rm can be checked at runtime
+    for arg in args:
+        if arg == "--":
+            return False
+        if "$" in arg or "`" in arg:
+            return True
+    return False
+
+
 def _recursive_rm(tokens):
-    return any(_name(t) == "rm" and _recursive_flag(tokens[i + 1 :]) for i, t in enumerate(tokens))
+    return any(
+        _name(t) == "rm" and (_recursive_flag(tokens[i + 1 :]) or _var_arg(tokens[i + 1 :]))
+        for i, t in enumerate(tokens)
+    )
 
 
 def _strings(text):
@@ -64,6 +77,19 @@ def _nested(segment, depth):
                     if recursive_delete(segment[j + 1], depth + 1):
                         return True
                     break
+        elif name == "env":
+            # env -S / --split-string runs its string as a command: check it too
+            for j, arg in enumerate(segment[i + 1 :], start=i + 1):
+                if arg in ("-S", "--split-string") and j + 1 < len(segment):
+                    split = segment[j + 1]
+                elif arg.startswith("--split-string="):
+                    split = arg.split("=", 1)[1]
+                elif arg.startswith("-S") and not arg.startswith("--"):
+                    split = arg[2:]
+                else:
+                    continue
+                if recursive_delete(split, depth + 1):
+                    return True
         elif name == "eval" and recursive_delete(" ".join(segment[i + 1 :]), depth + 1):
             return True
     return False
@@ -150,6 +176,15 @@ BLOCKED = [
     "find build -delete",
     "find . -delete",
     "find . -type d -name cache -delete",
+    'env -S "rm -rf x"',
+    "env -S'rm -rf x'",
+    "env --split-string='rm -rf x'",
+    "env --split-string 'rm -rf x'",
+    "env -i -S 'sh -c \"rm -R x\"'",
+    "X=-rf; rm $X d",
+    "rm $(echo -rf) d",
+    "rm `echo -rf` d",
+    'rm "$f" d',  # over-block by design: a quoted variable may hold a flag
     "echo rmtree",  # over-block by design: a bare rmtree word in a terminal command is blocked
 ]
 BLOCKED_TERMINAL = [
@@ -171,6 +206,9 @@ ALLOWED = [
     "cat rmlist.txt",
     "sh -c 'echo hi'",
     "echo $HOME -r",
+    "rm -- $f",
+    "env -S 'echo hi'",
+    "env FOO=1 ls",
 ]
 BLOCKED_CODE = [
     "import shutil; shutil.rmtree('x')",
