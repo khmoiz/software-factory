@@ -217,6 +217,88 @@ class ParsingTests(unittest.TestCase):
         self.assertIn("runs reviewers", heading(text))
 
 
+class ClearRuleTests(unittest.TestCase):
+    """Clear rules: a fix line clears only blockers of CHANGES verdicts posted before it."""
+
+    def test_named_role_fix_clears_only_that_roles_blocker(self):
+        c = [
+            comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 sec issue."),
+            comment(2, "UI/UX: CHANGES\nBlocker: src/b.rs:2 ui issue."),
+            comment(3, "Security blocker 1 fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertNotIn("sec issue.", text)
+        self.assertIn("ui issue.", text)
+        self.assertIn("**Worker** fixes 1 blocker below, then UI/UX looks again.", heading(text))
+
+    def test_unnamed_numbered_fix_clears_newest_changes_verdict_only(self):
+        c = [
+            comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 sec issue."),
+            comment(2, "UI/UX: CHANGES\nBlocker: src/b.rs:2 ui issue."),
+            comment(3, "Blocker 1 fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertIn("sec issue.", text)
+        self.assertNotIn("ui issue.", text)
+
+    def test_numbered_fix_targets_newest_changes_verdict_before_it(self):
+        # Line 3 targets UI/UX blocker 1 (newest CHANGES before it). Line 4 names Security.
+        c = [
+            comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 sec issue."),
+            comment(2, "UI/UX: CHANGES\nBlocker: src/b.rs:2 ui issue."),
+            comment(3, "Blocker 1 fixed in abc1234"),
+            comment(4, "Security blocker 1 fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertNotIn("sec issue.", text)
+        self.assertNotIn("ui issue.", text)
+
+    def test_fix_line_posted_before_the_verdict_clears_nothing(self):
+        c = [
+            comment(1, "Blocker 1 fixed in abc1234"),
+            comment(2, "Security: CHANGES\nBlocker: src/a.rs:10 sec issue."),
+        ]
+        text = run(comments=c)
+        self.assertIn("sec issue.", text)
+        self.assertIn("**Worker** fixes 1 blocker below", heading(text))
+
+    def test_named_fix_for_another_role_does_not_clear(self):
+        c = [
+            comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 sec issue."),
+            comment(2, "UI/UX blocker 1 fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertIn("sec issue.", text)
+
+    def test_file_line_clear_matches_whole_token_only(self):
+        c = [
+            comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 ten issue.\nBlocker: src/a.rs:1 one issue."),
+            comment(2, "src/a.rs:1 fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertIn("ten issue.", text)
+        self.assertNotIn("one issue.", text)
+
+    def test_file_line_clear_matches_the_exact_location(self):
+        c = [
+            comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 ten issue."),
+            comment(2, "src/a.rs:10 fixed in abc1234"),
+        ]
+        text = run(comments=c)
+        self.assertNotIn("ten issue.", text)
+
+    def test_lowercase_or_mixed_case_labels_are_prose(self):
+        c = [
+            comment(
+                1, "Security: CHANGES\nblocker: src/x.rs:1 prose.\nb: src/y.rs:2 prose.\nBlocker: src/a.rs:10 real."
+            ),
+        ]
+        text = run(comments=c)
+        self.assertIn("**Worker** fixes 1 blocker below", heading(text))
+        self.assertIn("real.", text)
+        self.assertNotIn("prose.", text)
+
+
 class BaseMergeTests(unittest.TestCase):
     PR_FILES = [{"filename": "src/a.rs"}]
 
