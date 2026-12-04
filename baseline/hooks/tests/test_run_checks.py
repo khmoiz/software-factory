@@ -387,3 +387,14 @@ class SteSkipTests(unittest.TestCase):
         text = "A; one.\n<!-- ste:off -->\nCopied; text.\n<!-- ste:on -->\nB; two.\n"
         self.assertEqual(self.violation_lines(text), [1, 5])
         self.assertEqual(self.violation_lines("<!-- ste:off -->\nCopied; text.\n<!-- ste:on -->\n"), [])
+
+    def test_unclosed_ste_off_is_a_finding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "doc.md")
+            Path(path).write_text("Intro.\n  <!-- ste:off -->\nCopied; text.\n", encoding="utf-8")
+            proc = subprocess.run([sys.executable, str(STE_LINT), path, "--json"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        found = [
+            (v["line"], v["col"]) for v in json.loads(proc.stdout)["violations"] if v["rule"] == "unclosed-ste-off"
+        ]
+        self.assertEqual(found, [(2, 3)])
