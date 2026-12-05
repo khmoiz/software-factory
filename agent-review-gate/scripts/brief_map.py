@@ -43,13 +43,27 @@ def graphify_locations(lines):
     return out
 
 
-def base_callers(lines):
-    """`    path → caller()` lines under `called_by:` -> `path caller() calls it`."""
+def base_callers(lines, repo):
+    """`    path → caller()` lines under `called_by:` -> `path:line caller() calls it`.
+
+    base gives no line number, so take the line where the caller is defined in that file.
+    A caller whose definition cannot be found is dropped: every map entry is file:line (#63).
+    """
     out = []
     for ln in lines:
         m = re.match(r"\s+(\S+)\s+→\s+(\S+)", ln)
-        if m:
-            out.append(f"{m.group(1)} {m.group(2)} calls it")
+        if not m:
+            continue
+        path, caller = m.group(1), m.group(2)
+        fname = caller.lstrip(".").removesuffix("()")
+        want = re.compile(rf"\b(fn|def)\s+{re.escape(fname)}\b")
+        try:
+            with open(os.path.join(repo, path), errors="replace") as f:
+                line = next((i for i, text in enumerate(f, 1) if want.search(text)), None)
+        except OSError:
+            line = None
+        if line:
+            out.append(f"{path}:{line} {caller} calls it")
     return out
 
 
@@ -83,27 +97,36 @@ def main() -> None:
     d = os.path.expanduser(a.repo_dir)
     if not a.sym and not a.topic:
         p.error("give at least one --sym or --topic")
-    locs, seen, hits = [], set(), 0
+    locs, seen, hits, dropped = [], set(), 0, 0
+    # Each symbol gets its own share of the cap, so one busy name cannot crowd out the rest.
+    share = max(3, MAX_LOCATIONS // max(1, len(a.sym)))
     for s in a.sym:
         name = s.split("::")[-1].removesuffix("()")
         g = graphify_locations(run(["graphify", "query", s, "--budget", a.budget], d))
-        c = base_callers(run(["base", "ast", "query", "--calls", name], d))
+        c = base_callers(run(["base", "ast", "query", "--calls", name], d), d)
         greps = run(["grep", "-rn", "--include=*.rs", "--include=*.py", f"{name}(", "src", "tests", "scripts"], d)
-        gr = grep_sites(greps, name)
+        # Standard-library calls with the same name (`fs::read_dir(`) are not this symbol.
+        gr = grep_sites([ln for ln in greps if f"fs::{name}(" not in ln and f"os.{name}(" not in ln], name)
         if g or c or gr:
             hits += 1
         # Definitions first, then callers base found, then call sites only grep found.
+        taken = 0
         for loc in g[:3] + c + gr:
-            if loc not in seen:
-                seen.add(loc)
+            if loc in seen:
+                continue
+            seen.add(loc)
+            if taken < share:
                 locs.append(loc)
+                taken += 1
+            else:
+                dropped += 1
     dec_parts = []
     for t in a.topic:
         rows = decisions(run(["base", "decision", "search", "--keyword", t], d))
         if rows:
             hits += 1
             dec_parts.append(f"Decisions on `{t}`:\n" + "\n".join(f"- {r}" for r in rows))
-    cut = len(locs) - MAX_LOCATIONS
+    cut = len(locs) - MAX_LOCATIONS + dropped
     parts = ["## Where to look (brief_map.py: graphify, base and a grep cross-check)"]
     if locs:
         more = f"\n({cut} more locations cut)" if cut > 0 else ""
