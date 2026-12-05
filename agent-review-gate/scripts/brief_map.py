@@ -104,7 +104,9 @@ def main() -> None:
         name = s.split("::")[-1].removesuffix("()")
         g = graphify_locations(run(["graphify", "query", s, "--budget", a.budget], d))
         c = base_callers(run(["base", "ast", "query", "--calls", name], d), d)
-        greps = run(["grep", "-rn", "--include=*.rs", "--include=*.py", f"{name}(", "src", "tests", "scripts"], d)
+        # Only existing folders: GNU grep exits 2 on a missing one, even when it found matches.
+        roots = [r for r in ("src", "tests", "scripts") if os.path.isdir(os.path.join(d, r))]
+        greps = run(["grep", "-rn", "--include=*.rs", "--include=*.py", f"{name}(", *roots], d) if roots else []
         # Standard-library calls with the same name (`fs::read_dir(`) are not this symbol.
         gr = grep_sites([ln for ln in greps if f"fs::{name}(" not in ln and f"os.{name}(" not in ln], name)
         if g or c or gr:
