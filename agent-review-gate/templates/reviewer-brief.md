@@ -5,6 +5,8 @@ Built clone: ~/.hermes/cache/scratch/pr-{pr} (read HEATMAP.md first; TESTS.txt; 
 
 Focus: {role_focus}
 
+Shared code: before you judge a changed shared function, run `base ast query --calls <name>` and `grep -rn "<name>(" src tests` in the repo. Name the callers you checked in your comment. The "Where to look" map at the end of this brief comes from graphify and base: start there.
+
 Blocker = a user hits it, or a ticket item is not met. Edge cases and polish are follow-ups, not blockers. Items marked "owner" in the ticket go under Not checked:, never Blocker:.
 {round_line}
 
