@@ -6,7 +6,7 @@ approval prompt while the owner is away:
 
   python3 fill_briefs.py --repo O/R --pr 189 --issue 174 --round "Round 1 (head abc1234). ..." \
       --role "security=Security=<focus>" --role "software-dev=Software dev=<focus>" [--suffix r2] \
-      [--append-file notes.md]
+      --map-file <brief_map.py output> | --no-map "<reason>"  [--append-file notes.md]
 
 Prints each written path and its first line, so the dispatch call can follow in the next turn.
 """
