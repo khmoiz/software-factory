@@ -20,6 +20,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "templates", "reviewer-brief.md")
 OUT = os.path.expanduser("~/.hermes/cache/scratch")
 CODE_EXT = (".rs", ".py", ".sh", ".bash", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go")
+# Usage card under every map: agents read it, so they never run `graphify --help`. Max 8 lines.
+USAGE_CARD = """## Graphify: when to use it (do not run --help)
+- Structure and neighbours: `graphify explain "<file>::<sym>"`.
+- Callers: `graphify query "what calls <sym>?" --context call`, then grep to cross-check.
+- Calls written `module::fn(` and consts: use grep only. Graphify misses them.
+- Exit 3: the name is ambiguous. Retry with `<file>::<sym>` from the list.
+- Exit 4: no graph match. Use grep only.
+- `stale graph: use grep` in the map: the graph is older than HEAD. Trust grep only."""
 
 
 def code_files(paths: list[str]) -> list[str]:
@@ -68,7 +76,7 @@ def main() -> None:
             repo=a.repo, pr=a.pr, issue=a.issue, role=key, role_name=name, role_focus=focus, round_line=a.round
         )
         s = re.sub(r"Built clone: .*?Do not edit it\. ", "", s)
-        s += "\n\n" + cmap
+        s += "\n\n" + cmap.rstrip("\n") + "\n\n" + USAGE_CARD + "\n"
         if extra:
             s += "\n\n## Appended for review\n\n" + extra
         path = os.path.join(OUT, f"rb-{key}-{a.pr}{a.suffix}.md")
