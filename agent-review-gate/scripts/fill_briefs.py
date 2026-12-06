@@ -19,7 +19,7 @@ import subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "templates", "reviewer-brief.md")
 OUT = os.path.expanduser("~/.hermes/cache/scratch")
-CODE_EXT = (".rs", ".py", ".sh", ".ts", ".tsx", ".js", ".go")
+CODE_EXT = (".rs", ".py", ".sh", ".bash", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go")
 
 
 def code_files(paths: list[str]) -> list[str]:
@@ -52,7 +52,10 @@ def main() -> None:
                 check=True,
             )
         except (OSError, subprocess.CalledProcessError) as e:
-            p.error(f"--no-map needs the PR file list, and gh failed: {e}")
+            # gh's stderr (first line) says why: not logged in, no such repo, network.
+            err = (getattr(e, "stderr", None) or str(e)).strip()
+            first = err.splitlines()[0] if err else "no output"
+            p.error(f"--no-map needs the PR file list, and gh failed: {first}")
         code = code_files(r.stdout.split())
         if code:
             p.error(f"--no-map refused: PR touches code ({', '.join(code[:5])}). Run brief_map.py and pass --map-file")

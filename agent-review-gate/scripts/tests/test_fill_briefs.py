@@ -27,7 +27,11 @@ class CodeFilesTest(unittest.TestCase):
         self.assertEqual(fill_briefs.code_files(paths), paths)
 
     def test_code_is_decided_by_extension_in_any_directory(self):
-        paths = [".github/scripts/gate.py", "docs/build.sh"]
+        paths = [".github/scripts/gate.py", "docs/build.sh", "skills/loop-work/scripts/x.mjs"]
+        self.assertEqual(fill_briefs.code_files(paths), paths)
+
+    def test_more_script_and_jsx_extensions_are_code(self):
+        paths = ["a.cjs", "b.jsx", "c.bash"]
         self.assertEqual(fill_briefs.code_files(paths), paths)
 
     def test_docs_workflows_and_manifests_are_not_code(self):
@@ -111,7 +115,7 @@ class NoMapGuardTest(unittest.TestCase):
         self.stub_gh("echo 'gh: not logged in' >&2; exit 1")
         r = run(FILL_BRIEFS, *self.brief_args("--no-map", "docs only"), env=self.env)
         self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertIn("gh failed", r.stderr)
+        self.assertIn("gh failed: gh: not logged in", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.home, ".hermes", "cache", "scratch", "rb-k-1.md")))
 
