@@ -23,3 +23,10 @@ languages = ["python"]
 private = true
 baseline = "none yet"
 board = ""
+
+[[project]]
+repo = "khmoiz/monk"
+languages = ["rust"]
+private = false
+baseline = "none yet"
+board = ""
