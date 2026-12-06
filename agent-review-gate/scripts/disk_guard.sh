@@ -7,13 +7,13 @@ path=${2:-$HOME}
 kib=$(df -Pk "$path" 2>/dev/null | awk 'NR==2 {print $4}')
 case "$kib" in
   '' | *[!0-9]*)
-    echo "DISK UNKNOWN: cannot read free space on $path (df -Pk gave no number)" >&2
+    echo "DISK UNKNOWN: cannot read free space (df -Pk gave no number)" >&2
     exit 1
     ;;
 esac
 free=$((kib / 1048576))
 if [ "$free" -lt "$min" ]; then
-  echo "DISK LOW: ${free} GB free, need ${min} GB. Run cleanup_merged.sh, then retry." >&2
+  echo "DISK LOW: below ${min} GB. Run cleanup_merged.sh, then retry." >&2
   exit 1
 fi
-echo "disk ok: ${free} GB free"
+echo "disk ok"

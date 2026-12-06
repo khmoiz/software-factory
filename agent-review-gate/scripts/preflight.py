@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -118,7 +119,8 @@ def base_index_age_ok(target, head_time):
             synced = datetime.datetime.fromisoformat(cells[4])
         except ValueError:
             return None, "unreadable sync time"
-        return synced.timestamp() >= head_time, f"index synced {cells[4][:19]}"
+        fresh = synced.timestamp() >= head_time
+        return fresh, "index synced" if fresh else "index older than HEAD"
     return None, "no base index for this repo"
 
 
@@ -128,6 +130,24 @@ def run_out(cmd, cwd, env=None):
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 1, "", str(exc)
     return r.returncode, r.stdout, r.stderr
+
+
+def clean_line(line):
+    """The last guard before print. The home path becomes ~, the user name <user>, the host name <host>.
+
+    Name matches ignore case and need a non-word edge, so a short user name does not cut into other words.
+    """
+    home = os.path.expanduser("~")
+    if home not in ("", "~"):
+        line = line.replace(home, "~")
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    host = socket.gethostname() or ""
+    names = [(n, "<host>") for n in {host, host.split(".")[0]} if n]
+    if user:
+        names.append((user, "<user>"))
+    for name, mark in sorted(names, key=lambda pair: -len(pair[0])):
+        line = re.sub(r"(?<![\w])" + re.escape(name) + r"(?![\w])", mark, line, flags=re.IGNORECASE)
+    return line
 
 
 class Block:
@@ -144,27 +164,26 @@ class Block:
             self.blocking.append(step)
 
     def emit(self):
-        head = f"preflight: {self.target}."
+        head = f"preflight: {os.path.basename(self.target)}."  # the folder name only, never the full path
         if self.blocking:
             tail = f"result: NOT READY, blocked by {', '.join(self.blocking)}."
         else:
             fails = sum(1 for ln in self.lines if ln.startswith("FAIL"))
             tail = f"result: READY, {fails} item(s) to check." if fails else "result: READY."
-        print("\n".join([head, *self.lines, tail]))
+        # The single print path: every line passes clean_line.
+        print("\n".join(clean_line(ln) for ln in [head, *self.lines, tail]))
 
 
 def step_disk(b, min_gb):
-    rc, out, err = run_out(["bash", DISK_GUARD, str(min_gb)], HERE)
-    if rc != 0:
-        b.add(
-            "FAIL",
-            "disk",
-            (err or out).strip().splitlines()[0] if (err or out).strip() else "disk guard failed",
-            blocking=True,
-        )
-        return False
-    b.add("OK", "disk", out.strip().replace("disk ok: ", "") + f" (need {min_gb} GB)")
-    return True
+    rc, _, err = run_out(["bash", DISK_GUARD, str(min_gb)], HERE)
+    if rc == 0:
+        b.add("OK", "disk", f"enough free space (limit {min_gb} GB)")
+        return True
+    if "DISK LOW" in err:
+        b.add("FAIL", "disk", f"below the {min_gb} GB limit", blocking=True)
+    else:
+        b.add("FAIL", "disk", "free space could not be read", blocking=True)
+    return False
 
 
 def step_git(b, target, new_wt, branch, base):
@@ -192,11 +211,11 @@ def step_worktree(b, repo, new_wt, branch, base):
     path = os.path.abspath(os.path.expanduser(new_wt))
     _, listing = git(repo, "worktree", "list", "--porcelain")
     if f"worktree {path}" in listing.splitlines():
-        b.add("OK", "worktree", f"exists at {path}")
+        b.add("OK", "worktree", f"exists at {os.path.basename(path)}")
         return path
     # Check the folder and the branch before anything is created: a refusal leaves no branch behind.
     if os.path.isdir(path) and os.listdir(path):
-        b.add("FAIL", "worktree", f"{path} is not empty: refusing to use it", blocking=True)
+        b.add("FAIL", "worktree", f"{os.path.basename(path)} is not empty: refusing to use it", blocking=True)
         return repo
     if not branch:
         b.add("FAIL", "worktree", "--new-worktree needs --branch", blocking=True)
@@ -213,7 +232,7 @@ def step_worktree(b, repo, new_wt, branch, base):
     if rc != 0:
         b.add("FAIL", "worktree", f"git worktree add failed for {branch}", blocking=True)
         return repo
-    b.add("FIXED", "worktree", f"made {path} on {branch} from {base} at {out}")
+    b.add("FIXED", "worktree", f"made {os.path.basename(path)} on {branch} from {base} at {out}")
     return path
 
 
@@ -242,7 +261,7 @@ def step_hooks(b, target):
     if hp:
         hdir = hp if os.path.isabs(hp) else os.path.join(target, hp)
         if not os.path.isdir(hdir):
-            b.add("FAIL", "hooks", f"core.hooksPath {hp} does not exist: owner to fix")
+            b.add("FAIL", "hooks", "core.hooksPath does not exist: owner to fix")
             return
     else:
         hdir = os.path.join(gdir or "", "hooks")
@@ -360,7 +379,7 @@ def step_graph(b, target):
     elif ok is None:
         b.add("FAIL", "base", "no index for this repo (run: base sync --ast)")
     else:
-        b.add("FAIL", "base", f"index older than HEAD after sync ({bnote}) (run: base sync --ast)")
+        b.add("FAIL", "base", f"{bnote} after sync (run: base sync --ast)")
 
 
 def step_map(b, target, syms, topics, out):
@@ -376,7 +395,7 @@ def step_map(b, target, syms, topics, out):
     if rc != 0:
         b.add("FAIL", "map", (se.strip().splitlines() or ["brief_map failed"])[-1][:100])
         return
-    b.add("OK", "map", f"written to {out}")
+    b.add("OK", "map", f"written to {os.path.basename(out)}")
 
 
 def main(argv=None):
