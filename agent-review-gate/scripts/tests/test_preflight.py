@@ -114,6 +114,9 @@ class PreflightTest(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def preflight(self, *args, env=None):
+        # The real disk is not under test here: limit 0 unless the test sets its own.
+        if "--min-gb" not in args:
+            args = (*args, "--min-gb", "0")
         r = subprocess.run(
             [sys.executable, PREFLIGHT, *args], capture_output=True, text=True, env=env or self.env, timeout=120
         )
@@ -335,7 +338,7 @@ class BaseAndWorktreeTest(PreflightTest):
         wrapper = (
             "import sys, runpy\n"
             "sys.modules['tomllib'] = None\n"  # any import of tomllib now fails, as on Python 3.9
-            f"sys.argv = [{PREFLIGHT!r}, {self.repo!r}]\n"
+            f"sys.argv = [{PREFLIGHT!r}, {self.repo!r}, '--min-gb', '0']\n"
             f"runpy.run_path({PREFLIGHT!r}, run_name='__main__')\n"
         )
         r = subprocess.run([sys.executable, "-c", wrapper], capture_output=True, text=True, env=self.env)
