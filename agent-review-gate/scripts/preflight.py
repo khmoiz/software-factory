@@ -30,7 +30,11 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
+
+try:
+    import tomllib
+except ImportError:  # Python < 3.11: the toolchain step reports 'not checked'
+    tomllib = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -60,18 +64,28 @@ def git_common_dir(cwd):
 
 
 def running_refresh(target):
-    """pid (text) of a running `graphify update <target>`, read only from ps. None when none runs.
-    Windows has no ps here: returns 'not checked'."""
+    """pid (text) of a running `graphify update <target>`, from ps (read only). None when none runs.
+    Matches any argv entry that is graphify (a path ending in /graphify counts), the word update,
+    and the repo dir as a whole argument. `<repo>-other` does not match. Windows: 'not checked'."""
     if os.name == "nt":
         return "not checked"
     try:
-        out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
+        out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
-    want = ["graphify", "update", os.path.abspath(target)]
+    repo = os.path.abspath(target)
+    tool = re.compile(r"(?:^|[\s/])graphify(?:\s|$)")
+    word_update = re.compile(r"(?:^|\s)update(?:\s|$)")
+    arg = re.compile(r"(?:^|\s)" + re.escape(repo) + r"(?:\s|$)")
     for ln in out.splitlines():
         pid, _, cmd = ln.strip().partition(" ")
-        if cmd.split()[:3] == want:  # the exact directory argument, not a longer path
+        if (
+            pid.isdigit()
+            and int(pid) != os.getpid()
+            and tool.search(cmd)
+            and word_update.search(cmd)
+            and arg.search(cmd)
+        ):
             return pid
     return None
 
@@ -161,11 +175,14 @@ def step_git(b, target, new_wt, branch, base):
         b.add("OK", "git", "fetched origin")
     if new_wt:
         return step_worktree(b, target, new_wt, branch, base)
-    rc, out = git(target, "rev-list", "--count", f"HEAD..{base}")
-    if rc != 0:
+    rc1, behind = git(target, "rev-list", "--count", f"HEAD..{base}")
+    rc2, ahead = git(target, "rev-list", "--count", f"{base}..HEAD")
+    if rc1 != 0 or rc2 != 0:
         b.add("FAIL", "git", f"cannot compare HEAD with {base}")
-    elif int(out) > 0:
-        b.add("FAIL", "git", f"HEAD is {out} commit(s) behind {base}: use --new-worktree")
+    elif behind != "0":
+        b.add("FAIL", "git", f"ahead {ahead}, behind {behind} of {base}: use --new-worktree")
+    elif ahead != "0":
+        b.add("OK", "git", f"ahead {ahead}, behind 0 of {base}")
     else:
         b.add("OK", "git", f"HEAD is level with {base}")
     return target
@@ -177,8 +194,16 @@ def step_worktree(b, repo, new_wt, branch, base):
     if f"worktree {path}" in listing.splitlines():
         b.add("OK", "worktree", f"exists at {path}")
         return path
+    # Check the folder and the branch before anything is created: a refusal leaves no branch behind.
+    if os.path.isdir(path) and os.listdir(path):
+        b.add("FAIL", "worktree", f"{path} is not empty: refusing to use it", blocking=True)
+        return repo
     if not branch:
         b.add("FAIL", "worktree", "--new-worktree needs --branch", blocking=True)
+        return repo
+    rc, _ = git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+    if rc == 0:
+        b.add("FAIL", "worktree", f"branch {branch} already exists: pick another name", blocking=True)
         return repo
     rc, out = git(repo, "rev-parse", "--short", base)
     if rc != 0:
@@ -241,6 +266,9 @@ def step_hooks(b, target):
 
 
 def step_toolchain(b, target):
+    if tomllib is None:
+        b.add("OK", "toolchain", "not checked (Python < 3.11)")
+        return
     missing, checked = [], 0
     mise_path = os.path.join(target, "mise.toml")
     if os.path.isfile(mise_path):
@@ -305,7 +333,7 @@ def step_graph(b, target):
             b.add("FAIL", "graph", f"{note}; graphify not on PATH")
             return
         # Run from a folder outside the target: a module there named like a stdlib one shadows graphify.
-        _, _, err = run_out([gfy, "update", os.path.abspath(target)], tempfile.gettempdir())
+        run_out([gfy, "update", os.path.abspath(target)], tempfile.gettempdir())
         fresh, note2 = graph_fresh(target, mtime_fallback=True)
         if not fresh:
             b.add("FAIL", "graph", f"graphify update did not fix it: {note2}")
@@ -320,12 +348,19 @@ def step_graph(b, target):
     ok, bnote = base_index_age_ok(target, head_time)
     if ok is True:
         b.add("OK", "base", bnote)
-    elif ok is False or ok is None:
-        rc, _, err = run_out(["base", "sync", "--ast", "--incremental"], target)
-        if rc == 0:
-            b.add("FIXED", "base", f"sync ran, exit 0 ({bnote})")
-        else:
-            b.add("FAIL", "base", f"base sync failed ({bnote})")
+        return
+    if bnote == "base ast list failed":
+        b.add("FAIL", "base", "base ast list failed")
+        return
+    # No index, or an index older than HEAD: sync once, then prove the index with a second check.
+    run_out(["base", "sync", "--ast", "--incremental"], target)
+    ok, bnote = base_index_age_ok(target, head_time)
+    if ok is True:
+        b.add("FIXED", "base", f"{bnote} after base sync")
+    elif ok is None:
+        b.add("FAIL", "base", "no index for this repo (run: base sync --ast)")
+    else:
+        b.add("FAIL", "base", f"index older than HEAD after sync ({bnote}) (run: base sync --ast)")
 
 
 def step_map(b, target, syms, topics, out):
