@@ -1,5 +1,10 @@
-"""Tests for brief_map.py and the map gate in fill_briefs.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
+"""Tests for brief_map.py and the map gate and usage card in fill_briefs.py.
 
+Run: python3 -m unittest discover agent-review-gate/scripts/tests
+"""
+
+import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -10,10 +15,22 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..")
 BRIEF_MAP = os.path.join(SCRIPTS, "brief_map.py")
+FILL_BRIEFS = os.path.join(SCRIPTS, "fill_briefs.py")
+
+# graphify stub: explain prints a definition and one caller; query prints one call edge.
+# `touch` leaves a marker, so a test can see whether graphify ran at all.
+GRAPHIFY_OK = """case "$1" in
+  explain) touch "$MARK"; printf 'Node: target()\\n  Source:    src/a.py L1\\nConnections (1):\\n  <-- helper() [calls] [EXTRACTED] src/b.py:L3\\n'; exit 0;;
+  query) printf 'EDGE helper() --calls [EXTRACTED context=call]--> target() at=src/b.py:L3\\n'; exit 0;;
+esac"""
 
 
 def run(*args, cwd=None, env=None):
     return subprocess.run([sys.executable, *args], cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def git_head(d):
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=d, capture_output=True, text=True).stdout.strip()
 
 
 class BriefMapTest(unittest.TestCase):
@@ -24,12 +41,20 @@ class BriefMapTest(unittest.TestCase):
             f.write('def target():\n    pass\n\ndef caller():\n    target("SECRET-TOKEN-123")\n')
         with open(os.path.join(self.d, "src", "b.py"), "w") as f:
             f.write("import a\n\ndef helper():\n    a.target()\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.d, check=True)
+        subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"],
+            cwd=self.d,
+            check=True,
+        )
+        self.mark = os.path.join(self.d, "graphify-called")
+        self.write_graph(git_head(self.d))
         # Stub graphify and base on PATH: the test checks the map logic, not those tools.
         self.bin = os.path.join(self.d, "bin")
         os.makedirs(self.bin)
-        self.stub("graphify", "echo 'NODE target() [src=src/a.py loc=L1 community=x]'")
+        self.stub("graphify", GRAPHIFY_OK)
         self.stub("base", "printf 'src/a.py:1  target()\\n  called_by:\\n    src/b.py → helper()\\n'")
-        self.env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"])
+        self.env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], MARK=self.mark)
         self.out = os.path.join(self.d, "map.md")
 
     def tearDown(self):
@@ -41,6 +66,11 @@ class BriefMapTest(unittest.TestCase):
             f.write(f"#!/bin/sh\n{body}\n")
         os.chmod(p, 0o755)
 
+    def write_graph(self, built):
+        os.makedirs(os.path.join(self.d, "graphify-out"), exist_ok=True)
+        with open(os.path.join(self.d, "graphify-out", "graph.json"), "w") as f:
+            json.dump({"built_at_commit": built, "nodes": [], "links": []}, f)
+
     def read_map(self):
         with open(self.out) as f:
             return f.read()
@@ -51,10 +81,12 @@ class BriefMapTest(unittest.TestCase):
             args += ["--sym", s]
         return run(*args, env=self.env)
 
-    def test_map_has_definitions_base_callers_and_grep_sites(self):
+    def test_map_has_definitions_graph_base_callers_and_grep_sites(self):
         r = self.brief_map("target")
         self.assertEqual(r.returncode, 0, r.stderr)
         text = self.read_map()
+        self.assertIn("Graph: fresh", text)
+        self.assertTrue(os.path.exists(self.mark), "graphify explain should run on a fresh graph")
         self.assertIn("src/a.py:1 target()", text)
         self.assertIn("src/b.py:3 helper() calls it", text)
         # grep finds the call site base did not list.
@@ -62,20 +94,66 @@ class BriefMapTest(unittest.TestCase):
         self.assertIn("name the callers you checked", text)
         self.assertIn("did this map save you searching", text)
 
+    def test_start_here_block_has_trimmed_explain_and_next_commands(self):
+        self.brief_map("src/a.py::target")
+        text = self.read_map()
+        self.assertIn("### Start here: `src/a.py::target`", text)
+        self.assertIn("explain (trimmed): Node: target()", text)
+        self.assertIn('graphify explain "src/a.py::target"', text)
+        self.assertIn('graphify query "what calls target?" --context call', text)
+        self.assertIn('grep -rn "target("', text)
+
+    def test_exit_3_lists_the_ambiguous_paths(self):
+        self.stub(
+            "graphify",
+            "printf \"Ambiguous: 'target' matches 2 nodes in different files.\\n  src/a.py\\n    id: a\\n"
+            '  src/b.py\\n    id: b\\nRetry with path::symbol\\n"; exit 3',
+        )
+        r = self.brief_map("target")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ambiguous `target`: retry with src/a.py::target, src/b.py::target", self.read_map())
+
+    def test_exit_4_says_no_graph_match_and_keeps_grep(self):
+        self.stub("graphify", "exit 4")
+        r = self.brief_map("target")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.read_map()
+        self.assertIn("no graph match for `target`: use grep", text)
+        self.assertIn("src/a.py:5 target( call", text)
+
+    def test_generic_bare_name_is_refused_without_a_search(self):
+        r = self.brief_map("main")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("give path::main", self.read_map())
+        self.assertFalse(os.path.exists(self.mark), "a refused name must not reach graphify")
+
+    def test_stale_graph_is_marked_and_graphify_does_not_run(self):
+        self.write_graph("0" * 40)
+        r = self.brief_map("target")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.read_map()
+        self.assertIn("stale graph: use grep (built at 0000000, HEAD is", text)
+        self.assertIn("stale graph: use grep only", text)
+        self.assertFalse(os.path.exists(self.mark), "a stale graph must not answer")
+        self.assertIn("src/a.py:5 target( call", text)  # grep still runs
+
+    def test_missing_graph_is_stale(self):
+        os.remove(os.path.join(self.d, "graphify-out", "graph.json"))
+        self.brief_map("target")
+        self.assertIn("stale graph: use grep (no graphify-out/graph.json)", self.read_map())
+
     def test_base_caller_without_a_definition_is_dropped(self):
         # Every entry must be file:line (#63). A caller base names but no file defines has no line.
         self.stub("base", "printf 'src/a.py:1  target()\\n  called_by:\\n    src/gone.py → ghost()\\n'")
         self.brief_map("target")
-        with open(self.out) as f:
-            text = f.read()
-        self.assertNotIn("ghost", text)
+        self.assertNotIn("ghost", self.read_map())
 
     def test_map_never_copies_source_text(self):
         self.brief_map("target")
         self.assertNotIn("SECRET-TOKEN-123", self.read_map())
 
     def test_empty_map_fails_so_no_brief_ships_without_one(self):
-        self.stub("graphify", "true")
+        self.stub("graphify", "exit 4")
         self.stub("base", "echo 'No callers found.'")
         r = self.brief_map("nothing_here")
         self.assertEqual(r.returncode, 1)
@@ -83,20 +161,22 @@ class BriefMapTest(unittest.TestCase):
 
     def test_failed_or_missing_tools_count_as_empty(self):
         # A tool that prints an error and exits non-zero must not count as a found source.
-        self.stub("graphify", "echo 'NODE fake() [src=x.py loc=L1]'; exit 1")
+        self.stub("graphify", "echo 'Node: fake()'; exit 1")
         os.remove(os.path.join(self.bin, "base"))
-        env = dict(self.env, PATH=self.bin)  # no real base, no grep: every source fails
+        env = dict(self.env, PATH=self.bin)  # no real base, no grep, no git: every source fails
         r = run(BRIEF_MAP, "--repo-dir", self.d, "--sym", "target", "--out", self.out, env=env)
         self.assertEqual(r.returncode, 1, r.stdout)
 
     def test_map_is_capped_at_15_locations(self):
-        nodes = "".join(f"NODE f{i}() [src=src/m{i}.py loc=L{i}]\\n" for i in range(5))
-        callers = "".join(f"    src/c{i}.py → c{i}()\\n" for i in range(20))
+        callers = "".join(f"  <-- c{i}() [calls] [EXTRACTED] src/c{i}.py:L2\\n" for i in range(20))
         for i in range(20):
             with open(os.path.join(self.d, "src", f"c{i}.py"), "w") as f:
                 f.write(f"def c{i}():\n    target()\n")
-        self.stub("graphify", f"printf '{nodes}'")
-        self.stub("base", f"printf 'src/a.py:1  target()\\n  called_by:\\n{callers}'")
+        self.stub(
+            "graphify",
+            f"case \"$1\" in explain) printf 'Node: target()\\n  Source:    src/a.py L1\\nConnections (20):\\n{callers}'; exit 0;;"
+            " query) exit 0;; esac",
+        )
         r = self.brief_map("target")
         self.assertEqual(r.returncode, 0, r.stderr)
         text = self.read_map()
@@ -104,11 +184,22 @@ class BriefMapTest(unittest.TestCase):
         self.assertEqual(len(block), 15)
         self.assertIn("more locations cut", text)
 
+    def test_only_calls_edges_into_the_symbol_count_as_callers(self):
+        # query edges that call something else, or come from the symbol, are not callers of it.
+        self.stub(
+            "graphify",
+            'case "$1" in explain) exit 4;; query) printf '
+            "'EDGE other() --calls [EXTRACTED context=call]--> helper() at=src/x.py:L9\\n"
+            "EDGE target() --calls [EXTRACTED context=call]--> helper() at=src/a.py:L1\\n'; exit 0;; esac",
+        )
+        self.brief_map("target")
+        self.assertNotIn("src/x.py:9", self.read_map())
+
 
 class FillBriefsGateTest(unittest.TestCase):
     def test_refuses_without_a_map(self):
         r = run(
-            os.path.join(SCRIPTS, "fill_briefs.py"),
+            FILL_BRIEFS,
             *("--repo", "o/r", "--pr", "1", "--issue", "2", "--round", "x", "--role", "k=K=f"),
         )
         self.assertEqual(r.returncode, 2)
@@ -126,7 +217,7 @@ class FillBriefsGateTest(unittest.TestCase):
         try:
             env = dict(os.environ, HOME=home, PATH=stub_bin + os.pathsep + os.environ["PATH"])
             r = run(
-                os.path.join(SCRIPTS, "fill_briefs.py"),
+                FILL_BRIEFS,
                 *("--repo", "o/r", "--pr", "1", "--issue", "2", "--round", "x", "--role", "k=K=f"),
                 *("--no-map", "docs only"),
                 env=env,
@@ -135,8 +226,21 @@ class FillBriefsGateTest(unittest.TestCase):
             with open(os.path.join(home, ".hermes", "cache", "scratch", "rb-k-1.md")) as f:
                 text = f.read()
             self.assertIn("No code map: docs only", text)
+            self.assertIn("## Graphify: when to use it", text)
         finally:
             shutil.rmtree(home)
+
+    def test_usage_card_is_at_most_8_lines(self):
+        spec = importlib.util.spec_from_file_location("fill_briefs", FILL_BRIEFS)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        lines = mod.USAGE_CARD.splitlines()
+        self.assertLessEqual(len(lines), 8)
+        text = "\n".join(lines)
+        self.assertIn("Exit 3", text)
+        self.assertIn("Exit 4", text)
+        self.assertIn("stale graph: use grep", text)
 
 
 if __name__ == "__main__":

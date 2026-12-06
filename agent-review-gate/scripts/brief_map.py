@@ -1,50 +1,146 @@
 #!/usr/bin/env python3
-"""Build the "Where to look" map for a worker or reviewer brief from graphify and base, not from memory.
+"""Build the "Where to look" map for a worker or reviewer brief from graphify, base and grep, not from memory.
 
-  python3 brief_map.py --repo-dir ~/Desktop/personal_coding/loopview \
-      --sym RateLimits --sym watch::run --topic ratelimit --out ~/.hermes/cache/scratch/map-<ticket>.md
+  python3 brief_map.py --repo-dir ~/Desktop/personal_coding/loopview \\
+      --sym src/ui.rs::cards --sym src/claude.rs::local_zone --topic ratelimit \\
+      --out ~/.hermes/cache/scratch/map-<ticket>.md
 
-Per symbol: `graphify query "<sym>"` (definitions), `base ast query --calls <sym>` (callers), and a
-`grep -n "<name>("` cross-check, because base misses Rust calls written `module::fn(...)` inside closures.
+Freshness first: when graphify-out/graph.json was not built at the repo HEAD, the map says
+"stale graph: use grep" and runs no graphify command. Nothing is rebuilt here.
+Per symbol, with a fresh graph:
+  `graphify explain "<sym>"`: definition, callers and callees. Exit 3 (ambiguous) lists the paths,
+  exit 4 (no match) means grep only.
+  `graphify query "what calls <name>?" --context call`: call sites as file:line.
+Always: `base ast query --calls <name>` and `grep -rn "<name>("` (base misses Rust `module::fn(...)` calls).
+A bare generic name (`main`, `new`, `run`) is refused: give `path::name`.
 Per topic: `base decision search --keyword <topic>` (the why behind earlier rulings).
-The map is locations only, deduplicated, at most 15 lines (#63), plus at most 3 decisions per topic.
-It never copies source lines, so no string from the code reaches a brief. A tool that fails, times out
-or finds nothing counts as empty. Exits 1 when every source is empty, so no brief ships without a map.
+The map is locations only, deduplicated by file:line, at most 15 lines (#63), a short "Start here"
+block per symbol and at most 3 decisions per topic. It never copies source lines.
+A tool that fails, times out or finds nothing counts as empty. Exits 1 when every source is empty.
 Run it as a plain terminal command (no execute_code).
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
 
 MAX_LOCATIONS = 15
 MAX_DECISIONS = 3
+MAX_CONNECTIONS = 4
+EXIT_AMBIGUOUS = 3
+EXIT_NO_MATCH = 4
+# Bare names that match too many sites. Refused unless given as path::name.
+GENERIC = frozenset(
+    {
+        "main",
+        "new",
+        "run",
+        "init",
+        "build",
+        "default",
+        "get",
+        "set",
+        "open",
+        "read",
+        "write",
+        "update",
+        "parse",
+        "load",
+        "save",
+        "start",
+        "stop",
+        "close",
+        "drop",
+        "clone",
+        "from",
+        "into",
+        "next",
+        "test",
+        "name",
+        "id",
+        "value",
+        "data",
+        "state",
+        "len",
+    }
+)
+EDGE_RE = re.compile(r"EDGE (\S+?) --calls \[[^\]]*\]--> (\S+) at=(\S+?):L?(\d+)$")
+
+
+def run_rc(cmd, cwd):
+    """(exit code, output lines). Code is None when the tool is missing, fails to start or times out."""
+    try:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60)
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return None, []
+    return r.returncode, [ln for ln in r.stdout.splitlines() if ln.strip()]
 
 
 def run(cmd, cwd):
     """Tool output lines, or [] when the tool is missing, fails or times out."""
+    rc, lines = run_rc(cmd, cwd)
+    return lines if rc == 0 else []
+
+
+def graph_state(repo):
+    """(fresh, note). Fresh only when graphify-out/graph.json was built at the repo HEAD."""
     try:
-        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60)
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        return []
-    if r.returncode != 0:
-        return []
-    return [ln for ln in r.stdout.splitlines() if ln.strip()]
+        with open(os.path.join(repo, "graphify-out", "graph.json")) as f:
+            built = json.load(f).get("built_at_commit", "")
+    except (OSError, ValueError, AttributeError):
+        return False, "stale graph: use grep (no graphify-out/graph.json)"
+    head = next(iter(run(["git", "rev-parse", "HEAD"], repo)), "")
+    if not built or not head:
+        return False, "stale graph: use grep (cannot compare the graph commit with HEAD)"
+    if built != head:
+        return False, f"stale graph: use grep (built at {built[:7]}, HEAD is {head[:7]})"
+    return True, f"fresh (built at {built[:7]})"
 
 
-def graphify_locations(lines):
-    """`NODE name [src=path loc=L12 ...]` -> `path:12 name`."""
-    out = []
+def explain_facts(lines):
+    """From `graphify explain`: the definition (path, line) and the call connections.
+
+    A connection is (direction, name, path, line): `<--` is a caller, `-->` is a callee.
+    """
+    defn, conns = None, []
     for ln in lines:
-        m = re.match(r"NODE (.+?) \[src=(\S+) loc=L(\d+)", ln)
+        m = re.match(r"\s*Source:\s+(\S+)\s+L(\d+)", ln)
+        if m and defn is None:
+            defn = (m.group(1), m.group(2))
+        m = re.match(r"\s*(<--|-->)\s+(\S+)\s+\[calls\].*?\s(\S+):L(\d+)\s*$", ln)
         if m:
-            out.append(f"{m.group(2)}:{m.group(3)} {m.group(1)}")
-    return out
+            conns.append((m.group(1), m.group(2).removesuffix("()"), m.group(3), m.group(4)))
+    return defn, conns
+
+
+def query_edges(lines, name):
+    """From `graphify query "what calls <name>?" --context call`: (callers, callees) of <name>.
+
+    A caller calls <name> at path:line. A callee is called by <name> at path:line.
+    Each item is (name, path, line).
+    """
+    callers, callees = [], []
+    for ln in lines:
+        m = EDGE_RE.match(ln)
+        if not m:
+            continue
+        src, dst, path, line = m.group(1).removesuffix("()"), m.group(2).removesuffix("()"), m.group(3), m.group(4)
+        if dst == name:
+            callers.append((src, path, line))
+        elif src == name:
+            callees.append((dst, path, line))
+    return callers, callees
+
+
+def ambiguous_paths(lines):
+    """Paths in graphify exit 3 output: `  src/ui.rs` lines, not the indented `    id:` rows."""
+    return [m.group(1) for m in (re.match(r"^  (\S+)$", ln) for ln in lines) if m]
 
 
 def base_callers(lines, repo):
-    """`    path → caller()` lines under `called_by:` -> `path:line caller() calls it`.
+    """`    path → caller()` lines under `called_by:` -> (caller, path, line) where the caller is defined.
 
     base gives no line number, so take the line where the caller is defined in that file.
     A caller whose definition cannot be found is dropped: every map entry is file:line (#63).
@@ -63,17 +159,17 @@ def base_callers(lines, repo):
         except OSError:
             line = None
         if line:
-            out.append(f"{path}:{line} {caller} calls it")
+            out.append((caller, path, str(line)))
     return out
 
 
 def grep_sites(lines, name):
-    """`path:line:text` -> `path:line <name>( call` (the source text is dropped on purpose)."""
+    """`path:line:text` -> (name, path, line). The source text is dropped on purpose."""
     out = []
     for ln in lines:
         m = re.match(r"([^:]+):(\d+):", ln)
         if m:
-            out.append(f"{m.group(1)}:{m.group(2)} {name}( call")
+            out.append((name, m.group(1), m.group(2)))
     return out
 
 
@@ -86,39 +182,89 @@ def decisions(lines):
     return rows[:MAX_DECISIONS]
 
 
+def look(sym, repo, fresh):
+    """Locations, the Start here lines and whether any source found something, for one --sym.
+
+    A location is (key, text). The key is file:line, used to drop duplicates across sources.
+    """
+    name = sym.split("::")[-1].removesuffix("()")
+    if "::" not in sym and name in GENERIC:
+        return [], [f"refused: `{name}` is a generic name, give path::{name}"], False
+    start, locs, callers, callees = [], [], [], []
+    nexts = [f'graphify explain "{sym}"', f'graphify query "what calls {name}?" --context call']
+    if fresh:
+        rc, lines = run_rc(["graphify", "explain", sym], repo)
+        if rc == EXIT_AMBIGUOUS:
+            opts = ", ".join(f"{p}::{name}" for p in ambiguous_paths(lines)) or f"<file>::{name}"
+            start.append(f"ambiguous `{name}`: retry with {opts}")
+        elif rc == EXIT_NO_MATCH:
+            start.append(f"no graph match for `{sym}`: use grep")
+        elif rc == 0:
+            defn, conns = explain_facts(lines)
+            if defn:
+                locs.append((f"{defn[0]}:{defn[1]}", f"{defn[0]}:{defn[1]} {name}()"))
+            callers += [(c, p, n) for d, c, p, n in conns if d == "<--"]
+            # Method calls on std types (`.ok()`) are not this code's callees: skip them.
+            callees += [(c, p, n) for d, c, p, n in conns if d == "-->" and not c.startswith(".")]
+            start.append(f"explain (trimmed): {lines[0] if lines else 'no output'}")
+            start += [f"  <- {c}() at {p}:{n}" for c, p, n in callers[:MAX_CONNECTIONS]]
+            if len(callers) > MAX_CONNECTIONS:
+                start.append(f"  (+{len(callers) - MAX_CONNECTIONS} more callers: run the explain command)")
+        else:
+            start.append(f"graphify explain failed: use grep for `{sym}`")
+        rc2, qlines = run_rc(["graphify", "query", f"what calls {name}?", "--context", "call"], repo)
+        if rc2 == 0:
+            q_callers, q_callees = query_edges(qlines, name)
+            callers += q_callers
+            callees += q_callees
+        start.append("next: " + " | ".join(nexts) + f' | grep -rn "{name}("')
+    else:
+        start.append("stale graph: use grep only (no graphify command runs for this symbol)")
+        start.append(f'next: grep -rn "{name}(" src tests')
+    # Only existing folders: GNU grep exits 2 on a missing one, even when it found matches.
+    roots = [r for r in ("src", "tests", "scripts") if os.path.isdir(os.path.join(repo, r))]
+    greps = run(["grep", "-rnw", "--include=*.rs", "--include=*.py", f"{name}(", *roots], repo) if roots else []
+    # Standard-library calls with the same name (`fs::read_dir(`) are not this symbol.
+    gr = grep_sites([ln for ln in greps if f"fs::{name}(" not in ln and f"os.{name}(" not in ln], name)
+    base = base_callers(run(["base", "ast", "query", "--calls", name], repo), repo)
+    # Definition, then callers from graphify, then base, then call sites only grep found, then callees.
+    for c, p, n in callers:
+        locs.append((f"{p}:{n}", f"{p}:{n} {c}() calls it"))
+    for c, p, n in base:
+        locs.append((f"{p}:{n}", f"{p}:{n} {c} calls it"))
+    for c, p, n in gr:
+        locs.append((f"{p}:{n}", f"{p}:{n} {c}( call"))
+    for c, p, n in callees:
+        locs.append((f"{p}:{n}", f"{p}:{n} {name}() calls {c}()"))
+    return locs, start, bool(locs)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--repo-dir", required=True)
-    p.add_argument("--sym", action="append", default=[], help="symbol or file, e.g. RateLimits or src/watch.rs")
+    p.add_argument("--sym", action="append", default=[], help="path::name or one name, e.g. src/ui.rs::cards")
     p.add_argument("--topic", action="append", default=[], help="decision keyword: one plain word")
     p.add_argument("--out", required=True)
-    p.add_argument("--budget", default="900", help="graphify token budget per symbol")
     a = p.parse_args()
     d = os.path.expanduser(a.repo_dir)
     if not a.sym and not a.topic:
         p.error("give at least one --sym or --topic")
-    locs, seen, hits, dropped = [], set(), 0, 0
+    fresh, graph_note = graph_state(d)
+    locs, starts, seen, hits, dropped = [], [], set(), 0, 0
     # Each symbol gets its own share of the cap, so one busy name cannot crowd out the rest.
     share = max(3, MAX_LOCATIONS // max(1, len(a.sym)))
     for s in a.sym:
-        name = s.split("::")[-1].removesuffix("()")
-        g = graphify_locations(run(["graphify", "query", s, "--budget", a.budget], d))
-        c = base_callers(run(["base", "ast", "query", "--calls", name], d), d)
-        # Only existing folders: GNU grep exits 2 on a missing one, even when it found matches.
-        roots = [r for r in ("src", "tests", "scripts") if os.path.isdir(os.path.join(d, r))]
-        greps = run(["grep", "-rn", "--include=*.rs", "--include=*.py", f"{name}(", *roots], d) if roots else []
-        # Standard-library calls with the same name (`fs::read_dir(`) are not this symbol.
-        gr = grep_sites([ln for ln in greps if f"fs::{name}(" not in ln and f"os.{name}(" not in ln], name)
-        if g or c or gr:
+        sym_locs, sym_start, found = look(s, d, fresh)
+        if found:
             hits += 1
-        # Definitions first, then callers base found, then call sites only grep found.
+        starts.append(f"### Start here: `{s}`\n" + "\n".join(x if x.startswith("  ") else f"- {x}" for x in sym_start))
         taken = 0
-        for loc in g[:3] + c + gr:
-            if loc in seen:
+        for key, text in sym_locs:
+            if key in seen:
                 continue
-            seen.add(loc)
+            seen.add(key)
             if taken < share:
-                locs.append(loc)
+                locs.append(text)
                 taken += 1
             else:
                 dropped += 1
@@ -129,10 +275,11 @@ def main() -> None:
             hits += 1
             dec_parts.append(f"Decisions on `{t}`:\n" + "\n".join(f"- {r}" for r in rows))
     cut = len(locs) - MAX_LOCATIONS + dropped
-    parts = ["## Where to look (brief_map.py: graphify, base and a grep cross-check)"]
+    parts = ["## Where to look (brief_map.py: graphify, base and a grep cross-check)", f"Graph: {graph_note}"]
     if locs:
         more = f"\n({cut} more locations cut)" if cut > 0 else ""
         parts.append("```\n" + "\n".join(locs[:MAX_LOCATIONS]) + "\n```" + more)
+    parts += starts
     parts += dec_parts
     parts.append(
         "Before you change or review a shared function, run `base ast query --calls <name>` and "
