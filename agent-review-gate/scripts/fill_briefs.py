@@ -20,18 +20,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "templates", "reviewer-brief.md")
 OUT = os.path.expanduser("~/.hermes/cache/scratch")
 CODE_EXT = (".rs", ".py", ".sh", ".ts", ".tsx", ".js", ".go")
-NOT_CODE_NAMES = ("Cargo.toml", "Cargo.lock")  # release PRs bump only the version here
 
 
 def code_files(paths: list[str]) -> list[str]:
-    """Return the paths that are source or script code. Docs, .github/ and version files are not code."""
-    return [
-        p
-        for p in paths
-        if p.endswith(CODE_EXT)
-        and not p.startswith((".github/", "docs/"))
-        and os.path.basename(p) not in NOT_CODE_NAMES
-    ]
+    """Return the paths that are code, by file extension only (any directory)."""
+    return [p for p in paths if p.endswith(CODE_EXT)]
 
 
 def main() -> None:

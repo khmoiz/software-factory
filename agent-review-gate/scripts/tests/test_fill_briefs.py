@@ -26,16 +26,12 @@ class CodeFilesTest(unittest.TestCase):
         paths = ["src/ui.rs", "scripts/x.py", "run.sh", "web/app.ts", "web/app.tsx", "web/a.js", "cmd/main.go"]
         self.assertEqual(fill_briefs.code_files(paths), paths)
 
-    def test_docs_settings_and_version_files_are_not_code(self):
-        paths = [
-            "CHANGELOG.md",
-            "README.md",
-            "docs/guide.py",
-            ".github/settings.yml",
-            ".github/scripts/check.py",
-            "Cargo.toml",
-            "Cargo.lock",
-        ]
+    def test_code_is_decided_by_extension_in_any_directory(self):
+        paths = [".github/scripts/gate.py", "docs/build.sh"]
+        self.assertEqual(fill_briefs.code_files(paths), paths)
+
+    def test_docs_workflows_and_manifests_are_not_code(self):
+        paths = [".github/workflows/ci.yml", "docs/x.md", "CHANGELOG.md", "Cargo.toml", "Cargo.lock"]
         self.assertEqual(fill_briefs.code_files(paths), [])
 
     def test_mixed_list_keeps_only_code(self):
