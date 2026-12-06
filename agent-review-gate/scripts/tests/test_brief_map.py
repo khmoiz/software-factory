@@ -117,8 +117,14 @@ class FillBriefsGateTest(unittest.TestCase):
     def test_no_map_reason_is_written_into_the_brief(self):
         home = tempfile.mkdtemp()
         os.makedirs(os.path.join(home, ".hermes", "cache", "scratch"))
+        # --no-map calls gh for the PR file list: stub it with a docs-only diff.
+        stub_bin = os.path.join(home, "bin")
+        os.makedirs(stub_bin)
+        with open(os.path.join(stub_bin, "gh"), "w") as f:
+            f.write("#!/bin/sh\necho CHANGELOG.md\n")
+        os.chmod(os.path.join(stub_bin, "gh"), 0o755)
         try:
-            env = dict(os.environ, HOME=home)
+            env = dict(os.environ, HOME=home, PATH=stub_bin + os.pathsep + os.environ["PATH"])
             r = run(
                 os.path.join(SCRIPTS, "fill_briefs.py"),
                 *("--repo", "o/r", "--pr", "1", "--issue", "2", "--round", "x", "--role", "k=K=f"),

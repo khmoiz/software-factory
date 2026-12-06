@@ -14,10 +14,24 @@ Prints each written path and its first line, so the dispatch call can follow in 
 import argparse
 import os
 import re
+import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "templates", "reviewer-brief.md")
 OUT = os.path.expanduser("~/.hermes/cache/scratch")
+CODE_EXT = (".rs", ".py", ".sh", ".ts", ".tsx", ".js", ".go")
+NOT_CODE_NAMES = ("Cargo.toml", "Cargo.lock")  # release PRs bump only the version here
+
+
+def code_files(paths: list[str]) -> list[str]:
+    """Return the paths that are source or script code. Docs, .github/ and version files are not code."""
+    return [
+        p
+        for p in paths
+        if p.endswith(CODE_EXT)
+        and not p.startswith((".github/", "docs/"))
+        and os.path.basename(p) not in NOT_CODE_NAMES
+    ]
 
 
 def main() -> None:
@@ -35,6 +49,20 @@ def main() -> None:
     # The owner rule is to READ graphify and base, not only keep them fresh: no map, no brief.
     if not a.map_file and not a.no_map:
         p.error("run brief_map.py first and pass --map-file, or pass --no-map '<reason>'")
+    if a.no_map:
+        # --no-map was used on every code PR of a whole release. Refuse it when the PR changes code.
+        try:
+            r = subprocess.run(
+                ["gh", "pr", "diff", a.pr, "-R", a.repo, "--name-only"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as e:
+            p.error(f"--no-map needs the PR file list, and gh failed: {e}")
+        code = code_files(r.stdout.split())
+        if code:
+            p.error(f"--no-map refused: PR touches code ({', '.join(code[:5])}). Run brief_map.py and pass --map-file")
     body = open(TEMPLATE).read().split("<!--")[0]
     extra = open(a.append_file).read() if a.append_file else ""
     cmap = open(a.map_file).read() if a.map_file else f"No code map: {a.no_map}\n"
