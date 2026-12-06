@@ -139,13 +139,19 @@ def ambiguous_paths(lines):
     return [m.group(1) for m in (re.match(r"^  (\S+)$", ln) for ln in lines) if m]
 
 
-def base_callers(lines, repo):
-    """`    path → caller()` lines under `called_by:` -> (caller, path, line) where the caller is defined.
+BODY_END = re.compile(r"^\}|^(def |class |fn |pub |impl |struct |enum |#)")
 
-    base gives no line number, so take the line where the caller is defined in that file.
-    A caller whose definition cannot be found is dropped: every map entry is file:line (#63).
+
+def base_callers(lines, repo, name):
+    """`    path → caller()` lines under `called_by:` -> (caller, path, line) that grep confirms.
+
+    base matches names loosely: `cards_list_width` shows up as a caller of `cards`. So a caller is
+    kept only when its body holds `name(` as a whole identifier (`claude::name(` counts, `my_name(` does not).
+    base gives no line number, so the line is where the caller is defined. A caller whose
+    definition cannot be found is dropped too: every map entry is file:line (#63).
     """
     out = []
+    call = re.compile(rf"(?<!\w){re.escape(name)}\s*\(")
     for ln in lines:
         m = re.match(r"\s+(\S+)\s+→\s+(\S+)", ln)
         if not m:
@@ -155,11 +161,15 @@ def base_callers(lines, repo):
         want = re.compile(rf"\b(fn|def)\s+{re.escape(fname)}\b")
         try:
             with open(os.path.join(repo, path), errors="replace") as f:
-                line = next((i for i, text in enumerate(f, 1) if want.search(text)), None)
+                src = f.read().splitlines()
         except OSError:
-            line = None
-        if line:
-            out.append((caller, path, str(line)))
+            continue
+        i = next((i for i, text in enumerate(src) if want.search(text)), None)
+        if i is None:
+            continue
+        end = next((j for j in range(i + 1, len(src)) if BODY_END.match(src[j])), len(src))
+        if any(call.search(text) for text in src[i + 1 : end]):
+            out.append((caller, path, str(i + 1)))
     return out
 
 
@@ -226,16 +236,17 @@ def look(sym, repo, fresh):
     greps = run(["grep", "-rnw", "--include=*.rs", "--include=*.py", f"{name}(", *roots], repo) if roots else []
     # Standard-library calls with the same name (`fs::read_dir(`) are not this symbol.
     gr = grep_sites([ln for ln in greps if f"fs::{name}(" not in ln and f"os.{name}(" not in ln], name)
-    base = base_callers(run(["base", "ast", "query", "--calls", name], repo), repo)
-    # Definition, then callers from graphify, then base, then call sites only grep found, then callees.
+    base = base_callers(run(["base", "ast", "query", "--calls", name], repo), repo, name)
+    # Relevance order: definition, graphify callers, graphify callees, base callers grep confirms,
+    # then call sites only grep found. The cap (15) cuts from the end.
     for c, p, n in callers:
         locs.append((f"{p}:{n}", f"{p}:{n} {c}() calls it"))
+    for c, p, n in callees:
+        locs.append((f"{p}:{n}", f"{p}:{n} {name}() calls {c}()"))
     for c, p, n in base:
         locs.append((f"{p}:{n}", f"{p}:{n} {c} calls it"))
     for c, p, n in gr:
         locs.append((f"{p}:{n}", f"{p}:{n} {c}( call"))
-    for c, p, n in callees:
-        locs.append((f"{p}:{n}", f"{p}:{n} {name}() calls {c}()"))
     return locs, start, bool(locs)
 
 

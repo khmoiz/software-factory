@@ -148,6 +148,14 @@ class BriefMapTest(unittest.TestCase):
         self.brief_map("target")
         self.assertNotIn("ghost", self.read_map())
 
+    def test_base_caller_whose_body_lacks_the_whole_name_is_dropped(self):
+        # base matched `target_width` as a caller of `target`, but its body calls no `target(` identifier.
+        with open(os.path.join(self.d, "src", "c.py"), "w") as f:
+            f.write("def target_width():\n    return other_target_width()\n")
+        self.stub("base", "printf 'src/a.py:1  target()\\n  called_by:\\n    src/c.py → target_width()\\n'")
+        self.brief_map("target")
+        self.assertNotIn("target_width", self.read_map())
+
     def test_map_never_copies_source_text(self):
         self.brief_map("target")
         self.assertNotIn("SECRET-TOKEN-123", self.read_map())
