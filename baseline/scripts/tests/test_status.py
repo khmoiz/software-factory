@@ -126,7 +126,7 @@ class SettingsCellTest(unittest.TestCase):
 
 
 class RegistryTest(unittest.TestCase):
-    def test_projects_file_lists_the_three_repos_with_baselines(self):
+    def test_projects_file_lists_the_four_repos_with_baselines(self):
         projects = {p["repo"]: p["baseline"] for p in status.load_projects()}
         self.assertEqual(
             projects,
@@ -134,6 +134,7 @@ class RegistryTest(unittest.TestCase):
                 "khmoiz/loopview": "none yet",
                 "khmoiz/software-factory": "self",
                 "khmoiz/job-hunter": "none yet",
+                "khmoiz/monk": "none yet",
             },
         )
 
