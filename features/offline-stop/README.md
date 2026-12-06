@@ -75,6 +75,7 @@ Reviewer: `reviewer-sonnet`, one-shot, diff in the brief.
 
 ## Known limits
 
+- The UI fallback line can say "unavailable (request timeout)" for these errors. The log chain under it is still `APIConnectionError <- ConnectError <- gaierror ([Errno 8] nodename nor servname provided)`, so the check matches it.
 - A short DNS blip (`EAI_AGAIN`) ends the turn. This is the owner's intent: no network, no work.
 - The Kanban dispatcher can still start a new worker for the card later. That worker stops after 1 API call if the network is still down.
 - The agent does not start again by itself when the network comes back. Run the work again.
