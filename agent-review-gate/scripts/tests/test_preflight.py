@@ -218,7 +218,8 @@ class AcceptanceTest(PreflightTest):
         caller = os.path.join(self.tmp, "caller")
         os.makedirs(caller)
         self.write_graph(stamp="0" * 40)
-        stray = os.path.join(SCRIPTS, "map-rel87.md")
+        # preflight.py runs brief_map from its own folder, so the old ../ path lands one level above scripts/.
+        stray = os.path.normpath(os.path.join(os.path.dirname(PREFLIGHT), "..", "map-rel87.md"))
         try:
             r = subprocess.run(
                 [
