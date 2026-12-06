@@ -404,7 +404,7 @@ def step_graph(b, target):
     if fresh_clone:
         # A fresh clone has no .base/ folder: scaffold it, then sync the AST index once.
         run_out(["base", "scaffold"], target)
-        run_out(["base", "sync", "--ast"], target)
+        run_out(["base", "sync", "--ast", "--yes"], target)  # unattended: never wait on the file-count prompt
     else:
         # No index, or an index older than HEAD: sync once, then prove the index with a second check.
         run_out(["base", "sync", "--ast", "--incremental"], target)
