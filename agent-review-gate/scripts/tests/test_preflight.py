@@ -179,6 +179,8 @@ class AcceptanceTest(PreflightTest):
         self.assertEqual(code, 0, out)
         self.assertIn("FIXED identity", out)
         self.assertNotIn(PRIVATE, out)
+        self.assertNotIn("octo", out)  # the GitHub login is not printed
+        self.assertIn("set the repo email to the GitHub noreply address", out)
         read = subprocess.run(["git", "config", "--get", "user.email"], cwd=self.repo, capture_output=True, text=True)
         self.assertEqual(read.stdout.strip(), NOREPLY)
 
@@ -403,6 +405,48 @@ class NoMachineFactsTest(PreflightTest):
             with mock.patch("socket.gethostname", return_value="ZZHOSTQ7.local"):
                 line = preflight.clean_line("/home/zzhomeq7/x zzuserq7 zzhostq7.local zzuserq7x")
         self.assertEqual(line, "~/x <user> <host> zzuserq7x")
+
+    def test_real_home_is_replaced_even_when_home_env_is_elsewhere(self):
+        import pwd
+        from unittest import mock
+
+        real = pwd.getpwuid(os.getuid()).pw_dir
+        if real in ("", "/", "~"):
+            self.skipTest("no real home folder to test")
+        sys.path.insert(0, SCRIPTS)
+        try:
+            import preflight
+        finally:
+            sys.path.pop(0)
+        with mock.patch.dict(os.environ, {"HOME": "/tmp/zz-other-home"}):
+            line = preflight.clean_line(f"map: cannot read {real}/notes.md")
+        self.assertEqual(line, "map: cannot read ~/notes.md")
+        self.assertNotIn(real, line)
+
+    def test_map_error_line_goes_through_the_single_print_path(self):
+        import contextlib
+        import io
+        import pwd
+        from unittest import mock
+
+        real = pwd.getpwuid(os.getuid()).pw_dir
+        if real in ("", "/", "~"):
+            self.skipTest("no real home folder to test")
+        sys.path.insert(0, SCRIPTS)
+        try:
+            import preflight
+        finally:
+            sys.path.pop(0)
+        b = preflight.Block(os.path.join(self.tmp, "repo"))
+        b.add("FAIL", "map", f"brief_map: cannot read {real}/x.py as {self.FAKE_USER}")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"USER": self.FAKE_USER}), contextlib.redirect_stdout(buf):
+            b.emit()
+        out = buf.getvalue()
+        self.assertIn("~/x.py", out)
+        self.assertIn("<user>", out)
+        self.assertNotIn(real, out)
+        self.assertNotIn(self.FAKE_USER, out)
 
 
 class FormatTest(PreflightTest):

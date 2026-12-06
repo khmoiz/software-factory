@@ -132,19 +132,48 @@ def run_out(cmd, cwd, env=None):
     return r.returncode, r.stdout, r.stderr
 
 
-def clean_line(line):
-    """The last guard before print. The home path becomes ~, the user name <user>, the host name <host>.
+def machine_homes():
+    """Home folders to replace with ~: $HOME and the account's real home (pwd, Unix). Longest first."""
+    homes = {os.path.expanduser("~")}
+    if os.name != "nt":
+        try:
+            import pwd
 
-    Name matches ignore case and need a non-word edge, so a short user name does not cut into other words.
+            homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError, OSError):
+            pass
+    return sorted((h for h in homes if h not in ("", "~", "/")), key=len, reverse=True)
+
+
+def machine_logins():
+    """Login names to replace with <user>: $USER, $LOGNAME, the account name (pwd) and getpass."""
+    logins = {os.environ.get("USER"), os.environ.get("LOGNAME")}
+    if os.name != "nt":
+        try:
+            import pwd
+
+            logins.add(pwd.getpwuid(os.getuid()).pw_name)
+        except (ImportError, KeyError, OSError):
+            pass
+    try:
+        import getpass
+
+        logins.add(getpass.getuser())
+    except (ImportError, KeyError, OSError):
+        pass
+    return [n for n in logins if n]
+
+
+def clean_line(line):
+    """The last guard before print. The home folder becomes ~, the login name <user>, the host name <host>.
+
+    Name matches ignore case and need a non-word edge, so a short login name does not cut into other words.
     """
-    home = os.path.expanduser("~")
-    if home not in ("", "~"):
+    for home in machine_homes():
         line = line.replace(home, "~")
-    user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
     host = socket.gethostname() or ""
     names = [(n, "<host>") for n in {host, host.split(".")[0]} if n]
-    if user:
-        names.append((user, "<user>"))
+    names += [(n, "<user>") for n in machine_logins()]
     for name, mark in sorted(names, key=lambda pair: -len(pair[0])):
         line = re.sub(r"(?<![\w])" + re.escape(name) + r"(?![\w])", mark, line, flags=re.IGNORECASE)
     return line
@@ -252,7 +281,7 @@ def step_identity(b, target):
     if rc != 0:
         b.add("FAIL", "identity", "could not set the repo email", blocking=True)
         return
-    b.add("FIXED", "identity", f"repo email set to the noreply address of {user['login']}")
+    b.add("FIXED", "identity", "set the repo email to the GitHub noreply address")
 
 
 def step_hooks(b, target):
