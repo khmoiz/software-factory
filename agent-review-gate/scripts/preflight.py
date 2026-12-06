@@ -126,7 +126,7 @@ def base_index_age_ok(target, head_time):
 
 def run_out(cmd, cwd, env=None):
     try:
-        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600, env=env)
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600, env=env, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 1, "", str(exc)
     return r.returncode, r.stdout, r.stderr
