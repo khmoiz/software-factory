@@ -48,7 +48,10 @@ exit 1
 # base stub: `ast list` has one fresh row for FAKE_BASE_PATH; `sync` and `ensure` only log.
 FAKE_BASE = """#!/bin/sh
 echo "base $*" >> "$FAKE_LOG"
+if [ "$1" = scaffold ]; then mkdir -p .base; fi
 if [ "$1" = ast ] && [ "$2" = list ]; then
+  # FAKE_BASE_NEEDS_SCAFFOLD: like the real CLI, ast list fails until .base/ exists in the cwd.
+  if [ -n "$FAKE_BASE_NEEDS_SCAFFOLD" ] && [ ! -d .base ]; then echo "no .base folder" >&2; exit 1; fi
   echo "| app | entities | map | last synced |"
   echo "|-----|----------|-----|-------------|"
   if [ -z "$FAKE_BASE_NOROW" ] || [ -f "$FAKE_BASE_MARK" ]; then
@@ -195,6 +198,52 @@ class AcceptanceTest(PreflightTest):
         base_sha = git(self.repo, "rev-parse", "origin/main")
         self.assertEqual(git(wt, "rev-parse", "HEAD"), base_sha)
         self.assertEqual(git(wt, "rev-parse", "--abbrev-ref", "HEAD"), "feat/pf")
+
+    def test_fresh_clone_without_base_dir_ends_with_base_fixed(self):
+        # No .base/ in the clone: ast list fails, so preflight scaffolds, syncs, and rechecks.
+        self.write_graph(stamp=None, age_s=0)
+        env = {**self.env, "FAKE_BASE_NEEDS_SCAFFOLD": "1"}
+        self.assertFalse(os.path.isdir(os.path.join(self.repo, ".base")))
+        code, out, _ = self.preflight(self.repo, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertIn("FIXED base", out)
+        self.assertNotIn("FAIL base", out)
+        calls = self.calls()
+        self.assertIn("base scaffold", calls)
+        self.assertIn("base sync --ast", calls)
+        self.assertLess(calls.index("base scaffold"), calls.index("base sync --ast"))
+
+    def test_relative_map_out_lands_in_callers_folder(self):
+        # Run from another folder with a relative --map-out: the map must land there, not in the script folder.
+        caller = os.path.join(self.tmp, "caller")
+        os.makedirs(caller)
+        self.write_graph(stamp="0" * 40)
+        stray = os.path.join(SCRIPTS, "map-rel87.md")
+        try:
+            r = subprocess.run(
+                [
+                    sys.executable,
+                    PREFLIGHT,
+                    self.repo,
+                    "--min-gb",
+                    "0",
+                    "--sym",
+                    "a.py::f",
+                    "--map-out",
+                    "../map-rel87.md",
+                ],
+                capture_output=True,
+                text=True,
+                env=self.env,
+                cwd=caller,
+                timeout=120,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(os.path.isfile(os.path.join(self.tmp, "map-rel87.md")))
+            self.assertFalse(os.path.exists(stray))
+        finally:
+            if os.path.exists(stray):
+                os.remove(stray)  # the old behaviour leaves this untracked file in the factory repo
 
     def test_disk_fail_stops_the_run(self):
         code, out, _ = self.preflight(self.repo, "--min-gb", "100000000")
