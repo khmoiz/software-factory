@@ -1,0 +1,350 @@
+"""Tests for preflight.py on scratch git repos. graphify, gh and base are fake programs on PATH.
+
+Run: python3 -m unittest discover agent-review-gate/scripts/tests
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.join(HERE, "..")
+PREFLIGHT = os.path.join(SCRIPTS, "preflight.py")
+DISK_GUARD = os.path.join(SCRIPTS, "disk_guard.sh")
+PRIVATE = "secret.person@example.invalid"
+NOREPLY = "4242+octo@users.noreply.github.com"
+
+# graphify stub: `update <dir>` writes graph.json with NO built_at_commit (what a worktree graph looks like).
+FAKE_GRAPHIFY = """#!/bin/sh
+echo "graphify $*" >> "$FAKE_LOG"
+if [ "$1" = update ]; then
+  mkdir -p "$2/graphify-out"
+  # Like the real tool (probe 2026-12-06, loopview copy): the full update stamps HEAD, --no-cluster does not.
+  if [ "$3" = "--no-cluster" ] || [ -n "$FAKE_NO_STAMP" ]; then
+    printf '{"nodes": [], "links": []}' > "$2/graphify-out/graph.json"
+  else
+    printf '{"built_at_commit": "%s", "nodes": [], "links": []}' "$(git -C "$2" rev-parse HEAD)" > "$2/graphify-out/graph.json"
+  fi
+fi
+"""
+
+# ps stub: prints FAKE_PS (one process line, or nothing). Preflight only reads it.
+FAKE_PS = """#!/bin/sh
+printf '%s\\n' "$FAKE_PS"
+"""
+
+# gh stub: only `api user` answers, with the id and login (never the private email).
+FAKE_GH = """#!/bin/sh
+echo "gh $*" >> "$FAKE_LOG"
+if [ "$1" = api ] && [ "$2" = user ]; then echo '{"id": 4242, "login": "octo"}'; exit 0; fi
+exit 1
+"""
+
+# base stub: `ast list` has one fresh row for FAKE_BASE_PATH; `sync` and `ensure` only log.
+FAKE_BASE = """#!/bin/sh
+echo "base $*" >> "$FAKE_LOG"
+if [ "$1" = ast ] && [ "$2" = list ]; then
+  echo "| app | entities | map | last synced |"
+  echo "|-----|----------|-----|-------------|"
+  if [ -z "$FAKE_BASE_NOROW" ] || [ -f "$FAKE_BASE_MARK" ]; then
+    echo "| repo | 3 | $FAKE_BASE_PATH | 2099-01-01T00:00:00+00:00 |"
+  fi
+fi
+if [ "$1" = sync ] && [ -n "$FAKE_BASE_SYNC_CREATES" ]; then touch "$FAKE_BASE_MARK"; fi
+exit 0
+"""
+
+
+def git(cwd, *args):
+    return subprocess.run(
+        ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+class PreflightTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="pf-test-")
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        self.log = os.path.join(self.tmp, "calls.log")
+        open(self.log, "w").close()
+        for name, body in (("graphify", FAKE_GRAPHIFY), ("gh", FAKE_GH), ("base", FAKE_BASE), ("ps", FAKE_PS)):
+            path = os.path.join(self.bin, name)
+            with open(path, "w") as fh:
+                fh.write(body)
+            os.chmod(path, 0o755)
+        # origin (bare) with one commit on main, and a clone that is the repo under test.
+        self.origin = os.path.join(self.tmp, "origin.git")
+        seed = os.path.join(self.tmp, "seed")
+        os.makedirs(seed)
+        git(seed, "init", "-q", "-b", "main")
+        with open(os.path.join(seed, "a.py"), "w") as fh:
+            fh.write("def f():\n    return 1\n")
+        git(seed, "add", "a.py")
+        git(seed, "commit", "-q", "-m", "init")
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "main", self.origin], check=True
+        )  # not master: Linux default
+        git(seed, "remote", "add", "origin", self.origin)
+        git(seed, "push", "-q", "origin", "main")
+        self.repo = os.path.join(self.tmp, "repo")
+        subprocess.run(["git", "clone", "-q", self.origin, self.repo], check=True, capture_output=True)
+        git(self.repo, "config", "user.email", "t@example.invalid")
+        self.base_path = os.path.join(os.path.realpath(self.repo), ".base-ast", "ast.ttl")
+        self.env = {
+            **os.environ,
+            "PATH": self.bin + os.pathsep + os.environ["PATH"],
+            "FAKE_LOG": self.log,
+            "FAKE_BASE_PATH": self.base_path,
+            "FAKE_BASE_MARK": os.path.join(self.tmp, "base-indexed"),
+        }
+        self.orig_path = os.environ["PATH"]
+
+    def tearDown(self):
+        # trash is the owner's delete tool; a test tree is removed with shutil (scratch dirs only).
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def preflight(self, *args, env=None):
+        r = subprocess.run(
+            [sys.executable, PREFLIGHT, *args], capture_output=True, text=True, env=env or self.env, timeout=120
+        )
+        # Collapse the column padding so assertions read "FIXED worktree", not the padded columns.
+        out = "\n".join(" ".join(ln.split()) for ln in r.stdout.splitlines())
+        return r.returncode, out, r.stderr
+
+    def calls(self):
+        with open(self.log) as fh:
+            return fh.read()
+
+    def write_graph(self, stamp=None, age_s=None):
+        d = os.path.join(self.repo, "graphify-out")
+        os.makedirs(d, exist_ok=True)
+        data = {"nodes": [], "links": []}
+        if stamp is not None:
+            data["built_at_commit"] = stamp
+        path = os.path.join(d, "graph.json")
+        with open(path, "w") as fh:
+            json.dump(data, fh)
+        if age_s is not None:
+            t = time.time() - age_s
+            os.utime(path, (t, t))
+
+
+class AcceptanceTest(PreflightTest):
+    def test_stale_graph_gets_full_rebuild(self):
+        # Stamp names another commit: brief_map says stale, so preflight runs the full graphify update once.
+        self.write_graph(stamp="0" * 40)
+        code, out, _ = self.preflight(self.repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn("FIXED graph", out)
+        self.assertIn("update " + self.repo, self.calls())
+        self.assertNotIn("--no-cluster", self.calls())
+        head = git(self.repo, "rev-parse", "HEAD")
+        with open(os.path.join(self.repo, "graphify-out", "graph.json")) as fh:
+            self.assertEqual(json.load(fh)["built_at_commit"], head)
+        code, out, _ = self.preflight(self.repo)
+        self.assertIn("OK graph", out)
+        self.assertEqual(self.calls().count("graphify update"), 1)
+
+    def test_missing_stamp_triggers_full_rebuild(self):
+        # A worktree graph written with --no-cluster has no stamp: preflight runs the full update, not a skip.
+        self.write_graph(stamp=None, age_s=0)
+        code, out, _ = self.preflight(self.repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn("FIXED graph", out)
+        self.assertEqual(self.calls().count("graphify update"), 1)
+        self.assertNotIn("--no-cluster", self.calls())
+
+    def test_stamp_still_missing_after_rebuild_falls_back_to_mtime(self):
+        # If even the full update writes no stamp, the mtime check decides, and the line says so.
+        env = {**self.env, "FAKE_NO_STAMP": "1"}
+        self.write_graph(stamp=None, age_s=86400 * 3)
+        code, out, _ = self.preflight(self.repo, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertIn("FIXED graph", out)
+        self.assertIn("fresh by mtime", out)
+
+    def test_private_email_is_fixed_and_never_printed(self):
+        git(self.repo, "config", "user.email", PRIVATE)
+        code, out, _ = self.preflight(self.repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn("FIXED identity", out)
+        self.assertNotIn(PRIVATE, out)
+        read = subprocess.run(["git", "config", "--get", "user.email"], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(read.stdout.strip(), NOREPLY)
+
+    def test_missing_worktree_is_made_from_base(self):
+        wt = os.path.join(self.tmp, "wt-preflight")
+        code, out, _ = self.preflight(self.repo, "--new-worktree", wt, "--branch", "feat/pf")
+        self.assertEqual(code, 0, out)
+        self.assertIn("FIXED worktree", out)
+        base_sha = git(self.repo, "rev-parse", "origin/main")
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), base_sha)
+        self.assertEqual(git(wt, "rev-parse", "--abbrev-ref", "HEAD"), "feat/pf")
+
+    def test_disk_fail_stops_the_run(self):
+        code, out, _ = self.preflight(self.repo, "--min-gb", "100000000")
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        self.assertTrue(lines[1].startswith("FAIL disk"), out)
+        self.assertEqual(len(lines), 3, out)  # header, disk FAIL, result: no later step ran
+        self.assertNotIn("graphify", self.calls())
+
+
+class DiskGuardTest(unittest.TestCase):
+    """disk_guard.sh reads free space with df -Pk (POSIX). A fake df stands in for each case."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="pf-df-")
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def guard(self, df_output, *args):
+        df = os.path.join(self.bin, "df")
+        with open(df, "w") as fh:
+            fh.write("#!/bin/sh\ncat <<'DFEOF'\n" + df_output + "\nDFEOF\n")
+        os.chmod(df, 0o755)
+        env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
+        return subprocess.run(["bash", DISK_GUARD, *args], capture_output=True, text=True, env=env)
+
+    def test_posix_df_gives_gb(self):
+        out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100000000 1 52428800 1% /"
+        r = self.guard(out, "20")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("disk ok: 50 GB free", r.stdout)
+
+    def test_low_disk_fails(self):
+        out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100000000 1 52428800 1% /"
+        r = self.guard(out, "100")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("DISK LOW: 50 GB free", r.stderr)
+
+    def test_unreadable_df_fails_clearly(self):
+        r = self.guard("garbage output", "20")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("DISK UNKNOWN", r.stderr)
+        self.assertNotIn("disk ok", r.stdout)
+
+    def test_real_df(self):
+        r = subprocess.run(["bash", DISK_GUARD, "1"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"disk ok: \d+ GB free")
+
+
+class RunningRefreshTest(PreflightTest):
+    def running(self, line):
+        return {**self.env, "FAKE_PS": line, "PREFLIGHT_WAIT_S": "1"}
+
+    def test_running_graphify_update_is_waited_on_and_not_rebuilt(self):
+        env = self.running(f"4242 graphify update {self.repo}")
+        self.write_graph(stamp=None, age_s=0)
+        code, out, _ = self.preflight(self.repo, env=env)
+        self.assertIn("FAIL graph", out)
+        self.assertIn("4242", out)
+        self.assertNotIn("graphify update", self.calls())
+
+    def test_real_interpreter_process_is_detected(self):
+        # The real shape: python3 <path>/graphify update <repo>. ps shows the interpreter first.
+        fake = os.path.join(self.tmp, "graphify")
+        with open(fake, "w") as fh:
+            fh.write("import time\ntime.sleep(60)\n")
+        proc = subprocess.Popen([sys.executable, fake, "update", self.repo])
+        try:
+            time.sleep(0.5)
+            env = {**self.env, "PATH": self.orig_path, "PREFLIGHT_WAIT_S": "1"}
+            code, out, _ = self.preflight(self.repo, env=env)
+        finally:
+            proc.kill()
+            proc.wait()
+        self.assertIn("FAIL graph", out, out)
+        self.assertIn("still running", out, out)
+        self.assertNotIn("graphify update", self.calls())
+
+    def test_other_repo_update_is_ignored(self):
+        env = self.running(f"4242 graphify update {self.repo}-other")
+        self.write_graph(stamp=None, age_s=0)
+        code, out, _ = self.preflight(self.repo, env=env)
+        self.assertIn("FIXED graph", out)  # not blocked: the rebuild ran
+        self.assertIn("graphify update", self.calls())
+
+    def test_no_running_refresh_continues(self):
+        self.write_graph(stamp="0" * 40)
+        code, out, _ = self.preflight(self.repo, env=self.running(""))
+        self.assertIn("FIXED graph", out)
+
+
+class BaseAndWorktreeTest(PreflightTest):
+    def test_base_without_index_after_sync_is_a_non_blocking_fail(self):
+        self.write_graph(stamp=None, age_s=0)
+        env = {**self.env, "FAKE_BASE_NOROW": "1"}
+        code, out, _ = self.preflight(self.repo, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertIn("FAIL base no index for this repo (run: base sync --ast)", out)
+        self.assertIn("base sync", self.calls())
+        self.assertNotIn("FIXED base", out)
+
+    def test_base_index_created_by_sync_is_fixed_after_recheck(self):
+        self.write_graph(stamp=None, age_s=0)
+        env = {**self.env, "FAKE_BASE_NOROW": "1", "FAKE_BASE_SYNC_CREATES": "1"}
+        code, out, _ = self.preflight(self.repo, env=env)
+        self.assertIn("FIXED base", out)
+
+    def test_refused_worktree_leaves_no_branch(self):
+        wt = os.path.join(self.tmp, "busy")
+        os.makedirs(wt)
+        with open(os.path.join(wt, "keep.txt"), "w") as fh:
+            fh.write("not empty")
+        code, out, _ = self.preflight(self.repo, "--new-worktree", wt, "--branch", "feat/refused")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL worktree", out)
+        read = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", "refs/heads/feat/refused"], cwd=self.repo, capture_output=True
+        )
+        self.assertNotEqual(read.returncode, 0)
+
+    def test_ahead_count_is_printed(self):
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "local only")
+        self.write_graph(stamp=None, age_s=0)
+        code, out, _ = self.preflight(self.repo)
+        self.assertIn("OK git ahead 1, behind 0 of origin/main", out)
+        self.assertNotIn("level", out.split("git ahead")[0])
+
+    def test_toolchain_is_not_checked_without_tomllib(self):
+        self.write_graph(stamp=None, age_s=0)
+        wrapper = (
+            "import sys, runpy\n"
+            "sys.modules['tomllib'] = None\n"  # any import of tomllib now fails, as on Python 3.9
+            f"sys.argv = [{PREFLIGHT!r}, {self.repo!r}]\n"
+            f"runpy.run_path({PREFLIGHT!r}, run_name='__main__')\n"
+        )
+        r = subprocess.run([sys.executable, "-c", wrapper], capture_output=True, text=True, env=self.env)
+        out = "\n".join(" ".join(ln.split()) for ln in r.stdout.splitlines())
+        self.assertIn("OK toolchain not checked (Python < 3.11)", out, r.stderr)
+        self.assertIn("graph", out)  # the rest still ran
+
+
+class FormatTest(PreflightTest):
+    def test_block_is_at_most_12_lines_with_status_words(self):
+        self.write_graph(stamp=None, age_s=0)
+        code, out, _ = self.preflight(self.repo, "--sym", "a.py::f")
+        lines = out.splitlines()
+        self.assertLessEqual(len(lines), 12, out)
+        for ln in lines[1:-1]:
+            self.assertRegex(ln, r"^(OK|FIXED|FAIL)\s", ln)
+        self.assertTrue(lines[-1].startswith("result:"), out)
+
+
+if __name__ == "__main__":
+    unittest.main()
