@@ -111,7 +111,7 @@ def explain_facts(lines):
             defn = (m.group(1), m.group(2))
         m = re.match(r"\s*(<--|-->)\s+(\S+)\s+\[calls\].*?\s(\S+):L(\d+)\s*$", ln)
         if m:
-            conns.append((m.group(1), m.group(2).removesuffix("()"), m.group(3), m.group(4)))
+            conns.append((m.group(1), m.group(2).lstrip(".").removesuffix("()"), m.group(3), m.group(4)))
     return defn, conns
 
 
@@ -126,7 +126,9 @@ def query_edges(lines, name):
         m = EDGE_RE.match(ln)
         if not m:
             continue
-        src, dst, path, line = m.group(1).removesuffix("()"), m.group(2).removesuffix("()"), m.group(3), m.group(4)
+        src = m.group(1).lstrip(".").removesuffix("()")
+        dst = m.group(2).lstrip(".").removesuffix("()")
+        path, line = m.group(3), m.group(4)
         if dst == name:
             callers.append((src, path, line))
         elif src == name:
@@ -173,14 +175,29 @@ def base_callers(lines, repo, name):
     return out
 
 
-def grep_sites(lines, name):
-    """`path:line:text` -> (name, path, line). The source text is dropped on purpose."""
+def call_sites(lines, name):
+    """grep hits `path:line:text` -> (name, path, line) when the text calls `name(` as a whole identifier.
+
+    grep finds `name(`, `name::` and `.name(`. The Python check then keeps only a whole-identifier call,
+    so `cards_list_width(` is not a call of `cards`. The source text is dropped on purpose.
+    """
+    call = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}\s*\(")
     out = []
     for ln in lines:
-        m = re.match(r"([^:]+):(\d+):", ln)
-        if m:
+        m = re.match(r"([^:]+):(\d+):(.*)", ln)
+        if m and call.search(m.group(3)) and not re.search(rf"\b(fn|def)\s+{re.escape(name)}\b", m.group(3)):
             out.append((name, m.group(1), m.group(2)))
     return out
+
+
+def grouped(rows, label_of):
+    """(caller, path, line) rows -> one entry per (path, caller): (path, [lines in order], label)."""
+    groups = {}
+    for c, p, n in rows:
+        ns = groups.setdefault((p, c), [])
+        if n not in ns:
+            ns.append(n)
+    return [(p, ns, label_of(c)) for (p, c), ns in groups.items()]
 
 
 def decisions(lines):
@@ -212,7 +229,7 @@ def look(sym, repo, fresh):
         elif rc == 0:
             defn, conns = explain_facts(lines)
             if defn:
-                locs.append((f"{defn[0]}:{defn[1]}", f"{defn[0]}:{defn[1]} {name}()"))
+                locs.append((defn[0], [defn[1]], f"{name}()"))
             callers += [(c, p, n) for d, c, p, n in conns if d == "<--"]
             # Method calls on std types (`.ok()`) are not this code's callees: skip them.
             callees += [(c, p, n) for d, c, p, n in conns if d == "-->" and not c.startswith(".")]
@@ -233,20 +250,25 @@ def look(sym, repo, fresh):
         start.append(f'next: grep -rn "{name}(" src tests')
     # Only existing folders: GNU grep exits 2 on a missing one, even when it found matches.
     roots = [r for r in ("src", "tests", "scripts") if os.path.isdir(os.path.join(repo, r))]
-    greps = run(["grep", "-rnw", "--include=*.rs", "--include=*.py", f"{name}(", *roots], repo) if roots else []
+    # A whole-identifier call: `name(`, `name::` or `.name(`. The Python check in call_sites keeps
+    # only calls with a `(`, so `claude::name(2)` and `x.name(1)` count and `cards_list_width(` does not.
+    pat = rf"(^|[^A-Za-z0-9_]){re.escape(name)}[[:space:]]*(\(|::)"
+    greps = run(["grep", "-rnE", "--include=*.rs", "--include=*.py", pat, *roots], repo) if roots else []
     # Standard-library calls with the same name (`fs::read_dir(`) are not this symbol.
-    gr = grep_sites([ln for ln in greps if f"fs::{name}(" not in ln and f"os.{name}(" not in ln], name)
-    base = base_callers(run(["base", "ast", "query", "--calls", name], repo), repo, name)
-    # Relevance order: definition, graphify callers, graphify callees, base callers grep confirms,
-    # then call sites only grep found. The cap (15) cuts from the end.
-    for c, p, n in callers:
-        locs.append((f"{p}:{n}", f"{p}:{n} {c}() calls it"))
-    for c, p, n in callees:
-        locs.append((f"{p}:{n}", f"{p}:{n} {name}() calls {c}()"))
-    for c, p, n in base:
-        locs.append((f"{p}:{n}", f"{p}:{n} {c} calls it"))
-    for c, p, n in gr:
-        locs.append((f"{p}:{n}", f"{p}:{n} {c}( call"))
+    gr = call_sites([ln for ln in greps if f"fs::{name}(" not in ln and f"os.{name}(" not in ln], name)
+    base = [
+        (c.lstrip(".").removesuffix("()"), p, n)
+        for c, p, n in base_callers(run(["base", "ast", "query", "--calls", name], repo), repo, name)
+    ]
+    # Relevance order: definition, graphify callers, graphify callees, base callers grep confirms
+    # (only when graphify did not already name the caller: base gives a definition line, not a call line),
+    # then call sites only grep found. Each caller function is one entry with its line numbers.
+    graph_callers = {(p, c) for c, p, _ in callers}
+    base = [row for row in base if (row[1], row[0]) not in graph_callers]
+    locs += grouped(callers, lambda c: f"{c}() calls it")
+    locs += grouped(callees, lambda c: f"{name}() calls {c}()")
+    locs += grouped(base, lambda c: f"{c}() calls it")
+    locs += grouped(gr, lambda _c: f"{name}( call")
     return locs, start, bool(locs)
 
 
@@ -270,12 +292,14 @@ def main() -> None:
             hits += 1
         starts.append(f"### Start here: `{s}`\n" + "\n".join(x if x.startswith("  ") else f"- {x}" for x in sym_start))
         taken = 0
-        for key, text in sym_locs:
-            if key in seen:
+        for path, lns, label in sym_locs:
+            # A line another source already listed is dropped; the rest of the caller entry stays.
+            fresh_lns = [x for x in lns if f"{path}:{x}" not in seen]
+            if not fresh_lns:
                 continue
-            seen.add(key)
+            seen.update(f"{path}:{x}" for x in fresh_lns)
             if taken < share:
-                locs.append(text)
+                locs.append(f"{path}:{','.join(fresh_lns)} {label}")
                 taken += 1
             else:
                 dropped += 1

@@ -156,6 +156,40 @@ class BriefMapTest(unittest.TestCase):
         self.brief_map("target")
         self.assertNotIn("target_width", self.read_map())
 
+    def test_calls_with_arguments_methods_and_paths_are_found(self):
+        # grep -w missed `hms(5)`: a word character after `(` ends the match. These must all count.
+        with open(os.path.join(self.d, "src", "t.py"), "w") as f:
+            f.write(
+                "def hms(secs):\n    return secs\n\ndef use():\n    hms(5)\n    x = obj.hms(1)\n    y = mod.hms(2)\n"
+            )
+        self.stub("graphify", "exit 4")
+        self.stub("base", "exit 0")
+        self.brief_map("hms")
+        self.assertIn("src/t.py:5,6,7 hms( call", self.read_map())
+
+    def test_false_identifier_match_is_not_a_call(self):
+        # `cards_list_width(` contains `cards` but does not call it.
+        with open(os.path.join(self.d, "src", "t.py"), "w") as f:
+            f.write("def cards():\n    pass\n\ndef use():\n    cards_list_width(3)\n")
+        self.stub("graphify", "exit 4")
+        self.stub("base", "exit 0")
+        self.brief_map("cards")
+        text = self.read_map()
+        self.assertNotIn("cards_list_width", text)
+        self.assertNotIn("src/t.py", text)
+
+    def test_caller_with_two_call_lines_is_one_entry(self):
+        self.stub(
+            "graphify",
+            'case "$1" in explain) exit 4;; query) printf '
+            "'EDGE helper() --calls [EXTRACTED context=call]--> target() at=src/b.py:L3\\n"
+            "EDGE helper() --calls [EXTRACTED context=call]--> target() at=src/b.py:L4\\n'; exit 0;; esac",
+        )
+        self.brief_map("target")
+        text = self.read_map()
+        self.assertEqual(text.count("helper() calls it"), 1)
+        self.assertIn("src/b.py:3,4 helper() calls it", text)
+
     def test_map_never_copies_source_text(self):
         self.brief_map("target")
         self.assertNotIn("SECRET-TOKEN-123", self.read_map())
