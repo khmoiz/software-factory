@@ -72,4 +72,4 @@ Existing files in the target repo are not overwritten. Resolve them by hand.
 
 - Unit tests: `python3 -m unittest discover baseline/scripts/tests`. `status.py` needs PyYAML (`pip install pyyaml`).
 - Workflow lint: `actionlint -ignore 'property "workflow_sha" is not defined' .github/workflows/*.yml baseline/workflows/*.yml`. The ignore covers `job.workflow_sha`, which this actionlint version does not know.
-- Writing check: `python3 /Users/gahmak/.hermes/skills/creative/asd-ste100/scripts/ste-lint.py baseline/README.md`
+- Writing check: `python3 ~/.hermes/skills/creative/asd-ste100/scripts/ste-lint.py baseline/README.md`
