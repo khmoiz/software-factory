@@ -179,6 +179,8 @@ class AcceptanceTest(PreflightTest):
         self.assertEqual(code, 0, out)
         self.assertIn("FIXED identity", out)
         self.assertNotIn(PRIVATE, out)
+        self.assertNotIn("octo", out)  # the GitHub login is not printed
+        self.assertIn("set the repo email to the GitHub noreply address", out)
         read = subprocess.run(["git", "config", "--get", "user.email"], cwd=self.repo, capture_output=True, text=True)
         self.assertEqual(read.stdout.strip(), NOREPLY)
 
@@ -223,24 +225,31 @@ class DiskGuardTest(unittest.TestCase):
         out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100000000 1 52428800 1% /"
         r = self.guard(out, "20")
         self.assertEqual(r.returncode, 0)
-        self.assertIn("disk ok: 50 GB free", r.stdout)
+        self.assertEqual(r.stdout.strip(), "disk ok")
+        self.assertNoFacts(r.stdout + r.stderr)
 
     def test_low_disk_fails(self):
         out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100000000 1 52428800 1% /"
         r = self.guard(out, "100")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("DISK LOW: 50 GB free", r.stderr)
+        self.assertIn("DISK LOW: below 100 GB", r.stderr)
+        self.assertNoFacts(r.stdout + r.stderr)
+
+    def assertNoFacts(self, text):
+        self.assertNotRegex(text, r"\d+(\.\d+)?\s*GB free")
 
     def test_unreadable_df_fails_clearly(self):
         r = self.guard("garbage output", "20")
         self.assertEqual(r.returncode, 1)
         self.assertIn("DISK UNKNOWN", r.stderr)
         self.assertNotIn("disk ok", r.stdout)
+        self.assertNoFacts(r.stdout + r.stderr)
 
     def test_real_df(self):
         r = subprocess.run(["bash", DISK_GUARD, "1"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertRegex(r.stdout, r"disk ok: \d+ GB free")
+        self.assertEqual(r.stdout.strip(), "disk ok")
+        self.assertNoFacts(r.stdout + r.stderr)
 
 
 class RunningRefreshTest(PreflightTest):
@@ -333,6 +342,111 @@ class BaseAndWorktreeTest(PreflightTest):
         out = "\n".join(" ".join(ln.split()) for ln in r.stdout.splitlines())
         self.assertIn("OK toolchain not checked (Python < 3.11)", out, r.stderr)
         self.assertIn("graph", out)  # the rest still ran
+
+
+class NoMachineFactsTest(PreflightTest):
+    """Preflight prints no home path, user name, host name, free amount or time stamp."""
+
+    FAKE_HOME_NAME = "zzhomeq7"
+    FAKE_USER = "zzuserq7"
+    FAKE_HOST = "zzhostq7"
+
+    def run_as_fake_machine(self, *args):
+        fake_home = os.path.join(self.tmp, self.FAKE_HOME_NAME)
+        os.makedirs(fake_home, exist_ok=True)  # disk_guard reads free space of $HOME, so it must exist
+        env = {
+            **self.env,
+            "HOME": fake_home,
+            "USER": self.FAKE_USER,
+        }
+        # socket.gethostname is patched before preflight runs, so the host name is a fake one.
+        wrapper = (
+            "import socket, sys, runpy\n"
+            f"socket.gethostname = lambda: {self.FAKE_HOST + '.local'!r}\n"
+            f"sys.argv = [{PREFLIGHT!r}, *{list(args)!r}]\n"
+            f"runpy.run_path({PREFLIGHT!r}, run_name='__main__')\n"
+        )
+        r = subprocess.run([sys.executable, "-c", wrapper], capture_output=True, text=True, env=env, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_output_has_no_home_user_host_free_amount_or_time_stamp(self):
+        self.write_graph(stamp=None, age_s=0)
+        wt = os.path.join(self.tmp, "wt-q7")
+        code, out = self.run_as_fake_machine(
+            self.repo,
+            "--min-gb",
+            "1",
+            "--sym",
+            "a.py::f",
+            "--map-out",
+            os.path.join(self.tmp, "map-q7.md"),
+            "--new-worktree",
+            wt,
+            "--branch",
+            "feat/q7",
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("FIXED worktree", out)
+        for secret in (self.FAKE_HOME_NAME, self.FAKE_USER, self.FAKE_HOST, self.tmp, self.repo):
+            self.assertNotIn(secret, out)
+        self.assertNotRegex(out, r"\d+(\.\d+)?\s*GB free")
+        self.assertNotRegex(out, r"\d{4}-\d{2}-\d{2}")  # no date or time stamp
+        self.assertIn("preflight: wt-q7.", out)  # the folder name only, here the new worktree
+
+    def test_clean_line_replaces_home_user_and_host(self):
+        from unittest import mock
+
+        sys.path.insert(0, SCRIPTS)
+        try:
+            import preflight
+        finally:
+            sys.path.pop(0)
+        with mock.patch.dict(os.environ, {"HOME": "/home/zzhomeq7", "USER": "zzuserq7"}):
+            with mock.patch("socket.gethostname", return_value="ZZHOSTQ7.local"):
+                line = preflight.clean_line("/home/zzhomeq7/x zzuserq7 zzhostq7.local zzuserq7x")
+        self.assertEqual(line, "~/x <user> <host> zzuserq7x")
+
+    def test_real_home_is_replaced_even_when_home_env_is_elsewhere(self):
+        import pwd
+        from unittest import mock
+
+        real = pwd.getpwuid(os.getuid()).pw_dir
+        if real in ("", "/", "~"):
+            self.skipTest("no real home folder to test")
+        sys.path.insert(0, SCRIPTS)
+        try:
+            import preflight
+        finally:
+            sys.path.pop(0)
+        with mock.patch.dict(os.environ, {"HOME": "/tmp/zz-other-home"}):
+            line = preflight.clean_line(f"map: cannot read {real}/notes.md")
+        self.assertEqual(line, "map: cannot read ~/notes.md")
+        self.assertNotIn(real, line)
+
+    def test_map_error_line_goes_through_the_single_print_path(self):
+        import contextlib
+        import io
+        import pwd
+        from unittest import mock
+
+        real = pwd.getpwuid(os.getuid()).pw_dir
+        if real in ("", "/", "~"):
+            self.skipTest("no real home folder to test")
+        sys.path.insert(0, SCRIPTS)
+        try:
+            import preflight
+        finally:
+            sys.path.pop(0)
+        b = preflight.Block(os.path.join(self.tmp, "repo"))
+        b.add("FAIL", "map", f"brief_map: cannot read {real}/x.py as {self.FAKE_USER}")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"USER": self.FAKE_USER}), contextlib.redirect_stdout(buf):
+            b.emit()
+        out = buf.getvalue()
+        self.assertIn("~/x.py", out)
+        self.assertIn("<user>", out)
+        self.assertNotIn(real, out)
+        self.assertNotIn(self.FAKE_USER, out)
 
 
 class FormatTest(PreflightTest):
