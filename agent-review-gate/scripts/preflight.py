@@ -126,7 +126,7 @@ def base_index_age_ok(target, head_time):
 
 def run_out(cmd, cwd, env=None):
     try:
-        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600, env=env)
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600, env=env, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 1, "", str(exc)
     return r.returncode, r.stdout, r.stderr
@@ -397,16 +397,23 @@ def step_graph(b, target):
     if ok is True:
         b.add("OK", "base", bnote)
         return
-    if bnote == "base ast list failed":
-        b.add("FAIL", "base", "base ast list failed")
+    fresh_clone = bnote == "base ast list failed" and not os.path.isdir(os.path.join(target, ".base"))
+    if bnote == "base ast list failed" and not fresh_clone:
+        b.add("FAIL", "base", "base ast list failed (run: base scaffold, then base sync --ast)")
         return
-    # No index, or an index older than HEAD: sync once, then prove the index with a second check.
-    run_out(["base", "sync", "--ast", "--incremental"], target)
+    if fresh_clone:
+        # A fresh clone has no .base/ folder: scaffold it, then sync the AST index once.
+        run_out(["base", "scaffold"], target)
+        run_out(["base", "sync", "--ast", "--yes"], target)  # unattended: never wait on the file-count prompt
+    else:
+        # No index, or an index older than HEAD: sync once, then prove the index with a second check.
+        run_out(["base", "sync", "--ast", "--incremental"], target)
     ok, bnote = base_index_age_ok(target, head_time)
     if ok is True:
-        b.add("FIXED", "base", f"{bnote} after base sync")
+        b.add("FIXED", "base", f"{bnote} after base {'scaffold and sync' if fresh_clone else 'sync'}")
     elif ok is None:
-        b.add("FAIL", "base", "no index for this repo (run: base sync --ast)")
+        cmd = "base scaffold, then base sync --ast" if fresh_clone else "base sync --ast"
+        b.add("FAIL", "base", f"no index for this repo (run: {cmd})")
     else:
         b.add("FAIL", "base", f"{bnote} after sync (run: base sync --ast)")
 
@@ -438,6 +445,9 @@ def main(argv=None):
     p.add_argument("--map-out")
     p.add_argument("--min-gb", type=int, default=20)
     a = p.parse_args(argv)
+    # Resolve now, against the caller's folder: map.py runs with cwd at the script folder.
+    if a.map_out:
+        a.map_out = os.path.abspath(a.map_out)
     repo = os.path.abspath(os.path.expanduser(a.repo_dir))
     b = Block(repo)
     if not step_disk(b, a.min_gb):
