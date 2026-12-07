@@ -12,7 +12,7 @@ The first-pass rate can go up when reviews get weaker. Reviewers already missed 
 - `replay.py`: for one brief version, it fills a blind brief per case and runs one reviewer per case with `hermes chat --oneshot` on a cheap model (`REPLAY_MODEL`, default `claude-haiku-4-5`). It prints the catch rate, the false CHANGES rate and the cost.
 - Blind: the checkout fetches only the head and base commits. The brief gives the diff file and the ticket body. It gives no PR thread, no review comment and no later commit. gh gets no token, so the reviewer cannot read the thread or post.
 - Catch: the verdict is CHANGES and one `Blocker:` line matches the case regex.
-- Cache: one result per brief version (the template blob sha) and case, under `~/.cache/software-factory/replay/`. A rerun of a brief costs nothing.
+- Cache: one raw answer per brief version (the template blob sha), model and case, under `~/.cache/software-factory/replay/`. The score is computed at print time, so a scorer fix applies to cached runs. Score-only entries are misses. Model-less entries from the first run are read only for the default model. A rerun of a brief costs nothing.
 - Rerun rule (`--against <old ref>`): a bug case that the old arm caught and the new arm missed runs 2 more times. 2 misses in 3 print `STOP` and exit 1. Add each escaped defect as a new case, up to 10.
 
 ## Cases
