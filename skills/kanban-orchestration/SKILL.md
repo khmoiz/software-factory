@@ -76,7 +76,7 @@ To finish the tail of a batch without spending orchestrator turns on polling, ru
 
 ## Procedure
 1. **Orient.** Run `kanban_list`, `hermes profile list`, `hermes auth list` and `hermes config get delegation`. Smoke-test every route you plan to use with `hermes chat -Q --provider P --model M -q "Reply with exactly: OK"` before assigning work to it.
-2. **Profiles: one per role,** named after their role so the ledger explains itself: `worker-haiku`, `worker-luna`, `reviewer-sonnet`, `reviewer-sol`, `planner` (Opus), `dissenter` (Sonnet; one-shot: `hermes -p planner chat --query-file <brief> --oneshot -Q`, same for `dissenter`).
+2. **Profiles: one per role,** named after their role so the ledger explains itself: `worker-haiku`, `worker-luna`, `reviewer-sonnet`, `reviewer-sol`, `planner` (Opus), `dissenter` (Opus; one-shot: `hermes -p planner chat --query-file <brief> --oneshot -Q`, same for `dissenter`).
    - Create each with `hermes profile create NAME --clone`. Messaging tokens are not copied.
    - Then set the model: `hermes -p NAME config set model.provider P` and `... model.default M`.
    - Read back `hermes -p NAME config get model` and `... config get fallback_providers`. A clone can keep the source profile's `base_url`, `api_mode`, `key_env` and fallbacks (the CLI prints a warning), which sends the new model to the wrong endpoint. For Anthropic set `model.base_url https://api.anthropic.com`, `model.api_mode anthropic_messages`, unset `model.key_env`, then smoke-test with `hermes -p NAME chat -Q -q "Reply with exactly: OK"`.

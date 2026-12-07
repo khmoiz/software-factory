@@ -86,7 +86,7 @@ plugins:
 model:
   # Default model to use (can be overridden with --model flag)
   # Both "default" and "model" work as the key name here.
-  default: "claude-sonnet-5-5"
+  default: "claude-opus-5-5"
 
   # Inference provider selection:
   #   "auto"         - Auto-detect from credentials (default)
@@ -119,7 +119,7 @@ model:
   #   It works with both no-auth and auth-enabled server modes.
   #
   # Can also be overridden for a single invocation with the --provider flag.
-  provider: anthropic
+  provider: anthropic  # owner 2026-11-16 03:3x: was openai-codex, which rejects claude-opus-5-5
   base_url: https://api.anthropic.com
   api_mode: ""
 kanban:
@@ -882,6 +882,9 @@ skills:
   auto_load:
     - ponytail
     - ponytail-review
+    - adversarial-review
+    - asd-ste100
+    - sdlc-review
     - ratatui-tui-expert
 agent:
   # Maximum tool-calling iterations per conversation (default: 500)
@@ -2087,11 +2090,7 @@ onboarding:
     busy_input_prompt: true
     tool_progress_prompt: true
 custom_providers: []
-fallback_providers:
-  - provider: anthropic
-    model: claude-opus-5-5
-  - provider: openai-codex
-    model: gpt-6.1-sol
+fallback_providers: []  # owner 2026-11-16 03:2x: no fallback; Opus failure goes to Fable as advisor, work reviewed again by Opus
 desktop:
   repo_scan_roots:
     - ~/Desktop/personal_coding
@@ -2217,7 +2216,7 @@ mcp_servers:
 hooks:
   pre_tool_call:
     - matcher: kanban_create|kanban_complete|kanban_unblock|kanban_request_review|kanban_request_changes|kanban_comment|write_file|patch|read_file|search_files|terminal|execute_code|delegate_task
-      command: ~/.hermes/agent-hooks/loop_guard_reviewer-sonnet.sh
+      command: ~/.hermes/agent-hooks/loop_guard_reviewer-opus.sh
       timeout: 10
       fail_closed: true
     - matcher: terminal|execute_code
