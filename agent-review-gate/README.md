@@ -34,6 +34,14 @@ Review tooling for pull requests: severity triage, a sticky PR status report, an
 
 Run the gate by hand: `python3 agent-review-gate/scripts/gate.py 12 --repo OWNER/NAME --rules .github/review-rules.toml --json`.
 
+## Reviewer brief drift
+
+`agent-review-gate/templates/reviewer-brief.md` in software-factory is the only source. The live skill copy is written from it, never edited by hand.
+
+- Check: `python3 <factory>/agent-review-gate/scripts/brief_drift.py --live <live copy>`. Exit 0 when equal. Exit 1 and the first different line otherwise.
+- Sync (the orchestrator, after merge): `python3 <factory>/agent-review-gate/scripts/brief_drift.py --write --live <live copy>`.
+- Consumers (loopview, monk and other repos) do not keep a copy. They run the check from the factory checkout at their pinned sha, with `<factory>` set to that checkout (`gh api repos/khmoiz/software-factory/contents/...?ref=<sha>` or a clone at the tag).
+
 ## Private repos without Actions
 
 Use this path when Actions cannot run in a private repo, for example when the account has no minutes. The workflow callers are then not needed.
