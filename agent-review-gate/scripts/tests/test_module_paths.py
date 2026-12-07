@@ -14,6 +14,7 @@ from unittest import mock
 from sandbox import REAL_HOME, SandboxTestCase
 
 SCRIPTS = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+REPO = os.path.dirname(os.path.dirname(SCRIPTS))  # checkout root: may live under the real home
 # Runs its CLI body at import (Image.open(sys.argv[1])); it has no home-derived value to check.
 RUNS_ON_IMPORT = {"corner_check.py"}
 
@@ -33,6 +34,6 @@ class ModuleHomePathGuardTest(SandboxTestCase):
                     if key.startswith("__") or not isinstance(value, (str, Path)):
                         continue
                     text = str(value)
-                    if REAL_HOME in text and not text.startswith(SCRIPTS):
+                    if REAL_HOME in text and not text.startswith(REPO):
                         leaks.append(f"{os.path.basename(path)}:{key}={text}")
         self.assertEqual(leaks, [])
