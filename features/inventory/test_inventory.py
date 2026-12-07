@@ -51,6 +51,20 @@ class InventoryTest(unittest.TestCase):
         rc, out = _run(self.home, self.root)
         self.assertEqual(rc, 0, out)
 
+    def test_same_name_script_does_not_count_as_skill(self):
+        (self.root / "scripts").mkdir(parents=True)
+        (self.root / "scripts/foo").write_text("x")
+        rc, out = _run(self.home, self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("missing skill foo", out)
+
+    def test_profile_without_config_is_missing(self):
+        (self.home / ".hermes/profiles/p").mkdir(parents=True)
+        (self.root / "profiles/p").mkdir(parents=True)
+        rc, out = _run(self.home, self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("missing profile p", out)
+
 
 if __name__ == "__main__":
     unittest.main()

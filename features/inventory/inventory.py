@@ -61,15 +61,47 @@ def live_items(home):
     return items
 
 
-def repo_index(root):
-    names, skills = set(), {}
-    for p in root.rglob("*"):
-        if ".git" in p.parts:
-            continue
-        names.add(p.name)
-        if p.name == "SKILL.md":
-            skills.setdefault(p.parent.name, p)
-    return names, skills
+def _glob(root, sub, pattern):
+    base = root / sub
+    return list(base.glob(pattern)) if base.is_dir() else []
+
+
+def repo_skills(root):
+    skills = {}
+    for p in _glob(root, "skills", "**/SKILL.md") + _glob(root, "features", "**/SKILL.md"):
+        skills.setdefault(p.parent.name, p)
+    return skills
+
+
+def repo_cron_jobs(root):
+    names = set()
+    for p in _glob(root, "cron", "*.json"):
+        data = json.loads(p.read_text())
+        names |= {str(j.get("name")) for j in (data.get("jobs", data) if isinstance(data, dict) else data)}
+    for p in _glob(root, "cron", "*.toml"):
+        names |= {str(j.get("name")) for j in tomllib.loads(p.read_text()).get("jobs", [])}
+    return names
+
+
+def in_repo(root, kind, name):
+    """One expected place per kind. A same-name file elsewhere does not count."""
+    if kind == "profile":
+        return (root / "profiles" / name / "config.yaml").is_file()
+    if kind == "plugin":
+        dirs = [root / "plugins" / name, *_glob(root, "features", name)]
+        return any(d.is_dir() and any((d / f).is_file() for f in ("plugin.yaml", "__init__.py")) for d in dirs)
+    if kind == "hook":
+        return any(p.is_file() for p in [root / "baseline/hooks" / name, *_glob(root, "features", f"*/{name}")])
+    if kind == "script":
+        paths = [
+            root / "scripts" / name,
+            root / "agent-review-gate/scripts" / name,
+            *_glob(root, "features", f"*/{name}"),
+        ]
+        return any(p.is_file() for p in paths)
+    if kind == "cron":
+        return name in repo_cron_jobs(root)
+    return False
 
 
 def manifest_names(path):
@@ -81,13 +113,13 @@ def manifest_names(path):
 
 def check(home, root=ROOT):
     """Return (kind, name, state) rows. State: repo, manifest, drift or missing."""
-    names, skills = repo_index(root)
+    skills = repo_skills(root)
     listed = manifest_names(root / "features/inventory/manifest.toml")
     rows = []
     for (kind, name), live in sorted(live_items(home).items()):
         if kind == "skill" and name in skills:
             state = "repo" if live.read_bytes() == skills[name].read_bytes() else "drift"
-        elif name in names:
+        elif kind != "skill" and in_repo(root, kind, name):
             state = "repo"
         elif name in listed:
             state = "manifest"
