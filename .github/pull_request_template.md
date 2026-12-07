@@ -17,8 +17,8 @@ Check the text: python3 <factory>/baseline/hooks/ste-lint.py <file>
 Closes #
 <!-- Closes #N. A ticket in another repo: Refs owner/repo#N. No ticket: delete the line. -->
 
-Fixes-PR: #N
-<!-- Bug fix only: the merged PR that let this bug through, same repo. Not from a merged PR: delete the line. -->
+Fixes-PR: #N or none
+<!-- Bug fix only: the merged PR that let this bug through, same repo. Not from a merged PR: write `Fixes-PR: none`. A fix title needs one of the two. -->
 
 ## Acceptance
 

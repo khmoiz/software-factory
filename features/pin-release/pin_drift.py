@@ -4,6 +4,8 @@ Every `khmoiz/software-factory` ref in a repo's .github/workflows is a sha pin:
 - `uses: khmoiz/software-factory/...@<sha>`
 - `ref: <sha>` in a checkout step whose `repository:` is khmoiz/software-factory.
 
+Also `factory_ref = "<sha>"  # <tag>` in .github/local-checks.toml, when that file exists.
+
 Check: exit 1 when two different factory shas exist, and print both.
 Bump: set every factory pin to the new sha and its `# tag` comment to the new tag.
 shortcut: regex scan, not a YAML parse; a ref split across lines is missed, so keep one ref per line.
@@ -19,12 +21,23 @@ USES = re.compile(r"khmoiz/software-factory/\S+@(" + SHA + r")")
 REPO_LINE = re.compile(r"repository:\s*khmoiz/software-factory\s*$")
 REF_LINE = re.compile(r"ref:\s*(" + SHA + r")")
 SHA_IN_LINE = re.compile(SHA)
+REF_TOML = re.compile(r'^factory_ref = "(' + SHA + r')"[ \t]*(?:#.*)?$', re.M)
 
 
 def workflow_files(repo):
     wf = os.path.join(repo, ".github", "workflows")
     names = sorted(n for n in os.listdir(wf) if n.endswith((".yml", ".yaml")))
     return [os.path.join(wf, n) for n in names]
+
+
+def local_checks(repo):
+    p = os.path.join(repo, ".github", "local-checks.toml")
+    return [p] if os.path.isfile(p) else []
+
+
+def bump_ref_text(text, sha, tag):
+    """Rewrite the local-checks.toml factory_ref line to sha and the tag comment."""
+    return REF_TOML.sub(f'factory_ref = "{sha}"  # {tag}', text)
 
 
 def pin_lines(lines):
@@ -50,6 +63,10 @@ def scan(repo):
         with open(path) as f:
             lines = f.read().splitlines()
         found += [(path, i + 1, sha) for i, sha in pin_lines(lines)]
+    for path in local_checks(repo):
+        with open(path) as f:
+            text = f.read()
+        found += [(path, text.count("\n", 0, m.start()) + 1, m.group(1)) for m in REF_TOML.finditer(text)]
     return found
 
 
@@ -74,10 +91,12 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     if args.bump:
-        for path in workflow_files(args.repo):
+        targets = [(path, bump_text) for path in workflow_files(args.repo)]
+        targets += [(path, bump_ref_text) for path in local_checks(args.repo)]
+        for path, rewrite in targets:
             with open(path) as f:
                 old = f.read()
-            new = bump_text(old, args.sha, args.tag)
+            new = rewrite(old, args.sha, args.tag)
             if new != old:
                 print(f"bump {path}: -> {args.sha} # {args.tag}")
                 if not args.dry_run:
