@@ -33,8 +33,12 @@ def git_head(d):
     return subprocess.run(["git", "rev-parse", "HEAD"], cwd=d, capture_output=True, text=True).stdout.strip()
 
 
-class BriefMapTest(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class BriefMapTest(SandboxTestCase):
     def setUp(self):
+        super().setUp()
         self.d = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.d, "src"))
         with open(os.path.join(self.d, "src", "a.py"), "w") as f:
@@ -54,7 +58,7 @@ class BriefMapTest(unittest.TestCase):
         os.makedirs(self.bin)
         self.stub("graphify", GRAPHIFY_OK)
         self.stub("base", "printf 'src/a.py:1  target()\\n  called_by:\\n    src/b.py → helper()\\n'")
-        self.env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], MARK=self.mark)
+        self.env = self.sandbox_env(PATH=self.bin + os.pathsep + os.environ["PATH"], MARK=self.mark)
         self.out = os.path.join(self.d, "map.md")
 
     def tearDown(self):
@@ -238,7 +242,7 @@ class BriefMapTest(unittest.TestCase):
         self.assertNotIn("src/x.py:9", self.read_map())
 
 
-class FillBriefsGateTest(unittest.TestCase):
+class FillBriefsGateTest(SandboxTestCase):
     def test_refuses_without_a_map(self):
         r = run(
             FILL_BRIEFS,
@@ -257,7 +261,7 @@ class FillBriefsGateTest(unittest.TestCase):
             f.write("#!/bin/sh\necho CHANGELOG.md\n")
         os.chmod(os.path.join(stub_bin, "gh"), 0o755)
         try:
-            env = dict(os.environ, HOME=home, PATH=stub_bin + os.pathsep + os.environ["PATH"])
+            env = self.sandbox_env(HOME=home, PATH=stub_bin + os.pathsep + os.environ["PATH"])
             r = run(
                 FILL_BRIEFS,
                 *("--repo", "o/r", "--pr", "1", "--issue", "2", "--round", "x", "--role", "k=K=f"),

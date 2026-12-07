@@ -17,8 +17,12 @@ brief_drift = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(brief_drift)
 
 
-class DriftCheckTest(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class DriftCheckTest(SandboxTestCase):
     def setUp(self):
+        super().setUp()
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = os.path.join(self.tmp.name, "repo.md")
         self.live = os.path.join(self.tmp.name, "live.md")

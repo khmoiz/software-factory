@@ -9,7 +9,10 @@ sys.path.insert(0, str(SCRIPT.parent))
 import no_recursive_delete as guard  # noqa: E402
 
 
-class RecursiveDeleteTests(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class RecursiveDeleteTests(SandboxTestCase):
     def test_blocked_forms(self):
         for cmd in guard.BLOCKED:
             with self.subTest(cmd=cmd):

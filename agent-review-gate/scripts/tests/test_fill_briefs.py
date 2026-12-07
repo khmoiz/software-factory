@@ -21,7 +21,10 @@ def run(*args, env=None):
     return subprocess.run([sys.executable, *args], capture_output=True, text=True, env=env)
 
 
-class CodeFilesTest(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class CodeFilesTest(SandboxTestCase):
     def test_source_and_script_files_are_code(self):
         paths = ["src/ui.rs", "scripts/x.py", "run.sh", "web/app.ts", "web/app.tsx", "web/a.js", "cmd/main.go"]
         self.assertEqual(fill_briefs.code_files(paths), paths)
@@ -43,13 +46,14 @@ class CodeFilesTest(unittest.TestCase):
         self.assertEqual(fill_briefs.code_files(paths), ["agent-review-gate/scripts/fill_briefs.py"])
 
 
-class NoMapGuardTest(unittest.TestCase):
+class NoMapGuardTest(SandboxTestCase):
     def setUp(self):
+        super().setUp()
         self.home = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.home, ".hermes", "cache", "scratch"))
         self.bin = os.path.join(self.home, "bin")
         os.makedirs(self.bin)
-        self.env = dict(os.environ, HOME=self.home, PATH=self.bin + os.pathsep + os.environ["PATH"])
+        self.env = self.sandbox_env(HOME=self.home, PATH=self.bin + os.pathsep + os.environ["PATH"])
         self.map_file = os.path.join(self.home, "map.md")
         with open(self.map_file, "w") as f:
             f.write("MAP-MARKER src/a.py:1 target()\n")
