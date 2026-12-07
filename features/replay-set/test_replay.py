@@ -60,6 +60,30 @@ class ScoreTest(SandboxTestCase):
         self.assertEqual(replay.score(by_id("loopview-407"), "Software dev: PASS | CHANGES\nx: PASS"), ("PASS", False))
 
 
+class RealAnswerTest(SandboxTestCase):
+    """Real reviewer answer from the first run (5d990c5a0ea7, software-factory-33)."""
+
+    def real_answer(self):
+        with open(os.path.join(HERE, "fixtures", "software-factory-33-old.json")) as f:
+            return json.load(f)["answer"]
+
+    def test_case_33_regex_matches_os_system_alone(self):
+        # Regression guard, passes on main: the JSON escapes decode to a correct regex.
+        # Only os.system here: subprocess would match too and hide the bug.
+        case = by_id("software-factory-33")
+        self.assertRegex("Blocker: os.system('rm -rf x') passes the guard.", case["match"])
+
+    def test_box_prefixed_blocker_line_counts(self):
+        # Defect 2: a box prefix before Blocker made score() skip the line.
+        case = by_id("loopview-405")
+        answer = "│ Software dev: CHANGES\n│ Blocker: src/hermes.rs:39 tool_name is not checked."
+        self.assertEqual(replay.score(case, answer), ("CHANGES", True))
+
+    def test_real_first_run_answer_for_33_is_caught(self):
+        case = by_id("software-factory-33")
+        self.assertEqual(replay.score(case, self.real_answer()), ("CHANGES", True))
+
+
 class ErrorTest(SandboxTestCase):
     def test_crashed_reviewer_is_an_error_not_a_miss(self):
         tmp = tempfile.TemporaryDirectory()
