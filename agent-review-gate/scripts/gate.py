@@ -163,37 +163,33 @@ def patch_of(repo, base, head):
         return None
 
 
-def previous_record(repo, pr, head):
-    """Newest verdict record for this PR at another head, else None."""
-    path = verdict_path()
-    try:
-        with open(path, encoding="utf-8") as fh:
-            recs = [json.loads(ln) for ln in fh.read().splitlines() if ln.strip()]
-    except OSError:  # no file yet, or an unusable path: no previous record
-        return None
-    mine = [r for r in recs if r.get("repo") == repo and r.get("pr") == pr and r.get("head") != head]
-    return mine[-1] if mine else None
+def pass_index(commits, at):
+    """Index of the newest commit committed at or before `at` (the head a verdict was given on), else None."""
+    found = None
+    for i, c in enumerate(commits or []):
+        when = pr_report.parse_time(((c.get("commit") or {}).get("committer") or {}).get("date"))
+        if when and at and when <= at:
+            found = i
+    return found
 
 
-def base_merge_keep(summary, commits, prev, patch):
-    """Clear the stale flag of PASS roles when every commit after the PASS head is a merge, the PR diff patch-id is
-    the same as at the PASS, and every check is green. Returns the kept role names, else []."""
-    if not prev or not patch or prev.get("patch_id") != patch:
-        return []
-    shas = [c.get("sha") for c in commits or []]
-    if prev["head"] not in shas:
-        return []
-    later = (commits or [])[shas.index(prev["head"]) + 1 :]
-    if not later or any(len(c.get("parents") or []) != 2 for c in later):
-        return []
-    if not summary["checks"] or any(c["state"] not in PASSING for c in summary["checks"]):
+def base_merge_keep(summary, commits, patch, key_at):
+    """Clear the stale flag of PASS roles when every commit after the PASS head is a merge, the PR diff key at the
+    PASS head (key_at(sha), fetched live) is the same as now, and every check is green.
+    Returns [(role, pass head sha)], else []."""
+    if not patch or not summary["checks"] or any(c["state"] not in PASSING for c in summary["checks"]):
         return []
     kept = []
-    prev_roles = {k.casefold(): v for k, v in prev["roles"].items()}  # old records keep their case
     for role in summary["roles"]:
-        if role["stale"] and role["verdict"] == "PASS" and prev_roles.get(role["role"].casefold()) == "PASS":
+        if not (role["stale"] and role["verdict"] == "PASS"):
+            continue
+        i = pass_index(commits, pr_report.parse_time(role.get("at")))
+        later = commits[i + 1 :] if i is not None else []
+        if not later or any(len(c.get("parents") or []) != 2 for c in later):
+            continue
+        if key_at(commits[i].get("sha")) == patch:
             role["stale"] = False
-            kept.append(role["role"])
+            kept.append((role["role"], commits[i].get("sha")))
     return kept
 
 
@@ -392,8 +388,9 @@ def main(argv=None):
             {} if args.roles_only else latest_states(pr_report.gh_list(f"repos/{args.repo}/commits/{head}/statuses"))
         )
         patch = patch_of(args.repo, data["meta"]["base"]["ref"], head)
-        prev = previous_record(args.repo, args.pr, head)
-        kept = base_merge_keep(summary, data["commits"], prev, patch)
+        keys = {}
+        key_at = lambda sha: keys.setdefault(sha, patch_of(args.repo, data["meta"]["base"]["ref"], sha))  # noqa: E731
+        kept = base_merge_keep(summary, data["commits"], patch, key_at)
     except (pr_report.GhError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -403,7 +400,7 @@ def main(argv=None):
     passed = override is not None or not lines
     record_verdicts(args.repo, args.pr, head, summary, data["comments"], patch)
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
-    notes += [f"kept PASS {role}: PR #{args.pr} {(prev or {}).get('head')} -> {head} patch-id {patch}" for role in kept]
+    notes += [f"kept PASS {role}: PR #{args.pr} {at} -> {head} patch-id {patch}" for role, at in kept]
     if args.json:
         print(
             json.dumps(

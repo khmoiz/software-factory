@@ -107,7 +107,7 @@ def gate_run(
     statuses,
     argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks"),
     verdicts=None,
-    diff="",
+    diff: "str | dict" = "",
 ):
     out = io.StringIO()
     with (
@@ -115,7 +115,8 @@ def gate_run(
         mock.patch.object(gate.pr_report, "fetch", return_value=data),
         mock.patch.object(gate.pr_report, "gh_list", return_value=statuses),
         mock.patch.object(gate.pr_report, "gh_api", return_value='{"files": []}'),
-        mock.patch.object(gate, "pr_diff", return_value=diff, create=True),
+        # diff: one text for every head, or {head sha: text} for the live PASS-head fetch
+        mock.patch.object(gate, "pr_diff", side_effect=lambda r, b, h: diff[h] if isinstance(diff, dict) else diff),
         mock.patch.object(gate.triage, "build_result", return_value=PLAN),
         mock.patch.object(gate.triage, "load_rules", return_value={}),
         mock.patch.object(gate.triage, "changed_paths", return_value=[]),
@@ -685,10 +686,22 @@ class BaseMergePassTests(SandboxTestCase):
         }
 
     def run_pass(self, commits, head, checks, diff):
-        """Gate run at the PASS head, then at `head`. Returns the second run."""
-        at_pass = self.data([self.commit(self.OLD, "2026-12-03T07:30:00Z", 1)], self.OLD, [check(1, "lint")])
-        gate_run(at_pass, OK_STATUS, verdicts=self.path, diff=self.diffs["pass"])
-        return gate_run(self.data(commits, head, checks), OK_STATUS, verdicts=self.path, diff=diff)
+        """One gate run at `head` with an empty verdict file: the PASS-head diff is fetched live."""
+        diffs = {self.OLD: self.diffs["pass"], head: diff}
+        return gate_run(self.data(commits, head, checks), OK_STATUS, verdicts=self.path, diff=diffs)
+
+    def test_empty_verdict_file_still_keeps_pass(self):
+        open(self.path, "w").close()
+        rc, out = self.run_pass(self.merge_commits(), self.MERGE, [check(2, "lint")], self.diffs["merge"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"kept PASS security: PR #41 {self.OLD} -> {self.MERGE}", out)
+
+    def test_later_merge_that_changes_a_line_stays_stale(self):
+        commits = self.merge_commits()
+        rc, out = self.run_pass(commits, self.MERGE, [check(2, "lint")], self.diffs["change"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("role Security: PASS before last push", out)
+        self.assertNotIn("kept PASS", out)
 
     def merge_commits(self):
         return [
