@@ -29,7 +29,13 @@ class ModuleHomePathGuardTest(SandboxTestCase):
                 name = "guard_" + os.path.splitext(os.path.basename(path))[0]
                 spec = importlib.util.spec_from_file_location(name, path)
                 module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
+                try:
+                    spec.loader.exec_module(module)
+                except ModuleNotFoundError as e:
+                    # Pillow is optional (heatmap, visual_qa, corner_check). Without it the module cannot load here.
+                    if e.name != "PIL":
+                        raise
+                    continue
                 for key, value in vars(module).items():
                     if key.startswith("__") or not isinstance(value, (str, Path)):
                         continue
