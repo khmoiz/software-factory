@@ -79,6 +79,36 @@ class InlineScriptTests(SandboxTestCase):
     def test_allows_lt_lt_inside_quotes(self):
         self.assertFalse(run_guard("echo 'a << b'"))
 
+    def test_blocks_pipe_into_python_stdin(self):
+        self.assertTrue(run_guard("echo 'print(1)' | python3"))
+
+    def test_blocks_pipe_into_python_dash(self):
+        self.assertTrue(run_guard("cat x | python3 -"))
+
+    def test_blocks_python_stdin_from_file_redirect(self):
+        self.assertTrue(run_guard("python3 - < x.py"))
+
+    def test_blocks_python_no_arg_file_redirect(self):
+        self.assertTrue(run_guard("python3 < x.py"))
+
+    def test_blocks_python_here_string(self):
+        self.assertTrue(run_guard("python3 <<< 'print(1)'"))
+
+    def test_blocks_absolute_path_python_stdin(self):
+        self.assertTrue(run_guard("cat x | /usr/bin/python3"))
+
+    def test_blocks_python_stdin_after_newline(self):
+        self.assertTrue(run_guard("echo 'x=1' | python3\nls"))
+
+    def test_allows_script_file_with_redirect(self):
+        self.assertFalse(run_guard("python3 file.py < input.txt"))
+
+    def test_allows_pipe_into_script_file(self):
+        self.assertFalse(run_guard("cat x | python3 file.py"))
+
+    def test_allows_python_module_run(self):
+        self.assertFalse(run_guard("python3 -m unittest discover -s features/no-inline-scripts -p 'test_*.py'"))
+
     def test_blocked_forms(self):
         for cmd in BLOCKED:
             with self.subTest(cmd=cmd):

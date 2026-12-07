@@ -62,11 +62,44 @@ def _c_index(tokens, i):
     return -1
 
 
+CONTROL_CHARS = set("|&;()")
+REDIRECT_CHARS = set("<>")
+
+
+def _stdin_run(tokens, i):
+    """True if the python at tokens[i] has no script file and no -m: it reads code from stdin."""
+    j = i + 1
+    while j < len(tokens):
+        tok = tokens[j]
+        if set(tok) <= CONTROL_CHARS:
+            break
+        if set(tok) <= REDIRECT_CHARS | {"&"} and set(tok) & REDIRECT_CHARS:
+            j += 2  # redirect operator and its target file
+            continue
+        if tok.isdigit() and j + 1 < len(tokens) and set(tokens[j + 1]) <= REDIRECT_CHARS | {"&"}:
+            j += 1  # fd number before a redirect, e.g. 2>
+            continue
+        if tok == "-":
+            return True
+        if tok in ("-W", "-X"):
+            j += 2
+            continue
+        if tok.startswith("-") and not tok.startswith("--") and "m" in tok[1:]:
+            return False  # module run, e.g. -u -m unittest
+        if tok.startswith("-"):
+            j += 1
+            continue
+        return False  # first positional is the script file
+    return True
+
+
 def _inline(tokens):
     for i, tok in enumerate(tokens):
         name = os.path.basename(tok)
         if not (PY_NAME.match(name) or name in SHELLS):
             continue
+        if PY_NAME.match(name) and _stdin_run(tokens, i):
+            return True
         j = _c_index(tokens, i)
         if j < 0:
             continue
@@ -81,6 +114,9 @@ def _inline(tokens):
 def _blocked_text(command):
     if HEREDOC.search(_unquoted(command)):
         return True
+    # an unquoted newline ends a command, like ';'
+    mask = _unquoted(command)
+    command = "".join(";" if m == "\n" else c for c, m in zip(command, mask))
     try:
         lex = shlex.shlex(command, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
