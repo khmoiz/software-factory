@@ -1,9 +1,11 @@
 """Tests for agent-review-gate/scripts/gate.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
 
+import atexit
 import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -16,6 +18,35 @@ import gate  # noqa: E402
 import pr_report  # noqa: E402
 from test_pr_report import check, comment, load  # noqa: E402
 from test_triage import RULES  # noqa: E402
+
+SCHEMA = os.path.join(HERE, "..", "..", "schemas", "verdict-record.schema.json")
+PY_TYPES = {"object": dict, "string": str, "integer": int}
+
+
+def schema_errors(value, schema, where="record"):
+    """Stdlib check of the keywords the verdict schema uses: type, enum, pattern, minimum, properties, required."""
+    errs = []
+    t = schema.get("type")
+    if t and (not isinstance(value, PY_TYPES[t]) or (t == "integer" and isinstance(value, bool))):
+        return [f"{where}: expected {t}"]
+    if "enum" in schema and value not in schema["enum"]:
+        errs.append(f"{where}: {value!r} not in enum")
+    if "pattern" in schema and not re.fullmatch(schema["pattern"], str(value)):
+        errs.append(f"{where}: {value!r} does not match {schema['pattern']}")
+    if "minimum" in schema and value < schema["minimum"]:
+        errs.append(f"{where}: below minimum {schema['minimum']}")
+    if t == "object":
+        props, extra = schema.get("properties", {}), schema.get("additionalProperties", True)
+        errs += [f"{where}: missing {k}" for k in schema.get("required", []) if k not in value]
+        for k, v in value.items():
+            if k in props:
+                errs += schema_errors(v, props[k], f"{where}.{k}")
+            elif extra is False:
+                errs.append(f"{where}: unexpected key {k}")
+            elif isinstance(extra, dict):
+                errs += schema_errors(v, extra, f"{where}.{k}")
+    return errs
+
 
 ROLES = ["AI dev", "Security", "Software dev", "Ticket alignment", "UI/UX"]
 PLAN = {
@@ -51,11 +82,30 @@ def timed(cid, body, when, login="reviewer"):
     return c
 
 
+SCRATCH = tempfile.mkdtemp(prefix="sf94-tests-")
+DEFAULT_VERDICTS = os.path.join(
+    SCRATCH, "verdicts.jsonl"
+)  # every gate run in this module writes here, never the shell value
+
+
+def _remove_scratch():
+    if os.path.exists(DEFAULT_VERDICTS):
+        os.unlink(DEFAULT_VERDICTS)
+    os.rmdir(SCRATCH)
+
+
+atexit.register(_remove_scratch)
+
+
 def gate_run(
-    data, statuses, argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks")
+    data,
+    statuses,
+    argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks"),
+    verdicts=None,
 ):
     out = io.StringIO()
     with (
+        mock.patch.dict(os.environ, {"FACTORY_VERDICTS": verdicts or DEFAULT_VERDICTS}),
         mock.patch.object(gate.pr_report, "fetch", return_value=data),
         mock.patch.object(gate.pr_report, "gh_list", return_value=statuses),
         mock.patch.object(gate.pr_report, "gh_api", return_value='{"files": []}'),
@@ -276,6 +326,160 @@ class LevelRiseTests(unittest.TestCase):
         self.assertTrue(s["roles"][0]["stale"])
 
 
+class VerdictRecordTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "state", "verdicts.jsonl")
+
+    def tearDown(self):
+        for root, dirs, files in os.walk(self.dir, topdown=False):
+            for name in files:
+                os.unlink(os.path.join(root, name))
+            for name in dirs:
+                os.rmdir(os.path.join(root, name))
+        os.rmdir(self.dir)
+
+    def test_gate_run_appends_one_valid_record(self):
+        rc, out = gate_run(pr41(), OK_STATUS, verdicts=self.path)
+        self.assertEqual(rc, 0, out)
+        with open(self.path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        rec = json.loads(lines[0])
+        self.assertEqual(rec["repo"], "khmoiz/loopview")
+        self.assertEqual(rec["pr"], 41)
+        self.assertEqual(rec["head"], load("pr41_meta.json")["head"]["sha"])
+        self.assertEqual(rec["roles"]["Security"], "PASS")
+        self.assertEqual(set(rec["roles"]), set(ROLES))
+        self.assertIsInstance(rec["round"], dict)
+        self.assertTrue(rec["time"].endswith("Z") or "+00:00" in rec["time"])
+
+    def test_record_marks_changes_role(self):
+        extra = [comment(900, "Security: CHANGES\nB: a.rs:1 bad name.")]
+        gate_run(pr41(extra), OK_STATUS, verdicts=self.path)
+        with open(self.path, encoding="utf-8") as fh:
+            rec = json.loads(fh.read().splitlines()[0])
+        self.assertEqual(rec["roles"]["Security"], "CHANGES")
+        self.assertEqual(rec["round"]["Security"], 2)  # fixture PASS + this CHANGES
+
+    def test_failed_write_warns_and_gate_still_passes(self):
+        blocker = os.path.join(self.dir, "not-a-dir")
+        with open(blocker, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, out = gate_run(pr41(), OK_STATUS, verdicts=os.path.join(blocker, "v.jsonl"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("review gate: pass", out)
+        self.assertEqual(err.getvalue().count("warning: verdict record not written"), 1)
+
+    def test_backfill_counts_first_pass(self):
+        prs = [
+            {"number": 1, "merged_at": "2026-01-01T00:00:00Z", "head": {"sha": "a" * 40}},
+            {"number": 2, "merged_at": "2026-01-02T00:00:00Z", "head": {"sha": "b" * 40}},
+            {"number": 3, "merged_at": "2026-01-03T00:00:00Z", "head": {"sha": "c" * 40}},
+        ]
+        comments = {
+            1: [comment(1, "Security: PASS")],
+            2: [comment(2, "Security: CHANGES\nB: a.rs:1 bad")],
+            3: [],
+        }
+
+        def fake_list(path, key=None):
+            if path.startswith("repos/khmoiz/loopview/pulls?"):
+                return prs
+            number = int(path.split("/issues/")[1].split("/")[0])
+            return comments[number]
+
+        with (
+            mock.patch.dict(os.environ, {"FACTORY_VERDICTS": self.path}),
+            mock.patch.object(gate.pr_report, "gh_list", side_effect=fake_list),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertEqual(gate.main(["--backfill", "khmoiz/loopview"]), 0)
+        self.assertIn("first pass: 1 of 2 merged PRs with a verdict (3 merged)", out.getvalue())
+        with open(self.path, encoding="utf-8") as fh:
+            recs = [json.loads(ln) for ln in fh.read().splitlines()]
+        self.assertEqual(len(recs), 3)
+        by_pr = {r["pr"]: r for r in recs}
+        self.assertEqual(by_pr[1]["roles"], {"Security": "PASS"})
+        self.assertEqual(by_pr[2]["roles"], {"Security": "CHANGES"})
+
+
+class ConfigAndSchemaTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "verdicts.jsonl")
+
+    def tearDown(self):
+        for root, dirs, files in os.walk(self.dir, topdown=False):
+            for name in files:
+                os.unlink(os.path.join(root, name))
+            for name in dirs:
+                os.rmdir(os.path.join(root, name))
+        os.rmdir(self.dir)
+
+    def test_shell_value_is_never_written(self):
+        shell = os.path.join(self.dir, "shell.jsonl")
+        with mock.patch.dict(os.environ, {"FACTORY_VERDICTS": shell}):
+            gate_run(pr41(), OK_STATUS)
+        self.assertFalse(os.path.exists(shell))
+
+    def test_tilde_in_verdict_path_expands(self):
+        home = os.path.join(self.dir, "home")
+        os.mkdir(home)
+        cwd = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            with mock.patch.dict(os.environ, {"HOME": home}):
+                gate_run(pr41(), OK_STATUS, verdicts="~/state/v.jsonl")
+        finally:
+            os.chdir(cwd)
+        self.assertTrue(os.path.isfile(os.path.join(home, "state", "v.jsonl")))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "~")))
+
+    def test_backfill_limit_takes_newest(self):
+        prs = [
+            {"number": 1, "merged_at": "2026-01-01T00:00:00Z", "head": {"sha": "a" * 40}},
+            {"number": 2, "merged_at": "2026-01-02T00:00:00Z", "head": {"sha": "b" * 40}},
+            {"number": 3, "merged_at": "2026-01-03T00:00:00Z", "head": {"sha": "c" * 40}},
+        ]
+        comments = {
+            1: [comment(1, "Security: CHANGES\nB: a.rs:1 bad")],
+            2: [comment(2, "Security: CHANGES\nB: a.rs:1 bad")],
+            3: [],
+        }
+
+        def fake_list(path, key=None):
+            if path.startswith("repos/khmoiz/loopview/pulls?"):
+                return prs
+            return comments[int(path.split("/issues/")[1].split("/")[0])]
+
+        with (
+            mock.patch.dict(os.environ, {"FACTORY_VERDICTS": self.path}),
+            mock.patch.object(gate.pr_report, "gh_list", side_effect=fake_list),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertEqual(gate.main(["--backfill", "khmoiz/loopview", "--limit", "2"]), 0)
+        self.assertIn("first pass: 0 of 1 merged PRs with a verdict (2 merged)", out.getvalue())
+        with open(self.path, encoding="utf-8") as fh:
+            self.assertEqual(sorted(json.loads(ln)["pr"] for ln in fh.read().splitlines()), [2, 3])
+
+    def test_one_shared_verdict_parser(self):
+        self.assertFalse(hasattr(gate, "verdict_of"))
+        self.assertEqual(gate.pr_report.verdict_line("\n  Security: CHANGES\nB: x.rs:1 bad"), ("Security", "CHANGES"))
+        self.assertIsNone(gate.pr_report.verdict_line("hello\nSecurity: PASS"))
+
+    def test_written_record_matches_schema(self):
+        with open(SCHEMA, encoding="utf-8") as fh:
+            schema = json.load(fh)
+        gate_run(pr41([comment(900, "Security: CHANGES\nB: a.rs:1 bad")]), OK_STATUS, verdicts=self.path)
+        with open(self.path, encoding="utf-8") as fh:
+            rec = json.loads(fh.read().splitlines()[0])
+        self.assertEqual(schema_errors(rec, schema), [])
+        self.assertNotEqual(schema_errors({"repo": "nope"}, schema), [])  # the checker does catch a bad record
+
+
 class RolesOnlyTests(unittest.TestCase):
     def test_roles_only_ignores_failed_check_and_missing_status(self):
         rc, out = gate_run(
@@ -354,6 +558,7 @@ class SmallDiffGateTests(unittest.TestCase):
         rules = small_rules_file(self)
         out = io.StringIO()
         with (
+            mock.patch.dict(os.environ, {"FACTORY_VERDICTS": DEFAULT_VERDICTS}),
             mock.patch.object(gate.pr_report, "fetch", return_value=data),
             mock.patch.object(gate.pr_report, "gh_list", return_value=OK_STATUS),
             mock.patch.object(gate.pr_report, "gh_api", return_value='{"files": []}'),

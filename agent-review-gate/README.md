@@ -34,6 +34,8 @@ Review tooling for pull requests: severity triage, a sticky PR status report, an
 
 Run the gate by hand: `python3 agent-review-gate/scripts/gate.py 12 --repo OWNER/NAME --rules .github/review-rules.toml --json`.
 
+Verdict record: each gate run appends one JSON line to `$FACTORY_VERDICTS`, or to `~/.local/state/software-factory/verdicts.jsonl` when that is unset. The line holds the repo, PR, head sha, round per role, role verdicts (`PASS`, `CHANGES` or `missing`) and the UTC time. `gate.py --backfill OWNER/NAME` writes the same lines for the merged PRs of a repo, once, from their comments, and prints the first-pass count. The shape is `agent-review-gate/schemas/verdict-record.schema.json`. loopview reads this file offline, pinned to a factory version, and must validate each line against that schema. A failed write prints one warning and never fails the gate.
+
 ## Reviewer brief drift
 
 `agent-review-gate/templates/reviewer-brief.md` in software-factory is the only source. The live skill copy is written from it, never edited by hand.

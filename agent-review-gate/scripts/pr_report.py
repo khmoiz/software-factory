@@ -221,6 +221,16 @@ def find_role(roles, name):
     return next((r for r in roles if r["role"].casefold() in names), None)
 
 
+def verdict_line(body):
+    """(role, PASS|CHANGES) from the first non-empty line of a comment body, else None.
+
+    The one verdict parser: pr_report.summarise and gate.py both use it.
+    """
+    first = next((ln for ln in (body or "").splitlines() if ln.strip()), "")
+    m = VERDICT_RE.match(first)
+    return (m.group(1).strip(), m.group(2)) if m else None
+
+
 def tagged(lines, *tags):
     """Text of every line that starts with one of `tags` (`Blocker:`, `B:`, ...). Case-sensitive."""
     alts = "|".join(re.escape(t) for t in tags)
@@ -312,10 +322,9 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
     for idx, c in enumerate(kept):
         lines = (c.get("body") or "").splitlines()
         link = c.get("html_url", "")
-        first = next((ln for ln in lines if ln.strip()), "")
-        m = VERDICT_RE.match(first)
-        if m:
-            role, verdict = m.group(1).strip(), m.group(2)
+        found = verdict_line(c.get("body"))
+        if found:
+            role, verdict = found
             notes = tagged(lines, "Follow-up", "F")
             record = {
                 "index": idx,

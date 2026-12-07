@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/khmoiz/software-factory/agent-review-gate/schemas/verdict-record.schema.json",
+  "title": "Review verdict record",
+  "description": "One JSON line in the verdict file written by gate.py. Written by gate.py runs and by gate.py --backfill.",
+  "type": "object",
+  "required": ["repo", "pr", "head", "round", "roles", "time"],
+  "additionalProperties": false,
+  "properties": {
+    "repo": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
+    "pr": {"type": "integer", "minimum": 1},
+    "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "round": {
+      "description": "Verdict comments per role (count of PASS or CHANGES lines).",
+      "type": "object",
+      "additionalProperties": {"type": "integer", "minimum": 0}
+    },
+    "roles": {
+      "description": "Role to verdict. gate.py runs use the required roles and report missing; backfill uses the latest verdict seen.",
+      "type": "object",
+      "additionalProperties": {"enum": ["PASS", "CHANGES", "missing"]}
+    },
+    "time": {
+      "description": "UTC ISO 8601 time. gate.py runs: the run time. Backfill: the PR merge time.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|\\+00:00)$"
+    }
+  }
+}
