@@ -57,6 +57,15 @@ BLOCKER_TAG_RE = re.compile(r"^\s*(?:([A-Za-z][A-Za-z /&-]*?)\s+)?(?:Blocker|B)\
 LOCATION_RE = re.compile(r"[\w./-]+\.\w+:\d+")
 OVERRIDE_RE = re.compile(r"^\s*Orchestrator: gate override\s+(.*\S)\s*$")
 HEAD_RE = re.compile(r"^\s*Head:\s*([0-9a-f]{40})\b")  # the head the reviewer names (#116 item 15)
+
+
+def head_line(lines):
+    """Sha of a `Head:` line, read only from the second non-empty line (the first is the verdict), else None."""
+    filled = [ln for ln in lines if ln.strip()]
+    m = HEAD_RE.match(filled[1]) if len(filled) > 1 else None
+    return m.group(1) if m else None
+
+
 FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
 TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 TICKET_RE = re.compile(r"(?i)(?:closes|fixes|resolves|refs)\s+#(\d+)")
@@ -334,7 +343,7 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
                 "blockers": tagged(lines, "Blocker", "B"),
                 "link": link,
                 "created_at": c.get("created_at"),
-                "head": next((m.group(1) for m in map(HEAD_RE.match, lines) if m), None),
+                "head": head_line(lines),
             }
             verdicts.setdefault(role, []).append(record)
             if verdict == "CHANGES":

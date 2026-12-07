@@ -712,6 +712,14 @@ class BaseMergePassTests(SandboxTestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn(f"kept PASS security: PR #41 {self.OLD} -> {self.MERGE}", out)
 
+    def test_head_line_not_on_line_two_stays_stale(self):
+        data = self.data(self.merge_commits(), self.MERGE, [check(2, "lint")], reviewed=None)
+        data["comments"][1]["body"] = f"Security: PASS\nChecked: a run.\nModel: m\nHead: {self.OLD}"
+        diffs = {self.OLD: self.diffs["pass"], self.MERGE: self.diffs["merge"]}
+        rc, out = gate_run(data, OK_STATUS, verdicts=self.path, diff=diffs)
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("kept PASS", out)
+
     def test_no_head_line_stays_stale(self):
         rc, out = self.run_pass(
             self.merge_commits(), self.MERGE, [check(2, "lint")], self.diffs["merge"], reviewed=None
