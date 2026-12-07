@@ -142,13 +142,18 @@ def pr_diff(repo, base, head):
     return proc.stdout
 
 
+def patch_key(diff):
+    """sha256 of the diff's file headers and +/- lines (exact bytes). Drops index, hunk and context lines, which a base merge moves."""
+    kept = [ln for ln in diff.split("\n") if ln.startswith(("diff --git", "---", "+++", "+", "-"))]
+    return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()
+
+
 def patch_of(repo, base, head):
-    """sha256 of the PR's exact diff text (git patch-id ignores whitespace). None when the diff cannot be fetched."""
+    """patch_key of the PR's diff. None when the diff cannot be fetched."""
     try:
-        diff = pr_diff(repo, base, head)
+        return patch_key(pr_diff(repo, base, head))
     except (pr_report.GhError, OSError):
         return None
-    return hashlib.sha256(diff.encode("utf-8")).hexdigest()
 
 
 def previous_record(repo, pr, head):
