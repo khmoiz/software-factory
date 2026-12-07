@@ -72,16 +72,9 @@ def mark_level_rise(summary, commits, commit_files, rules, base_merges=frozenset
 
 
 def verdict_path():
-    """FACTORY_VERDICTS, else the user state folder."""
+    """FACTORY_VERDICTS (with ~ expanded), else the user state folder."""
     default = os.path.join("~", ".local", "state", "software-factory", "verdicts.jsonl")
-    return os.environ.get("FACTORY_VERDICTS") or os.path.expanduser(default)
-
-
-def verdict_of(body):
-    """(role, PASS|CHANGES) from a comment's first non-empty line, else None. Same rule as pr_report.summarise."""
-    first = next((ln for ln in (body or "").splitlines() if ln.strip()), "")
-    m = pr_report.VERDICT_RE.match(first)
-    return (m.group(1).strip(), m.group(2)) if m else None
+    return os.path.expanduser(os.environ.get("FACTORY_VERDICTS") or default)
 
 
 def utc_now():
@@ -110,14 +103,19 @@ def record_verdicts(repo, pr, head, summary):
         print(f"warning: verdict record not written: {exc}", file=sys.stderr)
 
 
-def backfill(repo):
-    """One record per merged PR, from its comments (one read). Prints the first-pass count."""
+def backfill(repo, limit=None):
+    """One record per merged PR, from its comments (one read). Prints the first-pass count.
+
+    limit N: only the newest N merged PRs (by merge time).
+    """
     path = verdict_path()
     done = set()
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as fh:
             done = {(r["repo"], r["pr"], r["head"]) for r in map(json.loads, fh.read().splitlines())}
     merged = [p for p in pr_report.gh_list(f"repos/{repo}/pulls?state=closed") if p.get("merged_at")]
+    merged.sort(key=lambda p: p["merged_at"], reverse=True)
+    merged = merged[:limit] if limit else merged
     first = reviewed = 0
     for p in merged:
         comments = pr_report.gh_list(f"repos/{repo}/issues/{p['number']}/comments")
@@ -125,7 +123,7 @@ def backfill(repo):
         for c in comments:
             if pr_report.is_bot(c):
                 continue
-            found = verdict_of(c.get("body"))
+            found = pr_report.verdict_line(c.get("body"))
             if found:
                 role, verdict = found
                 latest[role] = verdict
@@ -191,12 +189,15 @@ def main(argv=None):
     ap.add_argument("--roles-only", action="store_true", help="judge reviewer verdicts only (no checks, no statuses)")
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
     ap.add_argument("--backfill", metavar="OWNER/NAME", help="write verdict records for merged PRs (reads GitHub)")
+    ap.add_argument("--limit", type=int, metavar="N", help="with --backfill: only the newest N merged PRs")
     args = ap.parse_args(argv)
     if args.backfill:
         if not pr_report.REPO_RE.fullmatch(args.backfill):
             ap.error("--backfill takes OWNER/NAME")
+        if args.limit is not None and args.limit < 1:
+            ap.error("--limit takes N >= 1")
         try:
-            return backfill(args.backfill)
+            return backfill(args.backfill, args.limit)
         except (pr_report.GhError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
