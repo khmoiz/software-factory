@@ -20,21 +20,21 @@ release_base = "release/*"
 [small_diff]
 max_lines = 10
 reviewers = ["security", "alignment"]
-models = { security = "opus", alignment = "haiku" }
+models = { security = "opus", alignment = "opus" }
 
 [levels.S0]
 name = "docs"
 paths = ["**/*.md"]
 reviewers = ["alignment"]
 qa = ["ste-lint", "links"]
-models = { alignment = "haiku" }
+models = { alignment = "opus" }
 
 [levels.S1]
 name = "tooling"
 paths = ["**/tests/**", "agent-review-gate/examples/**"]
 reviewers = ["software dev", "alignment"]
 qa = ["unit tests"]
-models = { "software dev" = "opus", alignment = "haiku" }
+models = { "software dev" = "opus", alignment = "opus" }
 
 [levels.S2]
 name = "screen"
@@ -43,14 +43,14 @@ paths = ["agent-review-gate/scripts/**", "baseline/scripts/**", "baseline/hooks/
 # No screens in this repo: no UI/UX role. Gate code decides merges, so security reviews it.
 reviewers = ["software dev", "alignment", "security"]
 qa = ["unit tests"]
-models = { "software dev" = "haiku", alignment = "haiku", security = "haiku" }
+models = { "software dev" = "haiku", alignment = "opus", security = "haiku" }
 
 [levels.S3]
 name = "data"
 paths = []
 reviewers = ["software dev", "alignment", "AI dev", "security"]
 qa = ["hostile-input tests", "mutation check"]
-models = { "software dev" = "haiku", alignment = "haiku", "AI dev" = "haiku", security = "opus" }
+models = { "software dev" = "haiku", alignment = "opus", "AI dev" = "haiku", security = "opus" }
 
 [levels.S4]
 name = "exec"
@@ -58,4 +58,4 @@ name = "exec"
 paths = [".github/workflows/**", "baseline/workflows/**", ".github/review-rules.toml"]
 reviewers = ["software dev", "alignment", "AI dev", "security"]
 qa = ["hostile-input tests", "mutation check", "live run with harmless commands"]
-models = { "software dev" = "haiku", alignment = "haiku", "AI dev" = "haiku", security = "opus" }
+models = { "software dev" = "haiku", alignment = "opus", "AI dev" = "haiku", security = "opus" }
