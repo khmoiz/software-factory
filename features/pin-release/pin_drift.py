@@ -1,0 +1,100 @@
+"""Factory pin drift check and bump.
+
+Every `khmoiz/software-factory` ref in a repo's .github/workflows is a sha pin:
+- `uses: khmoiz/software-factory/...@<sha>`
+- `ref: <sha>` in a checkout step whose `repository:` is khmoiz/software-factory.
+
+Check: exit 1 when two different factory shas exist, and print both.
+Bump: set every factory pin to the new sha and its `# tag` comment to the new tag.
+shortcut: regex scan, not a YAML parse; a ref split across lines is missed, so keep one ref per line.
+"""
+
+import argparse
+import os
+import re
+import sys
+
+SHA = r"[0-9a-f]{40}"
+USES = re.compile(r"khmoiz/software-factory/\S+@(" + SHA + r")")
+REPO_LINE = re.compile(r"repository:\s*khmoiz/software-factory\s*$")
+REF_LINE = re.compile(r"ref:\s*(" + SHA + r")")
+SHA_IN_LINE = re.compile(SHA)
+
+
+def workflow_files(repo):
+    wf = os.path.join(repo, ".github", "workflows")
+    names = sorted(n for n in os.listdir(wf) if n.endswith((".yml", ".yaml")))
+    return [os.path.join(wf, n) for n in names]
+
+
+def pin_lines(lines):
+    """Yield (index, sha) for each factory pin line."""
+    pending = False
+    for i, line in enumerate(lines):
+        uses = USES.search(line)
+        ref = REF_LINE.search(line)
+        if uses:
+            yield i, uses.group(1)
+            pending = False
+        elif REPO_LINE.search(line):
+            pending = True
+        elif pending and ref:
+            yield i, ref.group(1)
+            pending = False
+
+
+def scan(repo):
+    """Return [(path, line_no, sha)] for every factory pin in the repo."""
+    found = []
+    for path in workflow_files(repo):
+        with open(path) as f:
+            lines = f.read().splitlines()
+        found += [(path, i + 1, sha) for i, sha in pin_lines(lines)]
+    return found
+
+
+def bump_text(text, sha, tag):
+    """Rewrite every factory pin line in text to sha and the tag comment."""
+    lines = text.splitlines(keepends=True)
+    for i, _ in pin_lines([line.rstrip("\n") for line in lines]):
+        line = SHA_IN_LINE.sub(sha, lines[i], count=1)
+        if "#" in line:
+            line = re.sub(r"#.*$", "# " + tag, line.rstrip("\n")) + "\n"
+        lines[i] = line
+    return "".join(lines)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("repo")
+    p.add_argument("--bump", action="store_true")
+    p.add_argument("--sha")
+    p.add_argument("--tag")
+    p.add_argument("--dry-run", action="store_true")
+    args = p.parse_args(argv)
+
+    if args.bump:
+        for path in workflow_files(args.repo):
+            with open(path) as f:
+                old = f.read()
+            new = bump_text(old, args.sha, args.tag)
+            if new != old:
+                print(f"bump {path}: -> {args.sha} # {args.tag}")
+                if not args.dry_run:
+                    with open(path, "w") as f:
+                        f.write(new)
+        return 0
+
+    pins = scan(args.repo)
+    shas = sorted({sha for _, _, sha in pins})
+    for path, line_no, sha in pins:
+        print(f"{path}:{line_no}: {sha}")
+    if len(shas) > 1:
+        print("drift: two factory refs: " + " and ".join(shas))
+        return 1
+    print(f"ok: {len(pins)} factory pin(s) at {shas[0] if shas else 'none'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
