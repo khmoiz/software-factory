@@ -254,22 +254,27 @@ class FillBriefsGateTest(SandboxTestCase):
     def test_no_map_reason_is_written_into_the_brief(self):
         home = tempfile.mkdtemp()
         os.makedirs(os.path.join(home, ".hermes", "cache", "scratch"))
-        # --no-map calls gh for the PR file list: stub it with a docs-only diff.
+        # --no-map and the role check call gh: stub the PR file list (docs-only) and the pulls endpoint.
         stub_bin = os.path.join(home, "bin")
         os.makedirs(stub_bin)
         with open(os.path.join(stub_bin, "gh"), "w") as f:
-            f.write("#!/bin/sh\necho CHANGELOG.md\n")
+            f.write(
+                "#!/bin/sh\n"
+                'case "$*" in *files*) echo \'[{"filename":"CHANGELOG.md","additions":1,"deletions":0}]\';;'
+                ' *pulls*) echo \'{"base":{"ref":"main"}}\';; *) echo CHANGELOG.md;; esac\n'
+            )
         os.chmod(os.path.join(stub_bin, "gh"), 0o755)
         try:
             env = self.sandbox_env(HOME=home, PATH=stub_bin + os.pathsep + os.environ["PATH"])
             r = run(
                 FILL_BRIEFS,
-                *("--repo", "o/r", "--pr", "1", "--issue", "2", "--round", "x", "--role", "k=K=f"),
+                *("--repo", "o/r", "--pr", "1", "--issue", "2", "--round", "x", "--role", "alignment=Alignment=f"),
+                *("--role", "security=Security=f"),
                 *("--no-map", "docs only"),
                 env=env,
             )
             self.assertEqual(r.returncode, 0, r.stderr)
-            with open(os.path.join(home, ".hermes", "cache", "scratch", "rb-k-1.md")) as f:
+            with open(os.path.join(home, ".hermes", "cache", "scratch", "rb-alignment-1.md")) as f:
                 text = f.read()
             self.assertIn("No code map: docs only", text)
             self.assertIn("## Graphify: when to use it", text)
