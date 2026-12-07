@@ -81,7 +81,7 @@ class RealDataTests(SandboxTestCase):
         text = self.report(41)
         self.assertTrue(text.startswith(pr_report.MARKER))
         self.assertEqual(heading(text), "## 🟢 All reviewers pass and CI is green. **Orchestrator** merges.")
-        for role in ("AI dev", "Security", "Software dev", "Ticket alignment", "UI/UX"):
+        for role in ("ai dev", "security", "software dev", "ticket alignment", "ui/ux"):
             self.assertIn(f"| [{role}](", text)
         self.assertIn("| 2&nbsp;·&nbsp;❌&nbsp;✅ | ✅ pass | — |", text)
         self.assertIn("**Size** · 7 files · +479 −27", text)
@@ -89,7 +89,7 @@ class RealDataTests(SandboxTestCase):
 
     def test_pr9_cleared_changes_is_due_for_re_review(self):
         text = self.report(9)
-        self.assertEqual(heading(text), "## 🟡 **Orchestrator** runs reviewers: UI/UX.")
+        self.assertEqual(heading(text), "## 🟡 **Orchestrator** runs reviewers: ui/ux.")
         self.assertIn("| 3&nbsp;·&nbsp;❌&nbsp;❌&nbsp;❌ | ❌ changes | — |", text)
         self.assertIn("**Size** · 8 files", text)
 
@@ -114,7 +114,7 @@ class ParsingTests(SandboxTestCase):
         text = run(comments=c)
         self.assertTrue(heading(text).startswith(BLOCKED), heading(text))
         self.assertIn(
-            "| [Security](https://example.test/c/1) | 1&nbsp;·&nbsp;❌ | ❌ changes | src/a.rs:10 bad name. |", text
+            "| [security](https://example.test/c/1) | 1&nbsp;·&nbsp;❌ | ❌ changes | src/a.rs:10 bad name. |", text
         )
         self.assertNotIn("src/b.rs:2 other", text)
 
@@ -175,7 +175,7 @@ class ParsingTests(SandboxTestCase):
             comment(4, "UI/UX: PASS"),
         ]
         text = run(comments=c)
-        self.assertIn("| [Security](https://example.test/c/1) | 1&nbsp;·&nbsp;✅ |", text)
+        self.assertIn("| [security](https://example.test/c/1) | 1&nbsp;·&nbsp;✅ |", text)
         self.assertIn("| 3&nbsp;·&nbsp;❌&nbsp;❌&nbsp;✅ | ✅ pass |", text)
         self.assertIn("All reviewers pass", heading(text))
 
@@ -232,7 +232,7 @@ class ClearRuleTests(SandboxTestCase):
         text = run(comments=c)
         self.assertNotIn("sec issue.", text)
         self.assertIn("ui issue.", text)
-        self.assertIn("**Worker** fixes 1 blocker below, then UI/UX looks again.", heading(text))
+        self.assertIn("**Worker** fixes 1 blocker below, then ui/ux looks again.", heading(text))
 
     def test_unnamed_numbered_fix_clears_newest_changes_verdict_only(self):
         c = [
@@ -369,7 +369,7 @@ class BaseMergeTests(SandboxTestCase):
         found, _ = self.base_merges(commits, ["README.md", "src/a.rs"])
         self.assertEqual(found, set())
         text = run(comments=self.verdicts(), commits=commits, base_merges=found)
-        self.assertIn("runs reviewers: Security", heading(text))
+        self.assertIn("runs reviewers: security", heading(text))
         self.assertIn("⚠️ re-review", text)
 
     def test_hand_merge_message_does_not_matter(self):
@@ -389,7 +389,7 @@ class BaseMergeTests(SandboxTestCase):
         ]
         found, _ = self.base_merges(commits, ["README.md"])
         text = run(comments=self.verdicts(), commits=commits, base_merges=found)
-        self.assertIn("runs reviewers: Security", heading(text))
+        self.assertIn("runs reviewers: security", heading(text))
         self.assertIn("⚠️ re-review", text)
 
 
@@ -404,8 +404,8 @@ class RequiredRolesTests(SandboxTestCase):
         )
         self.assertIn("**Risk** · **S4** runs commands or CI", text)
         self.assertIn("| UI/UX | 0 | ⏳ not run | — |", text)
-        self.assertIn("| [Software dev](https://example.test/c/2) | 1&nbsp;·&nbsp;❌ | ❌ changes | a.rs:1 x |", text)
-        self.assertIn("| [Security](https://example.test/c/1) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |", text)
+        self.assertIn("| [software dev](https://example.test/c/2) | 1&nbsp;·&nbsp;❌ | ❌ changes | a.rs:1 x |", text)
+        self.assertIn("| [security](https://example.test/c/1) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |", text)
         self.assertTrue(heading(text).startswith(BLOCKED), heading(text))
 
     def test_all_required_roles_pass_is_green(self):
@@ -508,7 +508,7 @@ class SnapshotTests(SandboxTestCase):
     HEADINGS = {
         "merged_followups": "## 🟣 Merged 2026-12-02. 2 follow-ups to file as tickets (**orchestrator**).",
         "open_waiting": "## 🟡 **Orchestrator** runs reviewers: software dev, alignment.",
-        "open_blocker": "## 🔴 **Worker** fixes 1 blocker below, then UI/UX looks again.",
+        "open_blocker": "## 🔴 **Worker** fixes 1 blocker below, then ui/ux looks again.",
         "round_cap": "## 🔴 Round cap reached. **Owner** decides: merge, or split the ticket.",
         "override": "## 🟢 Owner override (accepted risk). **Orchestrator** merges.",
     }
@@ -615,10 +615,14 @@ class VerdictPunctuationTests(SandboxTestCase):
     def test_trailing_period_and_dash_still_read_as_verdict(self):
         self.assertEqual(pr_report.verdict_line("alignment: PASS."), ("alignment", "PASS"))
         self.assertEqual(pr_report.verdict_line("alignment: PASS \u2014"), ("alignment", "PASS"))
-        self.assertEqual(pr_report.verdict_line("Security: CHANGES!"), ("Security", "CHANGES"))
+        self.assertEqual(pr_report.verdict_line("Security: CHANGES!"), ("security", "CHANGES"))
 
     def test_text_after_the_verdict_is_still_not_a_verdict(self):
         self.assertIsNone(pr_report.verdict_line("alignment: PASS because the diff is right"))
+
+    def test_role_case_does_not_split_one_role(self):
+        self.assertEqual(pr_report.verdict_line("Software dev: CHANGES"), ("software dev", "CHANGES"))
+        self.assertEqual(pr_report.verdict_line("software dev: PASS"), ("software dev", "PASS"))
 
 
 if __name__ == "__main__":
