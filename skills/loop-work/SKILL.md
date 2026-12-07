@@ -201,4 +201,4 @@ env -u PYTHONPATH .venv-career/bin/python -m loop release $ID
 ## Proof in a receipt
 
 - Each acceptance item in a receipt has a check that fails on the base commit and one run of the real path (the CLI or tool on real-shaped synthetic data) with its output. A unit test alone is not proof.
-- A fail verdict always has reason text in the verdict entry, not only a pointer to a file or comment. A verdict without reason text cannot be grouped by cause.
+- A fail verdict always has reason text in the verdict entry, not only a pointer to a file or comment.

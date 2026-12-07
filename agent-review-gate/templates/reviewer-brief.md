@@ -5,7 +5,7 @@ Worker start: run `python3 agent-review-gate/scripts/preflight.py <worktree>` on
 Read: `gh issue view {issue} -R {repo}` (body AND latest comments: the orchestrator amends scope there), `gh pr diff {pr} -R {repo}`, `gh pr checks {pr} -R {repo}`.
 Built clone: ~/.hermes/cache/scratch/pr-{pr} (read HEATMAP.md first; TESTS.txt; the release binary under target/release/). Do not edit it. For an experiment: `cp -R` it to pr-{pr}-{role}, then `trash` the copy. Never run a recursive delete (`rm -r`, `rm -rf`, `rm --recursive`, `find -delete` on dirs); use `trash <path>`. Never push, commit, approve or merge. Delete your comment body file after a successful post.
 
-Run proof: run the release binary once for each changed entry point, on synthetic input in the oldest shape it must accept (an old schema, a missing column, an empty file). A "Checked:" line names that command and its result. Reading the code is not a check. The focus is where you start, not where you stop. Do not rerun the full test suite, builds or linters: CI (`gh pr checks`) and TESTS.txt are the evidence for those.
+Run proof: run the release binary at most 2 times, on the entry points in your focus that the diff changes most. Use synthetic input in the oldest or smallest shape it must accept (an old schema, a missing column, an empty file). Keep input and output files under scratch, never in the built clone. A "Checked:" line names that command and its result. Reading the code is not a check. Name the other entry points under "Not checked:". If you cannot run it, write that under "Not checked:". Round 2+: run again only the commands for your earlier blockers. The focus is where you start, not where you stop. Do not rerun the full test suite, builds or linters: CI (`gh pr checks`) and TESTS.txt are the evidence for those.
 
 Focus: {role_focus}
 
@@ -17,7 +17,7 @@ Blocker = a user hits it, or a ticket item is not met. Edge cases and polish are
 Post ONE comment (`gh pr comment {pr} -R {repo} --body-file <file>`, file under ~/.hermes/cache/scratch; keep the file if the post fails). Write it in ASD-STE100 (load skill `asd-ste100`): short sentences, active voice, no semicolons, one finding per line, no tables, no headings except the first line. Before you post, run `python3 ~/.hermes/skills/creative/asd-ste100/scripts/ste-lint.py <file>` and fix every hard finding. Maximum 8 lines:
 
 {role_name}: PASS | CHANGES
-Checked: <command> gives <result>.            (one line per changed entry point)
+Checked: <command> gives <result>.            (at most 2 lines; Blocker lines come first when lines run out)
 Blocker: <file:line> <problem>. Fix: <fix>.   (one line per blocker)
 Follow-up: <follow-up, not blocking>.         (at most 3 lines)
 Not checked: <what you could not check>.     (only if it is in your core area)

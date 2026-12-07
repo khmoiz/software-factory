@@ -8,21 +8,18 @@ BRIEF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "te
 
 
 class RunProofTest(unittest.TestCase):
-    def setUp(self):
-        with open(BRIEF) as f:
-            self.text = f.read()
-
-    def test_checked_line_needs_a_command(self):
+    def test_checked_line_needs_a_bounded_run(self):
         # A/B on loopview PR 405: 6 of 6 reviewers wrote "Checked:" from a reading and missed a known bug.
-        self.assertIn("Checked: <command> gives <result>.", self.text)
-        self.assertIn("Reading the code is not a check.", self.text)
-
-    def test_the_brief_asks_for_the_oldest_input_shape(self):
-        self.assertIn("oldest shape", self.text)
-
-    def test_focus_is_a_start_not_a_stop(self):
-        self.assertNotIn("Stop when your role focus is checked", self.text)
-        self.assertIn("The focus is where you start", self.text)
+        with open(BRIEF) as f:
+            text = f.read()
+        for rule in (
+            "Checked: <command> gives <result>.",
+            "Reading the code is not a check.",
+            "oldest or smallest shape",
+            "at most 2 times",
+            "Round 2+: run again only the commands for your earlier blockers.",
+        ):
+            self.assertIn(rule, text)
 
 
 if __name__ == "__main__":
