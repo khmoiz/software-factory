@@ -24,7 +24,7 @@ jobs:
           path: factory
           sparse-checkout: |
             baseline/hooks/ste-lint.py
-            agent-review-gate/scripts/pr_acceptance.py
+            features/acceptance-checklist/pr_acceptance.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Lint the PR body
@@ -39,5 +39,5 @@ jobs:
           if grep -nE '/(Users|home)/[^/[:space:]]+/' "$RUNNER_TEMP/pr-body.md"; then
             echo "::error::The PR body holds a local path. Remove it."; rc=1
           fi
-          python3 factory/agent-review-gate/scripts/pr_acceptance.py "$RUNNER_TEMP/pr-body.md" --repo "$REPO" || rc=1
+          python3 factory/features/acceptance-checklist/pr_acceptance.py "$RUNNER_TEMP/pr-body.md" --repo "$REPO" || rc=1
           exit "$rc"

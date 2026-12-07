@@ -3,3 +3,4 @@
 Each folder records one change to the agent runtime that the factory relies on. A record holds the problem, the change as a patch, the tests and their result, and the review. Use a record to apply the change again after an upstream update, or to check why the change exists.
 
 - `offline-stop`: when the host has no network, the agent stops the turn and does not retry.
+- `acceptance-checklist`: a PR body needs one `Done:` or `Skipped:` line per acceptance item of its linked issue. A `Closes` PR fails on any `Skipped:` line.

@@ -1,4 +1,4 @@
-"""Tests for agent-review-gate/scripts/pr_acceptance.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
+"""Tests for features/acceptance-checklist/pr_acceptance.py. Run: python3 -m unittest discover -s features/acceptance-checklist -p 'test_*.py'"""
 
 import pathlib
 import subprocess
@@ -6,8 +6,10 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "pr_acceptance.py"
-sys.path.insert(0, str(SCRIPT.parent))
+HERE = pathlib.Path(__file__).resolve().parent
+SCRIPT = HERE / "pr_acceptance.py"
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "agent-review-gate" / "scripts" / "tests"))
 import pr_acceptance as pa  # noqa: E402
 
 from sandbox import SandboxTestCase  # noqa: E402
