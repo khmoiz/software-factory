@@ -21,8 +21,13 @@ done
 # Scratch review clones pr-<repo>-<n>[-<role>]: once the PR is merged or closed, delete build output and the folder.
 # shortcut: owner fixed to khmoiz, upgrade when a repo under another owner gets a scratch clone
 scratch=${PR_SCRATCH:-$HOME/.hermes/cache/scratch}
+sreal=$(cd "$scratch" 2>/dev/null && pwd -P)
 for d in "$scratch"/pr-*/; do
   d=${d%/}; name=$(basename "$d")
+  # A symlink can point at a folder outside scratch: never delete through it.
+  [ -L "$d" ] && continue
+  real=$(cd "$d" 2>/dev/null && pwd -P) || continue
+  case "$real" in "$sreal"/*) ;; *) continue ;; esac
   [[ $name =~ ^pr-(.+)-([0-9]+)(-[A-Za-z0-9]+)?$ ]] || continue
   srepo=${BASH_REMATCH[1]}; num=${BASH_REMATCH[2]}
   st=$(gh pr view "$num" --repo "khmoiz/$srepo" --json state --jq .state 2>/dev/null)
