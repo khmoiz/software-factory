@@ -2,6 +2,7 @@
 
 import glob
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -12,6 +13,28 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..")
 FILL_BRIEFS = os.path.join(SCRIPTS, "fill_briefs.py")
+
+# Docs need the role k. Python code needs k and security (triage reads these levels).
+RULES = """default = "S0"
+release_base = "release/*"
+
+[areas]
+"Other" = "."
+
+[levels.S0]
+name = "docs"
+paths = ["**/*.md"]
+reviewers = ["k"]
+qa = []
+models = { k = "haiku" }
+
+[levels.S1]
+name = "code"
+paths = ["**/*.py"]
+reviewers = ["k", "security"]
+qa = []
+models = { k = "haiku", security = "opus" }
+"""
 
 _spec = importlib.util.spec_from_file_location("fill_briefs", FILL_BRIEFS)
 fill_briefs = importlib.util.module_from_spec(_spec)
@@ -54,7 +77,10 @@ class NoMapGuardTest(SandboxTestCase):
         os.makedirs(os.path.join(self.home, ".hermes", "cache", "scratch"))
         self.bin = os.path.join(self.home, "bin")
         os.makedirs(self.bin)
-        self.env = self.sandbox_env(HOME=self.home, PATH=self.bin + os.pathsep + os.environ["PATH"])
+        rules = os.path.join(self.home, "review-rules.toml")
+        with open(rules, "w") as f:
+            f.write(RULES)
+        self.env = self.sandbox_env(HOME=self.home, PATH=self.bin + os.pathsep + os.environ["PATH"], REVIEW_RULES=rules)
         self.map_file = os.path.join(self.home, "map.md")
         with open(self.map_file, "w") as f:
             f.write("MAP-MARKER src/a.py:1 target()\n")
@@ -69,10 +95,16 @@ class NoMapGuardTest(SandboxTestCase):
         os.chmod(p, 0o755)
 
     def stub_gh_files(self, names):
+        # gh pr diff --name-only gives names; gh api pulls/N/files gives JSON; gh api pulls/N gives the base.
         listing = os.path.join(self.home, "files.txt")
         with open(listing, "w") as f:
             f.write("\n".join(names) + "\n")
-        self.stub_gh(f"cat {listing}")
+        js = os.path.join(self.home, "files.json")
+        with open(js, "w") as f:
+            f.write(json.dumps([{"filename": n, "additions": 1, "deletions": 0} for n in names]))
+        self.stub_gh(
+            f'case "$*" in *files*) cat {js};; *pulls*) echo \'{{"base":{{"ref":"main"}}}}\';; *) cat {listing};; esac'
+        )
 
     def brief_args(self, *extra):
         return (
@@ -124,9 +156,39 @@ class NoMapGuardTest(SandboxTestCase):
         self.assertNotIn("Traceback", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.home, ".hermes", "cache", "scratch", "rb-k-1.md")))
 
-    def test_map_file_still_works_and_skips_gh(self):
-        # gh fails if called, so a pass proves --map-file never runs the gh check.
-        self.stub_gh("exit 1")
+    def test_missing_required_role_exits_1_and_names_it(self):
+        # Python code needs security; the brief set only has k.
+        self.stub_gh_files(["agent-review-gate/scripts/x.py"])
+        r = run(FILL_BRIEFS, *self.brief_args("--map-file", self.map_file), env=self.env)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("security", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".hermes", "cache", "scratch", "rb-k-1.md")))
+
+    def test_all_required_roles_present_passes(self):
+        self.stub_gh_files(["agent-review-gate/scripts/x.py"])
+        r = run(
+            FILL_BRIEFS, *self.brief_args("--map-file", self.map_file, "--role", "security=Security=f"), env=self.env
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_pair_names_both_prs_and_both_clones(self):
+        self.stub_gh_files(["docs/a.md"])
+        r = run(FILL_BRIEFS, *self.brief_args("--map-file", self.map_file, "--pair", "o2/r2#9"), env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.brief_text()
+        self.assertIn("o/r#1 and o2/r2#9", text)
+        self.assertIn("scratch/pr-1 (o/r#1)", text)
+        self.assertIn("scratch/pr-o2-r2-9 (o2/r2#9)", text)
+        self.assertIn("Post one verdict on each PR.", text)
+
+    def test_bad_pair_exits_2(self):
+        self.stub_gh_files(["docs/a.md"])
+        r = run(FILL_BRIEFS, *self.brief_args("--map-file", self.map_file, "--pair", "nope"), env=self.env)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("--pair takes owner/repo#N", r.stderr)
+
+    def test_map_file_still_works(self):
+        self.stub_gh_files(["docs/a.md"])
         r = run(FILL_BRIEFS, *self.brief_args("--map-file", self.map_file), env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("MAP-MARKER", self.brief_text())
@@ -143,6 +205,9 @@ class SandboxEscapeTest(SandboxTestCase):
         map_file = os.path.join(self.sandbox, "map.md")
         with open(map_file, "w") as f:
             f.write("MAP\n")
+        rules = os.path.join(self.sandbox, "review-rules.toml")
+        with open(rules, "w") as f:
+            f.write(RULES)
         argv = [
             "fill_briefs.py",
             "--repo",
@@ -154,13 +219,19 @@ class SandboxEscapeTest(SandboxTestCase):
             "--round",
             "r1",
             "--role",
-            "sec=Security=focus",
+            "k=Docs=focus",
             "--map-file",
             map_file,
         ]
-        with mock.patch.object(sys, "argv", argv):
+        files = [{"filename": "docs/a.md", "additions": 1, "deletions": 0}]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.dict(os.environ, {"REVIEW_RULES": rules}),
+            mock.patch.object(fill_briefs.pr_report, "gh_api", return_value='{"base": {"ref": "main"}}'),
+            mock.patch.object(fill_briefs.pr_report, "gh_list", return_value=files),
+        ):
             fill_briefs.main()
-        written = [p for p in glob.glob(os.path.join(out, "rb-sec-7*.md"))]
+        written = [p for p in glob.glob(os.path.join(out, "rb-k-7*.md"))]
         self.assertEqual(len(written), 1)
         self.assertTrue(written[0].startswith(self.sandbox))
 

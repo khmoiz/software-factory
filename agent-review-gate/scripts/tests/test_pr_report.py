@@ -611,5 +611,15 @@ class QuoteLinkTest(SandboxTestCase):
         self.assertTrue(out.startswith("\\!\\["))
 
 
+class VerdictPunctuationTests(SandboxTestCase):
+    def test_trailing_period_and_dash_still_read_as_verdict(self):
+        self.assertEqual(pr_report.verdict_line("alignment: PASS."), ("alignment", "PASS"))
+        self.assertEqual(pr_report.verdict_line("alignment: PASS \u2014"), ("alignment", "PASS"))
+        self.assertEqual(pr_report.verdict_line("Security: CHANGES!"), ("Security", "CHANGES"))
+
+    def test_text_after_the_verdict_is_still_not_a_verdict(self):
+        self.assertIsNone(pr_report.verdict_line("alignment: PASS because the diff is right"))
+
+
 if __name__ == "__main__":
     unittest.main()
