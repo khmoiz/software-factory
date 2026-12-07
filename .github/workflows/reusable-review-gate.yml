@@ -78,9 +78,7 @@ jobs:
               desc="all reviewers pass"
             else
               state=failure
-              n=$(jq '.unmet | length' "$json")
-              desc=$(jq -r '.unmet[0] // "review gate failed"' "$json")
-              if [ "$n" -gt 1 ]; then desc="$desc (+$((n - 1)) more in the job log)"; fi
+              desc=$(python3 factory/agent-review-gate/scripts/gate.py --status-desc "$json")
             fi
           fi
           desc=$(printf '%s' "$desc" | cut -c1-140)
