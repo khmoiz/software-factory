@@ -38,6 +38,12 @@ import pr_report
 import triage
 from pr_report import IGNORED_CHECKS, check_key
 
+# The Fixes-PR parse lives with the pr-body check, so gate.py reads it from there.
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "features", "acceptance-checklist")
+)
+import pr_acceptance  # noqa: E402
+
 PASSING = {"success", "neutral", "skipped"}
 ROUND_CAP_TEXT = "round cap: orchestrator decides"
 
@@ -89,6 +95,15 @@ def append_record(rec, path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, sort_keys=True) + "\n")
+
+
+def fixes_pr_of(body):
+    """N of the PR body's one `Fixes-PR: #N` line, else None (no line, or more than one, or not a number)."""
+    lines = [
+        ln.strip() for ln in pr_acceptance.strip_comments(body or "").splitlines() if ln.strip().startswith("Fixes-PR:")
+    ]
+    match = pr_acceptance.FIXES.fullmatch(lines[0]) if len(lines) == 1 else None
+    return int(match.group(1)) if match else None
 
 
 def first_pass_of(comments):
@@ -197,7 +212,7 @@ def base_merge_keep(summary, commits, prev, patch):
     return kept
 
 
-def record_verdicts(repo, pr, head, summary, comments, patch=None):
+def record_verdicts(repo, pr, head, summary, comments, patch=None, fixes_pr=None):
     """Append one verdict record. A failed write prints one warning on stderr and never fails the gate."""
     cause, models = verdict_facts(comments)
     rec = {
@@ -210,6 +225,7 @@ def record_verdicts(repo, pr, head, summary, comments, patch=None):
         "first_reject_cause": cause,
         "model_served": models,
         "patch_id": patch,
+        "fixes_pr": fixes_pr,
         "time": utc_now(),
     }
     try:
@@ -271,6 +287,7 @@ def backfill(repo, limit=None):
             "first_pass": fp,
             "first_reject_cause": cause,
             "model_served": models,
+            "fixes_pr": fixes_pr_of(p.get("body")),
             "time": p["merged_at"],
         }
         key = (repo, p["number"], head)
@@ -278,7 +295,7 @@ def backfill(repo, limit=None):
             existing.append(rec)
             index[key] = len(existing) - 1
             changed = True
-        elif not {"first_pass", "first_reject_cause", "model_served"} <= existing[index[key]].keys():
+        elif not {"first_pass", "first_reject_cause", "model_served", "fixes_pr"} <= existing[index[key]].keys():
             # a record from before these fields: replace it
             existing[index[key]] = rec
             changed = True
@@ -401,7 +418,7 @@ def main(argv=None):
     lines = unmet(summary, statuses, require, args.roles_only)
     override = summary["override"]
     passed = override is not None or not lines
-    record_verdicts(args.repo, args.pr, head, summary, data["comments"], patch)
+    record_verdicts(args.repo, args.pr, head, summary, data["comments"], patch, fixes_pr_of(data["meta"].get("body")))
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
     notes += [f"kept PASS {role}: PR #{args.pr} {(prev or {}).get('head')} -> {head} patch-id {patch}" for role in kept]
     if args.json:
