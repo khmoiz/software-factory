@@ -1,0 +1,117 @@
+"""Tests for agent-review-gate/scripts/pr_acceptance.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
+
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "pr_acceptance.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import pr_acceptance as pa  # noqa: E402
+
+from sandbox import SandboxTestCase  # noqa: E402
+
+ISSUE = """## Goal
+
+Synthetic goal.
+
+## Acceptance
+
+- [ ] First item covers the parser tests
+- [ ] Second item covers the report output
+- [ ] Third item covers the docs page
+
+## Notes
+
+- [ ] not an acceptance item
+"""
+
+FULL = """## What
+
+Adds the check.
+
+Closes #7
+
+Done: First item covers the parser tests. Checked: python3 -m unittest gives 3 OK
+Done: Second item covers the report output. Checked: python3 -m unittest gives 3 OK
+Done: Third item covers the docs page. Checked: grep -n docs README.md gives 1 hit
+"""
+
+
+class PrAcceptanceTests(SandboxTestCase):
+    def test_missing_item_fails_and_is_named(self):
+        body = FULL.replace("Done: Third item covers the docs page. Checked: grep -n docs README.md gives 1 hit\n", "")
+        problems = pa.check(body, ISSUE)
+        self.assertEqual(problems, ["no Done:/Skipped: line for acceptance item: Third item covers the docs page"])
+
+    def test_closes_with_skipped_fails(self):
+        body = FULL.replace(
+            "Done: Third item covers the docs page. Checked: grep -n docs README.md gives 1 hit",
+            "Skipped: Third item covers the docs page. Reason: docs page is out of scope",
+        )
+        problems = pa.check(body, ISSUE)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("Closes", problems[0])
+
+    def test_refs_with_skipped_passes(self):
+        body = FULL.replace("Closes #7", "Refs #7").replace(
+            "Done: Third item covers the docs page. Checked: grep -n docs README.md gives 1 hit",
+            "Skipped: Third item covers the docs page. Reason: docs page is out of scope",
+        )
+        self.assertEqual(pa.check(body, ISSUE), [])
+
+    def test_full_body_passes(self):
+        self.assertEqual(pa.check(FULL, ISSUE), [])
+
+    def test_done_without_checked_fails(self):
+        body = FULL.replace("Checked: grep -n docs README.md gives 1 hit", "")
+        self.assertEqual(len(pa.check(body, ISSUE)), 1)
+
+    def test_html_comment_does_not_count_as_line(self):
+        body = FULL.replace("Done: Third", "<!-- Done: Third item covers the docs page. Checked: x gives y -->\n")
+        self.assertEqual(len(pa.check(body, ISSUE)), 1)
+
+    def test_items_only_from_acceptance_section(self):
+        self.assertEqual(
+            pa.acceptance_items(ISSUE),
+            [
+                "First item covers the parser tests",
+                "Second item covers the report output",
+                "Third item covers the docs page",
+            ],
+        )
+
+    def test_cli_offline_fixture_fails_on_two_lines(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        issue = pathlib.Path(d.name, "issue.md")
+        issue.write_text(ISSUE, encoding="utf-8")
+        body = pathlib.Path(d.name, "body.md")
+        body.write_text(
+            FULL.replace("Done: Third item covers the docs page. Checked: grep -n docs README.md gives 1 hit\n", ""),
+            encoding="utf-8",
+        )
+        r = subprocess.run(
+            [sys.executable, str(SCRIPT), str(body), "--issue-body", str(issue)],
+            capture_output=True,
+            text=True,
+            env=self.sandbox_env(),
+        )
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Third item covers the docs page", r.stdout)
+
+    def test_no_link_skips(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        body = pathlib.Path(d.name, "body.md")
+        body.write_text("## What\n\nNo ticket.\n", encoding="utf-8")
+        r = subprocess.run(
+            [sys.executable, str(SCRIPT), str(body)], capture_output=True, text=True, env=self.sandbox_env()
+        )
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("skipped", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

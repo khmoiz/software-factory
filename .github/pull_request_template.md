@@ -17,6 +17,13 @@ Check the text: python3 <factory>/baseline/hooks/ste-lint.py <file>
 Closes #
 <!-- Closes #N. A ticket in another repo: Refs owner/repo#N. No ticket: delete the line. -->
 
+## Acceptance
+
+<!-- One line per acceptance item of the linked issue, copied word for word. Done: <item>. Checked: <command> gives <result>. Or Skipped: <item>. Reason: <reason>. With Closes, no Skipped: line. -->
+
+- Done: `item text`. Checked: `command` gives `result`
+- Skipped: `item text`. Reason: `reason`
+
 ## Type
 
 <!-- Tick one. The PR title uses the same Conventional Commits type. -->
