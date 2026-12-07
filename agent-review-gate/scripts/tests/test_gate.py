@@ -111,10 +111,11 @@ def gate_run(
     pushed=None,
 ):
     def api(path, *a, **k):
-        # pushed: {sha: check-suite created_at}, the server push time the keep reads
+        # pushed: {sha: created_at of a suite for PR #41} or {sha: [suite, ...]}, the push time the keep reads
         if path.endswith("/check-suites"):
             t = (pushed or {}).get(path.split("/")[-2])
-            return json.dumps({"check_suites": [{"created_at": t}] if t else []})
+            suites = t if isinstance(t, list) else [{"created_at": t, "pull_requests": [{"number": 41}]}] if t else []
+            return json.dumps({"check_suites": suites})
         return '{"files": []}'
 
     out = io.StringIO()
@@ -717,6 +718,28 @@ class BaseMergePassTests(SandboxTestCase):
         )
         self.assertEqual(rc, 1, out)
         self.assertIn("role Security: PASS before last push", out)
+        self.assertNotIn("kept PASS", out)
+
+    def test_side_branch_suite_before_pass_stays_stale(self):
+        side = "5" * 40  # pushed to another branch before the PASS, added to the PR after it
+        commits = [
+            self.commit(self.OLD, "2026-12-03T07:30:00Z", 1),
+            self.commit(side, "2026-12-03T07:40:00Z", 1),
+            self.commit(self.MERGE, "2026-12-03T09:00:00Z", 2),
+        ]
+        suites = [
+            {"created_at": "2026-12-03T07:41:00Z", "pull_requests": [], "head_branch": "side"},
+            {"created_at": "2026-12-03T08:30:00Z", "pull_requests": [{"number": 41}], "head_branch": "pr"},
+        ]
+        rc, out = self.run_pass(
+            commits,
+            self.MERGE,
+            [check(2, "lint")],
+            self.diffs["merge"],
+            pushed={side: suites},
+            diffs={side: self.diffs["pass"]},
+        )
+        self.assertEqual(rc, 1, out)
         self.assertNotIn("kept PASS", out)
 
     def test_commit_date_after_pass_but_pushed_before_keeps(self):

@@ -163,14 +163,21 @@ def patch_of(repo, base, head):
         return None
 
 
-def pushed_at(repo, sha):
-    """Server time a commit reached GitHub: created_at of its earliest check suite. None when it has none.
-    Committer dates are set by the author, so they cannot place a commit before or after a verdict."""
+def pushed_at(repo, sha, pr, ref):
+    """Server time a commit reached this PR: created_at of its earliest check suite made for this PR (its
+    pull_requests list has the PR, or, when that list is empty as on forks, its head_branch is the PR head ref).
+    None when no such suite. Committer dates and suites from other branches do not show when the PR got it."""
     try:
         suites = json.loads(pr_report.gh_api(f"repos/{repo}/commits/{sha}/check-suites")).get("check_suites") or []
     except (pr_report.GhError, ValueError):
         return None
-    times = [t for t in (pr_report.parse_time(s.get("created_at")) for s in suites) if t]
+    mine = [
+        s
+        for s in suites
+        if any(p.get("number") == pr for p in s.get("pull_requests") or [])
+        or (not s.get("pull_requests") and s.get("head_branch") == ref)
+    ]
+    times = [t for t in (pr_report.parse_time(s.get("created_at")) for s in mine) if t]
     return min(times) if times else None
 
 
@@ -404,8 +411,8 @@ def main(argv=None):
         patch = patch_of(args.repo, data["meta"]["base"]["ref"], head)
         keys = {}
         key_at = lambda sha: keys.setdefault(sha, patch_of(args.repo, data["meta"]["base"]["ref"], sha))  # noqa: E731
-        pushes = {}
-        push_time = lambda sha: pushes.setdefault(sha, pushed_at(args.repo, sha))  # noqa: E731
+        pushes, ref = {}, data["meta"]["head"].get("ref")
+        push_time = lambda sha: pushes.setdefault(sha, pushed_at(args.repo, sha, args.pr, ref))  # noqa: E731
         kept = base_merge_keep(summary, data["commits"], patch, key_at, push_time)
     except (pr_report.GhError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
