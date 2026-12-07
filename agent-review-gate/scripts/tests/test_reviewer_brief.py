@@ -20,6 +20,7 @@ class RunProofTest(SandboxTestCase):
             "Reading the code is not a check.",
             "oldest or smallest shape",
             "at most 2 times",
+            "load skill `ponytail` with skill_view",
             "A run that fails on setup",
             "Round 2+: run again only the commands for your earlier blockers.",
         ):

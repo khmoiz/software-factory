@@ -12,4 +12,5 @@ jobs:
   pr-body:
     permissions:
       contents: read
+      issues: read
     uses: ./.github/workflows/reusable-pr-body.yml
