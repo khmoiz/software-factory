@@ -102,6 +102,38 @@ class PinDriftTest(SandboxTestCase):
         code, _ = self.drift()
         self.assertEqual(code, 0)
 
+    def write_toml(self, text):
+        os.makedirs(os.path.join(self.repo, ".github"), exist_ok=True)
+        with open(os.path.join(self.repo, ".github", "local-checks.toml"), "w") as f:
+            f.write(text)
+
+    def read_toml(self):
+        with open(os.path.join(self.repo, ".github", "local-checks.toml")) as f:
+            return f.read()
+
+    def test_factory_ref_in_local_checks_is_drift(self):
+        self.write("triage.yml", TRIAGE)
+        self.write_toml(f'factory_ref = "{NEW}"  # v0.12.0\n')
+        code, out = self.drift()
+        self.assertEqual(code, 1)
+        self.assertIn(OLD, out)
+        self.assertIn(NEW, out)
+
+    def test_bump_sets_local_checks_factory_ref(self):
+        self.write("triage.yml", TRIAGE)
+        self.write_toml(f'factory_ref = "{OLD}"  # v0.11.1\n[[checks]]\nname = "x"\n')
+        code, _ = self.drift("--bump", "--sha", NEW, "--tag", "v0.12.0")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read_toml(), f'factory_ref = "{NEW}"  # v0.12.0\n[[checks]]\nname = "x"\n')
+        code, _ = self.drift()
+        self.assertEqual(code, 0)
+
+    def test_repo_without_local_checks_is_unchanged(self):
+        self.write("triage.yml", TRIAGE)
+        code, _ = self.drift("--bump", "--sha", NEW, "--tag", "v0.12.0")
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".github", "local-checks.toml")))
+
     def test_dry_run_writes_nothing(self):
         self.write("triage.yml", TRIAGE)
         before = self.read("triage.yml")
