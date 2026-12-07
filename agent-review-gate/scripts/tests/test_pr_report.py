@@ -61,7 +61,10 @@ def heading(text):
     return text.splitlines()[1]
 
 
-class RealDataTests(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class RealDataTests(SandboxTestCase):
     def report(self, n):
         files = load(f"pr{n}_files.json")
         plan = triage.build_result(n, "dev", triage.changed_paths(files), RULES)
@@ -91,7 +94,7 @@ class RealDataTests(unittest.TestCase):
         self.assertIn("**Size** · 8 files", text)
 
 
-class ParsingTests(unittest.TestCase):
+class ParsingTests(SandboxTestCase):
     def test_no_reviews_yet(self):
         self.assertIn("runs reviewers", heading(run(comments=[comment(1, "just a chat message")])))
 
@@ -217,7 +220,7 @@ class ParsingTests(unittest.TestCase):
         self.assertIn("runs reviewers", heading(text))
 
 
-class ClearRuleTests(unittest.TestCase):
+class ClearRuleTests(SandboxTestCase):
     """Clear rules: a fix line clears only blockers of CHANGES verdicts posted before it."""
 
     def test_named_role_fix_clears_only_that_roles_blocker(self):
@@ -308,7 +311,7 @@ class ClearRuleTests(unittest.TestCase):
         self.assertNotIn("prose.", text)
 
 
-class BaseMergeTests(unittest.TestCase):
+class BaseMergeTests(SandboxTestCase):
     PR_FILES = [{"filename": "src/a.rs"}]
 
     def timed(self, cid, body, when):
@@ -390,7 +393,7 @@ class BaseMergeTests(unittest.TestCase):
         self.assertIn("⚠️ re-review", text)
 
 
-class RequiredRolesTests(unittest.TestCase):
+class RequiredRolesTests(SandboxTestCase):
     def plan(self):
         return triage.build_result(80, "main", ["src/actions.rs"], RULES)
 
@@ -420,7 +423,7 @@ class RequiredRolesTests(unittest.TestCase):
         self.assertNotIn("**Risk**", run(comments=[comment(1, "Security: PASS")]))
 
 
-class CheckAndFileTests(unittest.TestCase):
+class CheckAndFileTests(SandboxTestCase):
     def test_pending_check_waits_on_ci(self):
         text = run(
             comments=[comment(1, "Security: PASS")], checks=[check(1, "ci", status="in_progress", conclusion=None)]
@@ -456,7 +459,7 @@ class CheckAndFileTests(unittest.TestCase):
         self.assertIn("`f199.rs`", text)
 
 
-class TitleTests(unittest.TestCase):
+class TitleTests(SandboxTestCase):
     def fake_gh(self, path, method=None, body=None):
         if path == "repos/o/r/pulls/5":
             return json.dumps(
@@ -499,7 +502,7 @@ class TitleTests(unittest.TestCase):
         self.assertIn("**Why** · #18 feat(report): approved PR view layout · #99  ", text)
 
 
-class SnapshotTests(unittest.TestCase):
+class SnapshotTests(SandboxTestCase):
     """Each synthetic PR in fixtures/view_cases.json renders the approved layout, byte for byte (view_<case>.md)."""
 
     HEADINGS = {
@@ -534,7 +537,7 @@ class SnapshotTests(unittest.TestCase):
                     self.assertEqual(text + "\n", fh.read())
 
 
-class SafetyTests(unittest.TestCase):
+class SafetyTests(SandboxTestCase):
     def test_pr_number_must_be_digits(self):
         for bad in ("41; rm", "", "-1", "1e3", "12345678901"):
             with self.assertRaises(Exception):
@@ -551,14 +554,14 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(args[0][0], "gh")
 
 
-class RoleAliasTest(unittest.TestCase):
+class RoleAliasTest(SandboxTestCase):
     def test_ticket_alignment_counts_as_alignment(self):
         roles = [{"role": "Ticket alignment", "status": "PASS"}]
         self.assertEqual(pr_report.find_role(roles, "alignment"), roles[0])
         self.assertIsNone(pr_report.find_role([{"role": "Not alignment", "status": "PASS"}], "alignment"))
 
 
-class RulesTests(unittest.TestCase):
+class RulesTests(SandboxTestCase):
     def test_defaults_when_rules_omit_areas_and_names(self):
         self.assertEqual(pr_report.area_table(RULES)[0][0], "CI and automation")
         self.assertEqual(pr_report.level_meaning(RULES, "S0"), "docs only")
@@ -573,7 +576,7 @@ class RulesTests(unittest.TestCase):
             triage.validate_rules(dict(RULES, areas={"Broken": "("}))
 
 
-class SmallDiffViewTests(unittest.TestCase):
+class SmallDiffViewTests(SandboxTestCase):
     def test_small_pr_view_lists_only_small_roles(self):
         fd, rules = tempfile.mkstemp(suffix=".toml")
         self.addCleanup(os.unlink, rules)
@@ -601,7 +604,7 @@ class SmallDiffViewTests(unittest.TestCase):
         self.assertNotIn("| software dev |", body)
 
 
-class QuoteLinkTest(unittest.TestCase):
+class QuoteLinkTest(SandboxTestCase):
     def test_no_fake_link_or_image(self):
         out = pr_report.quote("![x](https://evil.test/a.png) [ok](https://evil.test)")
         self.assertNotIn("](", out.replace("\\]", ""))

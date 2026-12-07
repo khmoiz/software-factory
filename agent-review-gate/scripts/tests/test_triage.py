@@ -24,7 +24,10 @@ def files(name):
         return json.load(fh)
 
 
-class LevelFixtureTests(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class LevelFixtureTests(SandboxTestCase):
     def check(self, name, expect):
         self.assertEqual(triage.triage(files(name), RULES)["level"], expect)
 
@@ -47,7 +50,7 @@ class LevelFixtureTests(unittest.TestCase):
         self.check("triage_unknown.json", "S2")
 
 
-class RuleTests(unittest.TestCase):
+class RuleTests(SandboxTestCase):
     def test_highest_level_wins(self):
         self.assertEqual(triage.triage(["README.md", "src/actions.rs"], RULES)["level"], "S4")
 
@@ -129,7 +132,7 @@ SMALL_RULES = dict(RULES, small_diff=triage.validate_small({}))
 S4_FULL = ["UI/UX", "software dev", "alignment", "AI dev", "security"]
 
 
-class SmallDiffTests(unittest.TestCase):
+class SmallDiffTests(SandboxTestCase):
     def test_two_line_workflow_change_at_s4_needs_two_roles(self):
         result = triage.triage([".github/workflows/ci.yml"], SMALL_RULES, lines=2)
         self.assertEqual(result["level"], "S4")
@@ -204,7 +207,7 @@ class SmallDiffTests(unittest.TestCase):
                 triage.validate_small(bad)
 
 
-class RulesFileTests(unittest.TestCase):
+class RulesFileTests(SandboxTestCase):
     def test_missing_rules_file_exits_nonzero_with_message(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
@@ -213,7 +216,7 @@ class RulesFileTests(unittest.TestCase):
         self.assertIn("rules file not found: /nonexistent/review-rules.toml", err.getvalue())
 
 
-class ReasonTests(unittest.TestCase):
+class ReasonTests(SandboxTestCase):
     def test_reason_names_top_file_and_glob(self):
         result = triage.triage(["README.md", "src/actions.rs"], RULES)
         self.assertEqual(result["reason"], {"file": "src/actions.rs", "glob": "src/actions.rs"})
@@ -256,7 +259,7 @@ class ReasonTests(unittest.TestCase):
             self.assertIn(key, result)
 
 
-class BaseRefTests(unittest.TestCase):
+class BaseRefTests(SandboxTestCase):
     def git(self, cwd, *args):
         subprocess.run(
             ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],

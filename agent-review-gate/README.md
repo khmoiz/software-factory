@@ -98,6 +98,10 @@ python3 -m unittest discover agent-review-gate/scripts/tests
 
 Python 3.11 or later. Standard library only, except `heatmap.py`, `visual_qa.py` and `corner_check.py`, which need Pillow.
 
+## Test sandbox
+
+Every test class derives from `SandboxTestCase` (`scripts/tests/sandbox.py`). Its setUp points `HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and every `FACTORY_*` variable into a fresh temp folder, so no test writes real user state. Subprocesses get the same environment through `sandbox_env()`. Repos that adopt software-factory follow the same rule. In Rust tests, set `HOME` to a temp dir for every `Command`. The guard test `test_sandbox.py` checks that writes to `~` land in the sandbox.
+
 ## License
 
 MIT. See `LICENSE`.

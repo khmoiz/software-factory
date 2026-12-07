@@ -7,7 +7,10 @@ import unittest
 BRIEF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "templates", "reviewer-brief.md")
 
 
-class RunProofTest(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class RunProofTest(SandboxTestCase):
     def test_checked_line_needs_a_bounded_run(self):
         # A/B on loopview PR 405: 6 of 6 reviewers wrote "Checked:" from a reading and missed a known bug.
         with open(BRIEF) as f:

@@ -13,7 +13,11 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_TEMPLATE = os.path.join(HERE, "..", "templates", "reviewer-brief.md")
-LIVE_DEFAULT = os.path.expanduser("~/.hermes/skills/software-development/pr-review-gate/templates/reviewer-brief.md")
+
+
+def live_default():
+    """Live skill copy path. Read at call time so HOME changes apply."""
+    return os.path.expanduser("~/.hermes/skills/software-development/pr-review-gate/templates/reviewer-brief.md")
 
 
 def first_difference(repo_path, live_path):
@@ -33,9 +37,11 @@ def first_difference(repo_path, live_path):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--repo", default=REPO_TEMPLATE, help="source template (default: this factory checkout)")
-    p.add_argument("--live", default=LIVE_DEFAULT, help="live skill copy of the template")
+    p.add_argument("--live", default=None, help="live skill copy of the template (default: the live skill path)")
     p.add_argument("--write", action="store_true", help="write the live copy from the repo template")
     a = p.parse_args(argv)
+    if a.live is None:
+        a.live = live_default()
     if a.write:
         os.makedirs(os.path.dirname(a.live), exist_ok=True)
         shutil.copyfile(a.repo, a.live)

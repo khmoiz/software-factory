@@ -126,7 +126,10 @@ def gate_run(
 OK_STATUS = [{"id": 1, "context": "local/checks", "state": "success"}]
 
 
-class GateMainTests(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class GateMainTests(SandboxTestCase):
     def test_all_pass_exits_zero(self):
         rc, out = gate_run(pr41(), OK_STATUS)
         self.assertEqual(rc, 0, out)
@@ -268,7 +271,7 @@ class GateMainTests(unittest.TestCase):
             self.assertEqual(gate.main(["41", "--repo", "khmoiz/loopview", "--rules", "r.toml"]), 1)
 
 
-class PureTests(unittest.TestCase):
+class PureTests(SandboxTestCase):
     def test_check_key(self):
         self.assertEqual(gate.check_key("gate / review-gate"), "review-gate")
         self.assertEqual(gate.check_key("check (ubuntu-latest)"), "check (ubuntu-latest)")
@@ -285,7 +288,7 @@ class PureTests(unittest.TestCase):
         self.assertEqual(gate.latest_states(s), {"a": "success"})
 
 
-class LevelRiseTests(unittest.TestCase):
+class LevelRiseTests(SandboxTestCase):
     def commits(self):
         return [
             {"sha": "a", "commit": {"committer": {"date": "2026-12-03T08:00:00Z"}}},
@@ -330,8 +333,9 @@ class LevelRiseTests(unittest.TestCase):
         self.assertTrue(s["roles"][0]["stale"])
 
 
-class VerdictRecordTests(unittest.TestCase):
+class VerdictRecordTests(SandboxTestCase):
     def setUp(self):
+        super().setUp()
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "state", "verdicts.jsonl")
 
@@ -475,8 +479,9 @@ class VerdictRecordTests(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.dirname(self.path)), ["verdicts.jsonl"])  # no temp file left behind
 
 
-class ConfigAndSchemaTests(unittest.TestCase):
+class ConfigAndSchemaTests(SandboxTestCase):
     def setUp(self):
+        super().setUp()
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "verdicts.jsonl")
 
@@ -549,7 +554,7 @@ class ConfigAndSchemaTests(unittest.TestCase):
         self.assertNotEqual(schema_errors({"repo": "nope"}, schema), [])  # the checker does catch a bad record
 
 
-class RolesOnlyTests(unittest.TestCase):
+class RolesOnlyTests(SandboxTestCase):
     def test_roles_only_ignores_failed_check_and_missing_status(self):
         rc, out = gate_run(
             pr41(extra_checks=[check(999, "lint", conclusion="failure")]),
@@ -571,7 +576,7 @@ class RolesOnlyTests(unittest.TestCase):
         self.assertNotIn("status", out)
 
 
-class UnmetTests(unittest.TestCase):
+class UnmetTests(SandboxTestCase):
     def summary(self, status="missing", checks=()):
         return {
             "required": [{"role": "AI dev", "status": status}],
@@ -617,7 +622,7 @@ def file_item(lines):
     }
 
 
-class SmallDiffGateTests(unittest.TestCase):
+class SmallDiffGateTests(SandboxTestCase):
     """The gate applies small_diff: real triage, only the fetch and API calls are mocked."""
 
     def gate_small(self, lines, verdicts):
