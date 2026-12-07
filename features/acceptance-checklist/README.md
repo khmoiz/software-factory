@@ -8,7 +8,7 @@ An acceptance item can drop out of a PR in silence. Software-factory PR 95 left 
 
 ## How it works
 
-`pr_acceptance.py` reads the PR body and finds the linked issue: the first `Closes #N` or `Refs #N` (or `Refs owner/repo#N`). HTML comments are ignored. It reads the `- [ ]` lines under `## Acceptance` in the issue body. It fails when:
+`pr_acceptance.py` reads the PR body and finds the linked issue: the first `Closes #N` or `Refs #N` (or `Refs owner/repo#N`). HTML comments are ignored. It reads the `- [ ]` lines under `## Acceptance` in the issue body. A `Refs` PR needs lines only for unticked items, and none when the issue is closed. It fails when:
 
 - an item has no `Done:` line with `Checked:`, and no `Skipped:` line with `Reason:`. Each item is matched by its full text or its first 6 words.
 - the body says `Closes` and has any `Skipped:` line. Use `Refs` for a partial change.

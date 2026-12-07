@@ -103,8 +103,8 @@ def first_pass_of(comments):
 
 
 CAUSES = ("missed-item", "failed-run", "wrong-data", "process", "ui", "security", "other")
-CAUSE_RE = re.compile(r"^\s*Cause:\s*(\S+)\s*$", re.MULTILINE)
-MODEL_RE = re.compile(r"^\s*Model:\s*(\S.*?)\s*$", re.MULTILINE)
+CAUSE_RE = re.compile(r"^\s*Cause:\s*(\S+?)[.,;:!]*\s*$", re.MULTILINE)
+MODEL_RE = re.compile(r"^\s*Model:\s*(\S.*?)[.,;:!]*\s*$", re.MULTILINE)
 
 
 def verdict_facts(comments):
