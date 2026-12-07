@@ -12,19 +12,26 @@ permissions:
 jobs:
   pr-body:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
     steps:
-      - name: Check out ste-lint at this workflow's sha
+      - name: Check out ste-lint and the acceptance check at this workflow's sha
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: khmoiz/software-factory
           ref: ${{ job.workflow_sha }}
           path: factory
-          sparse-checkout: baseline/hooks/ste-lint.py
+          sparse-checkout: |
+            baseline/hooks/ste-lint.py
+            features/acceptance-checklist/pr_acceptance.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Lint the PR body
         env:
           BODY: ${{ github.event.pull_request.body }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           printf '%s\n' "$BODY" > "$RUNNER_TEMP/pr-body.md"
           rc=0
@@ -32,4 +39,5 @@ jobs:
           if grep -nE '/(Users|home)/[^/[:space:]]+/' "$RUNNER_TEMP/pr-body.md"; then
             echo "::error::The PR body holds a local path. Remove it."; rc=1
           fi
+          python3 factory/features/acceptance-checklist/pr_acceptance.py "$RUNNER_TEMP/pr-body.md" --repo "$REPO" || rc=1
           exit "$rc"
