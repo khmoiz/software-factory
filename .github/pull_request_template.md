@@ -17,6 +17,9 @@ Check the text: python3 <factory>/baseline/hooks/ste-lint.py <file>
 Closes #
 <!-- Closes #N. A ticket in another repo: Refs owner/repo#N. No ticket: delete the line. -->
 
+Fixes-PR: #N
+<!-- Bug fix only: the merged PR that let this bug through, same repo. Not from a merged PR: delete the line. -->
+
 ## Acceptance
 
 <!-- One line per acceptance item of the linked issue, copied word for word. Done: <item>. Checked: <command> gives <result>. Or Skipped: <item>. Reason: <reason>. With Closes, no Skipped: line. -->

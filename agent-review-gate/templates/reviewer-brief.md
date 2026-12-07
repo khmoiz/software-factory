@@ -18,6 +18,7 @@ Focus: {role_focus}
 Shared code: before you judge a changed shared function, run `base ast query --calls <name>` and `grep -rn "<name>(" src tests` in the repo. Name the callers you checked in your comment. The "Where to look" map at the end of this brief comes from graphify and base: start there.
 
 Blocker = a user hits it, or a ticket item is not met. Edge cases and polish are follow-ups, not blockers. Items marked "owner" in the ticket go under "Not checked:", never "Blocker:".
+Bug-fix PR (the role is alignment): when the bug came from a merged PR, the PR body must have `Fixes-PR: #N` naming that merged PR in {repo}. Missing or wrong: a Blocker.
 {round_line}
 
 Post ONE comment. Write the body file (under ~/.hermes/cache/scratch, a name with your role and round) in one command. Post it in a separate command, by full path, never through a shell variable: `~/.hermes/skills/software-development/pr-review-gate/scripts/checked_post.sh <file> gh pr comment {pr} -R {repo} --body-file <file>`. The script refuses text with a hard ste-lint finding or a local `/Users/<name>/` path: fix the text and post again. Keep the file if the post fails. Write it in ASD-STE100 (load skill `asd-ste100`): short sentences, active voice, no semicolons, one finding per line, no tables, no headings except the first line. Name no local paths. Maximum 8 lines, not counting the Cause and Model lines:
