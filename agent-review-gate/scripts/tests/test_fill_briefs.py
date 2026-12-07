@@ -199,6 +199,26 @@ class NoMapGuardTest(SandboxTestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("MAP-MARKER", self.brief_text())
 
+    def test_cross_repo_issue_names_that_repo_and_number(self):
+        self.stub_gh_files(["docs/a.md"])
+        args = self.brief_args("--map-file", self.map_file)
+        i = args.index("--issue") + 1
+        args = args[:i] + ("khmoiz/software-factory#108",) + args[i + 1 :]
+        r = run(FILL_BRIEFS, *args, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.brief_text()
+        self.assertIn("(ticket: khmoiz/software-factory#108)", text)
+        self.assertIn("gh issue view 108 --repo khmoiz/software-factory", text)
+        self.assertNotIn("issue view khmoiz", text)
+
+    def test_bare_issue_keeps_same_repo_meaning(self):
+        self.stub_gh_files(["docs/a.md"])
+        r = run(FILL_BRIEFS, *self.brief_args("--map-file", self.map_file), env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.brief_text()
+        self.assertIn("(ticket: issue #2)", text)
+        self.assertIn("gh issue view 2 -R o/r", text)
+
 
 class SandboxEscapeTest(SandboxTestCase):
     """Security probe: a real main() run writes only under the sandbox home."""
