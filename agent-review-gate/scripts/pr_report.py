@@ -228,7 +228,7 @@ def verdict_line(body):
     """
     first = next((ln for ln in (body or "").splitlines() if ln.strip()), "")
     m = VERDICT_RE.match(first)
-    return (m.group(1).strip(), m.group(2)) if m else None
+    return (m.group(1).strip().lower(), m.group(2)) if m else None
 
 
 def tagged(lines, *tags):

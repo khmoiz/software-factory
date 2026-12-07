@@ -1,0 +1,38 @@
+diff --git a/tests/tools/test_delegate.py b/tests/tools/test_delegate.py
+index 26bf31efab..4ea397cbf0 100644
+--- a/tests/tools/test_delegate.py
++++ b/tests/tools/test_delegate.py
+@@ -57,7 +57,7 @@ def _make_mock_parent(depth=0):
+ class TestStripBlockedTools(unittest.TestCase):
+     def test_removes_blocked_toolsets(self):
+         result = _strip_blocked_tools(["terminal", "file", "delegation", "clarify", "memory", "code_execution"])
+-        self.assertEqual(sorted(result), ["code_execution", "file", "terminal"])
++        self.assertEqual(sorted(result), ["file", "terminal"])
+ 
+     def test_strips_cronjob_toolset(self):
+         """Regression for issue #43466: child subagents must not inherit
+@@ -111,9 +111,9 @@ class TestStripBlockedTools(unittest.TestCase):
+             "memory",
+         ):
+             self.assertIn(toolset_name, disabled)
+-        # code_execution is deliberately NOT denied — children keep
+-        # execute_code for programmatic tool calling (Teknium, Jul 2026).
+-        self.assertNotIn("code_execution", disabled)
++        # Local patch (owner 2026-12-07): children lose execute_code, because its whole-script
++        # approval prompts the owner from a child, the same as clarify.
++        self.assertIn("code_execution", disabled)
+ 
+         definitions = model_tools.get_tool_definitions(
+             enabled_toolsets=kwargs["enabled_toolsets"],
+diff --git a/tools/delegate_tool_toolsets.py b/tools/delegate_tool_toolsets.py
+index 25ec633153..4fd915bb8f 100644
+--- a/tools/delegate_tool_toolsets.py
++++ b/tools/delegate_tool_toolsets.py
+@@ -18,6 +18,7 @@ DELEGATE_BLOCKED_TOOLS = frozenset(
+         "memory",  # no writes to shared MEMORY.md
+         "send_message",  # no cross-platform side effects
+         "cronjob_manage",  # no scheduling more work in the parent's name
++        "execute_code",  # its whole-script approval prompts the user, like clarify; children use terminal + file tools
+     ]
+ )
+ DEFAULT_TOOLSETS = ["terminal", "file", "web"]
