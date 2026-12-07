@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE / "pr_acceptance.py"
@@ -119,6 +120,59 @@ class PrAcceptanceTests(SandboxTestCase):
         )
         self.assertEqual(r.returncode, 1)
         self.assertIn("Third item covers the docs page", r.stdout)
+
+    def test_fixes_pr_merged_passes(self):
+        body = FULL + "\nFixes-PR: #120\n"
+        self.assertEqual(pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED"), [])
+
+    def test_fixes_pr_open_or_unknown_fails_with_message(self):
+        body = FULL + "\nFixes-PR: #121\n"
+        for state in ("OPEN", "UNKNOWN"):
+            problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r, s=state: s)
+            self.assertEqual(
+                problems, [f"Fixes-PR: #121 must name a merged PR in khmoiz/software-factory; found {state}."]
+            )
+
+    def test_no_fixes_line_passes(self):
+        self.assertEqual(pa.fixes_problems(FULL, "khmoiz/software-factory", lambda n, r: "OPEN"), [])
+
+    def test_fixes_pr_comment_ignored(self):
+        body = FULL + "\n<!-- Fixes-PR: #99 -->\n"
+        self.assertEqual(pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "OPEN"), [])
+
+    def test_fixes_pr_template_placeholder_fails(self):
+        body = FULL + "\nFixes-PR: #N\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR line must read `Fixes-PR: #<number>`; found `Fixes-PR: #N`."])
+
+    def test_fixes_pr_without_hash_fails(self):
+        body = FULL + "\nFixes-PR: 120\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR line must read `Fixes-PR: #<number>`; found `Fixes-PR: 120`."])
+
+    def test_fixes_pr_non_digit_fails(self):
+        body = FULL + "\nFixes-PR: #abc\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR line must read `Fixes-PR: #<number>`; found `Fixes-PR: #abc`."])
+
+    def test_fixes_pr_empty_value_fails(self):
+        body = FULL + "\nFixes-PR:\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR line must read `Fixes-PR: #<number>`; found `Fixes-PR:`."])
+
+    def test_two_fixes_pr_lines_fail(self):
+        body = FULL + "\nFixes-PR: #120\nFixes-PR: #121\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR: 2 lines found; keep one line."])
+
+    def test_cli_fixes_pr_open_fails_without_link(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        body = pathlib.Path(d.name, "body.md")
+        body.write_text("## What\n\nNo ticket.\n\nFixes-PR: #1\n", encoding="utf-8")
+        with mock.patch.object(pa, "pr_state", lambda n, r: "OPEN"):
+            rc = pa.main([str(body), "--repo", "khmoiz/software-factory"])
+        self.assertEqual(rc, 1)
 
     def test_no_link_skips(self):
         d = tempfile.TemporaryDirectory()

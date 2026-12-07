@@ -372,7 +372,7 @@ class VerdictRecordTests(SandboxTestCase):
         with open(self.path, encoding="utf-8") as fh:
             rec = json.loads(fh.read().splitlines()[0])
         self.assertEqual(rec["roles"]["Security"], "CHANGES")
-        self.assertEqual(rec["round"]["Security"], 2)  # fixture PASS + this CHANGES
+        self.assertEqual(rec["round"]["security"], 2)  # fixture PASS + this CHANGES
 
     def test_changes_then_pass_is_not_first_pass(self):
         extra = [comment(900, "Security: CHANGES\nB: a.rs:1 bad name."), comment(901, "Security: PASS")]
@@ -438,8 +438,8 @@ class VerdictRecordTests(SandboxTestCase):
             recs = [json.loads(ln) for ln in fh.read().splitlines()]
         self.assertEqual(len(recs), 3)
         by_pr = {r["pr"]: r for r in recs}
-        self.assertEqual(by_pr[1]["roles"], {"Security": "PASS"})
-        self.assertEqual(by_pr[2]["roles"], {"Security": "CHANGES"})
+        self.assertEqual(by_pr[1]["roles"], {"security": "PASS"})
+        self.assertEqual(by_pr[2]["roles"], {"security": "CHANGES"})
         self.assertEqual({pr: r["first_pass"] for pr, r in by_pr.items()}, {1: True, 2: False, 3: None})
 
     def test_backfill_replaces_old_record_without_first_pass(self):
@@ -545,7 +545,7 @@ class ConfigAndSchemaTests(SandboxTestCase):
 
     def test_one_shared_verdict_parser(self):
         self.assertFalse(hasattr(gate, "verdict_of"))
-        self.assertEqual(gate.pr_report.verdict_line("\n  Security: CHANGES\nB: x.rs:1 bad"), ("Security", "CHANGES"))
+        self.assertEqual(gate.pr_report.verdict_line("\n  Security: CHANGES\nB: x.rs:1 bad"), ("security", "CHANGES"))
         self.assertIsNone(gate.pr_report.verdict_line("hello\nSecurity: PASS"))
 
     def test_written_record_matches_schema(self):
@@ -700,7 +700,7 @@ class BaseMergePassTests(SandboxTestCase):
     def test_base_merge_same_patch_and_green_ci_passes_and_logs(self):
         rc, out = self.run_pass(self.merge_commits(), self.MERGE, [check(2, "lint")], self.diffs["merge"])
         self.assertEqual(rc, 0, out)
-        self.assertIn(f"kept PASS Security: PR #41 {self.OLD} -> {self.MERGE} patch-id {self.diffs['pass_id']}", out)
+        self.assertIn(f"kept PASS security: PR #41 {self.OLD} -> {self.MERGE} patch-id {self.diffs['pass_id']}", out)
         with open(self.path, encoding="utf-8") as fh:
             self.assertEqual(json.loads(fh.read().splitlines()[-1])["patch_id"], self.diffs["pass_id"])
 
