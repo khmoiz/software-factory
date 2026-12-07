@@ -49,7 +49,7 @@ GITHUB_BODY_LIMIT = 65000
 
 PR_NUMBER_RE = re.compile(r"[0-9]{1,9}")
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-VERDICT_RE = re.compile(r"^\s*([A-Za-z][A-Za-z /&-]{0,40}?)\s*:\s*(PASS|CHANGES)\s*$")
+VERDICT_RE = re.compile(r"^\s*([A-Za-z][A-Za-z /&-]{0,40}?)\s*:\s*(PASS|CHANGES)[\s.,;!:\u2013\u2014-]*$")
 TAG_LINE_RE = r"^\s*(?:{tags}):\s*(.*\S)\s*$"
 FIXED_RE = re.compile(r"fixed in\s+[0-9a-f]{7,40}", re.IGNORECASE)
 # Worker clear line: optional role name, then `Blocker <n>` or `B<n>`. Group 1 is the role, group 2 the number.
