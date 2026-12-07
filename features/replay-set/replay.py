@@ -120,8 +120,9 @@ def prepare(case):
 
 
 def review(brief_text, code, case_id):
-    """One reviewer run through hermes chat --oneshot. Returns the answer text."""
+    """One reviewer run through hermes chat --oneshot. Returns the answer text, or None on a crash or empty answer."""
     path = os.path.expanduser(f"~/.hermes/cache/scratch/replay/brief-{case_id}.md")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(brief_text)
     # Blind: gh gets no token, so the reviewer cannot read the thread or post.
@@ -134,6 +135,8 @@ def review(brief_text, code, case_id):
         text=True,
         timeout=1800,
     )
+    if run.returncode != 0 or not run.stdout.strip():
+        return None
     return run.stdout
 
 
@@ -160,6 +163,16 @@ def run_case(case, ref, attempt=1, runner=None):
     else:
         code, diff, ticket = prepare(case)
         answer = review(fill(template, case, code, diff, ticket), code, case["id"])
+    if not answer or not answer.strip():
+        # Error, not a miss. Not cached, so the next run retries it.
+        return {
+            "case": case["id"],
+            "version": version,
+            "verdict": "error",
+            "caught": False,
+            "minutes": round((time.time() - start) / 60, 1),
+            "answer": "",
+        }, True
     verdict, caught = score(case, answer)
     res = {
         "case": case["id"],
@@ -192,16 +205,23 @@ def main(argv=None, runner=None):
         runs, minutes = runs + fresh, minutes + (res["minutes"] if fresh else 0)
         return res
 
-    bugs = clean = caught = false_changes = 0
+    bugs = clean = caught = false_changes = errors = 0
     for case in cases:
         res = go(case, a.brief)
+        if res["verdict"] == "error":
+            errors += 1
+            print(f"{case['id']}: error (not counted)")
+            continue
         if case["match"]:
             bugs += 1
             caught += res["caught"]
             if a.against and not res["caught"] and go(case, a.against)["caught"]:
-                misses = 1 + sum(not go(case, a.brief, n)["caught"] for n in (2, 3))
-                if misses >= 2:
-                    stop.append(f"{case['id']} ({misses} misses in 3)")
+                later = [go(case, a.brief, n) for n in (2, 3)]
+                # An error in a rerun is no miss, so it never STOPs.
+                if not any(r["verdict"] == "error" for r in later):
+                    misses = 1 + sum(not r["caught"] for r in later)
+                    if misses >= 2:
+                        stop.append(f"{case['id']} ({misses} misses in 3)")
         else:
             clean += 1
             false_changes += res["verdict"] == "CHANGES"
@@ -209,6 +229,7 @@ def main(argv=None, runner=None):
         print(f"{case['id']}: {res['verdict']} {mark}")
     print(f"catch rate: {caught}/{bugs}" + (f" ({caught / bugs:.0%})" if bugs else ""))
     print(f"false CHANGES rate: {false_changes}/{clean}" + (f" ({false_changes / clean:.0%})" if clean else ""))
+    print(f"errors: {errors} (left out of both rates)")
     print(f"cost: {runs} new runs, {minutes:.1f} minutes (cached runs cost 0)")
     for s in stop:
         print(f"STOP: the new arm misses {s}")

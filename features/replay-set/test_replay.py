@@ -1,10 +1,13 @@
 """Tests for the replay set runner. Run: python3 -m unittest discover features/replay-set"""
 
 import contextlib
+import glob
 import io
 import json
 import os
 import sys
+import tempfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -55,6 +58,31 @@ class ScoreTest(SandboxTestCase):
 
     def test_format_line_copy_is_not_a_verdict(self):
         self.assertEqual(replay.score(by_id("loopview-407"), "Software dev: PASS | CHANGES\nx: PASS"), ("PASS", False))
+
+
+class ErrorTest(SandboxTestCase):
+    def test_crashed_reviewer_is_an_error_not_a_miss(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        fake = os.path.join(tmp.name, "hermes")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(fake, 0o755)
+        with (
+            mock.patch.dict(os.environ, {"PATH": tmp.name + os.pathsep + os.environ["PATH"]}),
+            mock.patch.object(replay, "prepare", return_value=(tmp.name, "diff", "ticket")),
+        ):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = replay.main(["--case", "loopview-405", "--against", "HEAD"])
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("loopview-405: error", text)
+        self.assertIn("errors: 1", text)
+        self.assertIn("catch rate: 0/0", text)
+        self.assertNotIn("STOP", text)
+        cached = glob.glob(os.path.join(replay.cache_dir(), "**", "*.json"), recursive=True)
+        self.assertEqual(cached, [])
 
 
 class RunTest(SandboxTestCase):
