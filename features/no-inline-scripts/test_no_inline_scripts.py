@@ -96,6 +96,29 @@ TABLE = [
     ("echo 'a << b'", P),
     ("git log --format='<%an>'", P),
     ("echo hi", P),
+    # round 4 reviewer rows: python -c after any wrapper or shell keyword
+    ("uv run python -c 'print(1)'", B),
+    ("uv run python3 -c 1", B),
+    ("timeout 10 python3 -c 1", B),
+    ("timeout 60 python3 -c 1", B),
+    ("/usr/bin/env -S python3 -c 1", B),
+    ("env -S 'python3 -c 1'", B),
+    ("nohup python3 -c 1", B),
+    ("{ python3 -c 1; }", B),
+    ("if true; then python3 -c 1; fi", B),
+    ("for i in 1; do python3 -c 1; done", B),
+    ("cd /tmp && PYTHONPATH=. python3 -Ic 'import x'", B),
+    ('bash -lc "python3 -c 1"', B),
+    ("echo 1 | python3", B),
+    ("echo python3 -c", B),  # accepted false block: harmless, see README
+    ("python3 -Wignore::DeprecationWarning run.py", P),
+    ("python3 -m json.tool < data.json", P),
+    ('git commit -m "avoid python3 -c and <<EOF"', P),
+    ("python3 tool.py --count -c 3", P),
+    ("grep -c '<<' notes.md", P),
+    ("python3 -X dev run.py", P),
+    ("cat in.json | python3 run.py", P),
+    ("gh pr view 120 --json title -q .title", P),
 ]
 
 

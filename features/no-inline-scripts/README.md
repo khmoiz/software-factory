@@ -4,12 +4,13 @@ Worker and reviewer agents must not run inline code. The rule "no inline heredoc
 
 ## What
 
-`no_inline_scripts.py` is a `pre_tool_call` shell hook. It checks the command in **command position** only. It splits the line into simple commands (`|`, `;`, `&&`, `||`, newline) and parses `` `...` ``, `$(...)`, `eval` and `sh/bash/zsh -c` strings the same way. It skips `VAR=x`, `env`, `sudo`, `command`, `exec`, `nice`, `time`, `xargs`. It blocks:
+`no_inline_scripts.py` is a `pre_tool_call` shell hook. It is a guard against plausible slips, not a sandbox. It splits the line into simple commands (`|`, `;`, `&&`, `||`, `(`, `)`, newline) and parses `` `...` ``, `$(...)`, `eval`, `sh/bash/zsh -c` strings and quoted command lines (`env -S '...'`) the same way. It blocks:
 
-- python with a `-c` flag cluster (`-c`, `-Ic`, `-u -c`), or python with no script file (stdin, `-`, `<`, `<<<`, pipe). `--version`, `-V`, `-h`, `--help` and `-m <module>` pass.
+- Any word whose basename starts with `python`, at **any position**, followed by a short-flag cluster with `c` (`-c`, `-Ic`, `-u -c`) before its script file. `-W` and `-X` take a value, so `-Wignore::DeprecationWarning` is not `-c`. No wrapper list: `timeout 30 python3 -c`, `uv run python3 -c`, `nohup`, `{ ...; }`, `then`, `do` are all caught.
+- python in **command position** (after `VAR=x`, `env`, `sudo`, `command`, `exec`, `nice`, `time`, `xargs`) with no script file (stdin, `-`, `<`, `<<<`, pipe). `--version`, `-V`, `-h`, `--help` and `-m <module>` pass.
 - Any unquoted heredoc (`<<`, `<<-`). A here-string `<<<` passes for other commands.
 
-Python as an argument (`echo python3`, `which python3`, `command -v python3`) is not a run and passes.
+Python as an argument with no `-c` (`echo python3`, `which python3`, `command -v python3`) passes. Accepted false block: `echo python3 -c` is blocked; it is harmless and rare.
 
 The block message tells the agent to write the script to `~/.hermes/cache/scratch/<name>.py` and run the file. Exit 2 stops the call. A payload that does not parse, or unbalanced quotes, is blocked. An empty command passes.
 
@@ -20,7 +21,7 @@ The block message tells the agent to write the script to `~/.hermes/cache/scratc
 
 ## Test
 
-Run: `python3 -m unittest discover -s features/no-inline-scripts -p 'test_*.py'`. One table of 70 command lines (both round 3 reviewer lists, backtick and `$( )` forms), each expected to block or pass, plus 3 hook exit-code tests. `NO_INLINE_HOOK=<path>` runs the table against another copy of the hook; on bef0671 18 rows fail.
+Run: `python3 -m unittest discover -s features/no-inline-scripts -p 'test_*.py'`. One table of 92 command lines (round 3 and round 4 reviewer lists, backtick and `$( )` forms), each expected to block or pass, plus 3 hook exit-code tests. `NO_INLINE_HOOK=<path>` runs the table against another copy of the hook; on bef0671 18 rows fail, on dc5a3dd 12 rows fail.
 
 ## Install (owner, after merge)
 

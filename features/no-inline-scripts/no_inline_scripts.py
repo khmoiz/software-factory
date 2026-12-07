@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """pre_tool_call hook for worker and reviewer agents: block inline python code and heredocs.
 
-Rule, by command position only. Split the line into simple commands (|, ;, &&, ||, (, ), newline) and parse
-`...`, $(...), eval and sh/bash/zsh -c strings the same way. Skip VAR=x and wrappers; the next word is the command.
-Block (a) python with a -c flag cluster, or python with no script file unless --version/-V/-h/--help/-m;
-(b) any unquoted heredoc `<<`/`<<-` (a `<<<` here-string passes). Python as an argument (echo python3) is no run.
+Split the line into simple commands (|, ;, &&, ||, (, ), newline) and parse `...`, $(...), eval and
+sh/bash/zsh -c strings the same way. Block (a) any word python* followed by a -c flag cluster, at any position
+(a guard against slips, not a sandbox: `echo python3 -c` is a harmless false block); (b) python with no script
+file in command position (after VAR=x and wrappers) unless --version/-V/-h/--help/-m; (c) any unquoted heredoc.
 The message points to a script file under ~/.hermes/cache/scratch. Install: see README.md. Exit 2 stops the call.
 """
 
@@ -23,7 +23,7 @@ SHELLS = {"sh", "bash", "zsh"}
 WRAPPERS = {"env", "sudo", "command", "exec", "nice", "time", "xargs"}
 INFO = {"--version", "-V", "-h", "--help", "-m"}
 CONTROL = set("|&;()")
-PY_NAME = re.compile(r"python(\d+(\.\d+)*)?$")
+FLAGS = re.compile(r"(?:-([^WX-]*))?")  # short-flag cluster; -W/-X take a value, so stop there
 HEREDOC = re.compile(r"(?<!<)<<(?!<)")
 # shortcut: no nested `...` or $(...) inside one another; upgrade to a real parser if workers nest them
 SUBST = re.compile(r"`([^`]*)`|\$\(([^()]*)\)")
@@ -50,29 +50,34 @@ def _unquoted(command):
     return "".join(out)
 
 
-def _python_inline(args):
-    """True if python with these args runs code from -c or from stdin."""
+def _python_inline(args, stdin):
+    """True if python with these args runs code from -c, or from stdin when `stdin` is set."""
     i = 0
     while i < len(args):
         tok = args[i]
+        flags = FLAGS.match(tok).group(1) or ""
         if set(tok) <= set("<>&"):
             i += 2  # redirect operator and its target
         elif tok.isdigit() and i + 1 < len(args) and args[i + 1][0] in "<>&":
             i += 1  # fd number before a redirect, e.g. 2>
         elif tok == "-":
+            return stdin
+        elif "c" in flags:
             return True
-        elif tok.startswith("-") and not tok.startswith("--") and "c" in tok:
-            return True
-        elif tok in INFO or tok.startswith("-") and not tok.startswith("--") and "m" in tok:
+        elif tok in INFO or "m" in flags:
             return False  # info call or module run
         elif tok.startswith("-"):
             i += 2 if tok in ("-W", "-X") else 1
         else:
             return False  # first positional is the script file
-    return True  # no script file: python reads code from stdin
+    return stdin  # no script file: python reads code from stdin
 
 
 def _simple_blocked(words):
+    if any(
+        os.path.basename(w).startswith("python") and _python_inline(words[k + 1 :], False) for k, w in enumerate(words)
+    ):
+        return True
     i = 0
     while i < len(words) and (
         re.match(r"\w+=", words[i])
@@ -87,10 +92,10 @@ def _simple_blocked(words):
     if i == len(words):
         return False
     name, args = os.path.basename(words[i]), words[i + 1 :]
-    if name == "eval":
-        return _blocked_text(" ".join(args))
-    if PY_NAME.match(name):
-        return _python_inline(args)
+    if name == "eval" or " " in words[i]:  # " ": a quoted command line, e.g. env -S 'python3 -c 1'
+        return _blocked_text(" ".join(words[i + (name == "eval") :]))
+    if name.startswith("python"):
+        return _python_inline(args, True)
     if name in SHELLS:
         for j, a in enumerate(args[:-1]):
             if a.startswith("-") and not a.startswith("--") and "c" in a:
