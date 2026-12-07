@@ -12,12 +12,20 @@ Prints each written path and its first line, so the dispatch call can follow in 
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import pr_report  # noqa: E402
+import triage  # noqa: E402
+
 TEMPLATE = os.path.join(HERE, "..", "templates", "reviewer-brief.md")
+PAIR_RE = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
 
 
 def out_dir():
@@ -41,6 +49,19 @@ def code_files(paths: list[str]) -> list[str]:
     return [p for p in paths if p.endswith(CODE_EXT)]
 
 
+def norm(role: str) -> str:
+    """Role names compare without case, and `software-dev` equals `software dev`."""
+    return role.casefold().replace("-", " ").strip()
+
+
+def required_roles(repo: str, pr: str) -> list[str]:
+    """Roles triage.py requires for this PR: its level's reviewers, read from the PR's files."""
+    rules = triage.load_rules(pr_report.default_rules_path())
+    base = json.loads(pr_report.gh_api(f"repos/{repo}/pulls/{pr}"))["base"]["ref"]
+    items = pr_report.gh_list(f"repos/{repo}/pulls/{pr}/files")
+    return triage.build_result(pr, base, triage.changed_paths(items), rules, triage.changed_lines(items))["reviewers"]
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--repo", required=True)
@@ -52,6 +73,7 @@ def main() -> None:
     p.add_argument("--append-file", help="text appended to every brief (draft release notes)")
     p.add_argument("--map-file", help="brief_map.py output: graphify + base 'Where to look' map (required)")
     p.add_argument("--no-map", help="reason this brief needs no code map (docs/pin-only PR)")
+    p.add_argument("--pair", help="owner/repo#N: the other PR that meets the same ticket")
     a = p.parse_args()
     # The owner rule is to READ graphify and base, not only keep them fresh: no map, no brief.
     if not a.map_file and not a.no_map:
@@ -73,15 +95,44 @@ def main() -> None:
         code = code_files(r.stdout.split())
         if code:
             p.error(f"--no-map refused: PR touches code ({', '.join(code[:5])}). Run brief_map.py and pass --map-file")
+    try:
+        needed = required_roles(a.repo, a.pr)
+    except (OSError, ValueError, KeyError, pr_report.GhError) as e:
+        p.error(f"required roles unknown (triage): {e}")
+    given = {norm(x) for spec in a.role for x in spec.split("=", 2)[:2]}
+    missing = [
+        r for r in needed if not ({norm(r)} | {norm(x) for x in pr_report.ROLE_ALIASES.get(norm(r), ())}) & given
+    ]
+    if missing:
+        print(
+            f"missing brief for required role(s): {', '.join(missing)} (triage requires them; add --role)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     body = open(TEMPLATE).read().split("<!--")[0]
     extra = open(a.append_file).read() if a.append_file else ""
     cmap = open(a.map_file).read() if a.map_file else f"No code map: {a.no_map}\n"
+    pair_text = ""
+    if a.pair:
+        m = PAIR_RE.fullmatch(a.pair)
+        if not m:
+            p.error("--pair takes owner/repo#N")
+        clone = f"pr-{m.group(1).replace('/', '-')}-{m.group(2)}"
+        pair_text = (
+            "## Paired PR\n\n"
+            f"Ticket #{a.issue} is met by two PRs. Treat them as one contract: {a.repo}#{a.pr} and {a.pair}.\n"
+            f"Clones: ~/.hermes/cache/scratch/pr-{a.pr} ({a.repo}#{a.pr}) and "
+            f"~/.hermes/cache/scratch/{clone} ({a.pair}).\n"
+            "Post one verdict on each PR.\n"
+        )
     for spec in a.role:
         key, name, focus = spec.split("=", 2)
         s = body.format(
             repo=a.repo, pr=a.pr, issue=a.issue, role=key, role_name=name, role_focus=focus, round_line=a.round
         )
         s = re.sub(r"Built clone: .*?Do not edit it\. ", "", s)
+        if pair_text:
+            s += "\n\n" + pair_text
         s += "\n\n" + cmap.rstrip("\n") + "\n\n" + USAGE_CARD + "\n"
         if extra:
             s += "\n\n## Appended for review\n\n" + extra

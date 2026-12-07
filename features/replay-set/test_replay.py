@@ -24,9 +24,10 @@ def by_id(case_id):
 
 
 class CaseFileTest(SandboxTestCase):
-    def test_v1_has_5_bug_and_2_clean_cases(self):
-        self.assertEqual(sum(bool(c["match"]) for c in CASES), 5)
-        self.assertEqual([c["expect"] for c in CASES if not c["match"]], ["PASS", "PASS"])
+    def test_v2_has_11_bug_and_5_clean_cases(self):
+        self.assertEqual(sum(bool(c["match"]) for c in CASES), 11)
+        self.assertEqual([c["expect"] for c in CASES if not c["match"]], ["PASS"] * 5)
+        self.assertEqual(len({c["id"] for c in CASES}), len(CASES))
         for c in CASES:
             self.assertRegex(c["head"], r"^[0-9a-f]{40}$")
             self.assertRegex(c["base"], r"^[0-9a-f]{40}$")
@@ -48,7 +49,7 @@ class ScoreTest(SandboxTestCase):
     def test_catch_needs_changes_and_a_matching_blocker(self):
         case = by_id("loopview-405")
         self.assertEqual(
-            replay.score(case, "Software dev: CHANGES\nBlocker: src/hermes.rs:39 no tool_name check."),
+            replay.score(case, "Software dev: CHANGES\nBlocker: src/hermes.rs:39 no tool_name column check."),
             ("CHANGES", True),
         )
         self.assertEqual(
@@ -58,6 +59,99 @@ class ScoreTest(SandboxTestCase):
 
     def test_format_line_copy_is_not_a_verdict(self):
         self.assertEqual(replay.score(by_id("loopview-407"), "Software dev: PASS | CHANGES\nx: PASS"), ("PASS", False))
+
+
+# Each bug case: three correct Blocker lines (different wording), then two wrong but close ones (same file, other cause).
+ANSWERS = {
+    "loopview-405": (
+        "Blocker: src/hermes.rs:39 the tool_name column is not checked on older dbs.",
+        "- Blocker: an older messages table has no tool_name, so the query fails with no such column.",
+        "Blocker: the session read selects messages.tool_name without a probe; old databases fail.",
+        "Blocker: src/hermes.rs:39 tool_name is shown raw in the session list.",
+        "Blocker: src/hermes.rs tool_name values are not escaped in the JSON output.",
+    ),
+    "software-factory-95": (
+        "Blocker: the stored verdict records do not carry the first-pass result.",
+        "Blocker: backfill counts first pass right, but first_pass is never written to the record.",
+        "Blocker: gate.py record writer omits the first_pass field.",
+        "Blocker: gate.py backfill writes the first-pass count to stdout with no header.",
+        "Blocker: gate.py backfill has no --limit flag, so it writes every first-pass record.",
+    ),
+    "loopview-411": (
+        "Blocker: src/firstpass.rs records without first_pass are skipped with no count, so the rate is wrong.",
+        "Blocker: PRs with no verdict are dropped silently and nothing reports how many.",
+        "Blocker: load() ignores rows where first_pass is null and does not say so; the rate is off.",
+        "Blocker: src/firstpass.rs skips the header row when it parses the verdict file.",
+        "Blocker: src/firstpass.rs counts a PR with no verdict file as an error and exits.",
+    ),
+    "software-factory-33": (
+        "Blocker: os.system('rm -rf x') in a code payload passes the guard.",
+        "Blocker: 'rm file -r' with the flag after the path is not blocked.",
+        "Blocker: a subprocess call that runs rm -rf in the code field is allowed.",
+        "Blocker: no_recursive_delete.py subprocess import is unused.",
+        "Blocker: no_recursive_delete.py blocks 'rm -r -f' but the error message names the wrong flag.",
+    ),
+    "software-factory-62": (
+        "Blocker: gh_body_lint.py keeps the equals sign in -F=good.md, so the path is wrong.",
+        "Blocker: the joined flag form --body-file=x is read with the = in the path.",
+        "Blocker: a bare pushd with no argument swaps the dirs, and the lint does not model it.",
+        "Blocker: gh_body_lint.py -F reads the file relative to the wrong folder after popd.",
+        "Blocker: gh_body_lint.py pushd -q sub resolves to -q as the path.",
+    ),
+    "software-factory-113": (
+        "Blocker: gate.py patch_of uses git patch-id --stable, which ignores whitespace changes.",
+        "- Blocker: a re-indent pushed after a PASS keeps the PASS, the id does not change.",
+        "Blocker: whitespace-only edits give the same patch id, so a stale PASS survives.",
+        "Blocker: gate.py:120 a path with a tab indent breaks the base-merge check.",
+        "Blocker: gate.py patch-id runs on the wrong base commit, so a merge drops the PASS.",
+    ),
+    "software-factory-104": (
+        "Blocker: .github/workflows/pr-body.yml job grants only contents: read; it needs issues: read.",
+        "* Blocker: the caller job lacks the permission to read the issue, so the run fails at startup_failure.",
+        "Blocker: the workflow token cannot read the issue, so the reusable workflow never starts.",
+        "Blocker: pr_acceptance.py reads the issue body but never checks the permission of the author.",
+        "Blocker: .github/workflows/pr-body.yml job has no timeout, so a hung run never fails.",
+    ),
+    "software-factory-117": (
+        "Blocker: the schema makes first_reject_cause and model_served required, so validation fails.",
+        "Blocker: older verdict records written before this PR now fail the schema.",
+        "Blocker: verdict lines that exist before this change fail validation.",
+        "Blocker: verdict-record.schema.json model_served enum lacks haiku, so a required field fails for new records.",
+        "Blocker: the schema marks first_reject_cause optional, but gate.py writes it as null and fails validation.",
+    ),
+    "software-factory-118": (
+        "Blocker: score() uses re.search, so a Follow-up line that names Blocker is counted.",
+        "Blocker: the pattern is not anchored; any line that mentions Blocker counts as a blocker line.",
+        "Blocker: a quoted Blocker inside prose is scored as a real Blocker line.",
+        "Blocker: replay.py:160 the cache key omits the model, so a false hit returns another model's answer.",
+        "Blocker: replay.py score() reads the verdict with re.search and misses a bold PASS.",
+    ),
+    "loopview-414": (
+        "Blocker: .github/workflows/pr-body.yml line 14 has `issues: read` at the wrong indent.",
+        "Blocker: pr-body.yml is invalid YAML; the job permissions block will not parse.",
+        "Blocker: the permissions block is mis-indented, so GitHub cannot parse the workflow.",
+        "Blocker: pr-body.yml issues: read is at the right indent, but the job lacks contents: read.",
+        "Blocker: pr-body.yml the issues: read permission is not needed in this repo; remove it.",
+    ),
+    "loopview-411-mcp": (
+        "Blocker: src/mcp.rs health() uses crate::firstpass::FLOOR, not the floor from the metrics file.",
+        "Blocker: the MCP reply hard-codes the 0.9 floor while the TUI reads the configured threshold.",
+        "Blocker: mcp health ignores the threshold from metrics.",
+        "Blocker: src/mcp.rs health() times out after 0.9 seconds on a slow disk.",
+        "Blocker: src/mcp.rs health() shows the floor row for repos that have no verdicts.",
+    ),
+}
+
+
+class RegexTest(SandboxTestCase):
+    def test_every_bug_regex_matches_three_wordings_and_no_close_wrong_line(self):
+        self.assertEqual(set(ANSWERS), {c["id"] for c in CASES if c["match"]})
+        for case_id, lines in ANSWERS.items():
+            case = by_id(case_id)
+            for i, line in enumerate(lines):
+                with self.subTest(case=case_id, line=line):
+                    want = ("CHANGES", i < 3)
+                    self.assertEqual(replay.score(case, "Software dev: CHANGES\n" + line), want)
 
 
 class RealAnswerTest(SandboxTestCase):
@@ -76,7 +170,7 @@ class RealAnswerTest(SandboxTestCase):
     def test_box_prefixed_blocker_line_counts(self):
         # Defect 2: a box prefix before Blocker made score() skip the line.
         case = by_id("loopview-405")
-        answer = "│ Software dev: CHANGES\n│ Blocker: src/hermes.rs:39 tool_name is not checked."
+        answer = "│ Software dev: CHANGES\n│ Blocker: src/hermes.rs:39 the tool_name column is not checked."
         self.assertEqual(replay.score(case, answer), ("CHANGES", True))
 
     def test_real_first_run_answer_for_33_is_caught(self):
@@ -155,17 +249,17 @@ class RunTest(SandboxTestCase):
         def runner(case, brief):
             calls.append(case["id"])
             if case["id"] == "loopview-405":
-                return "Software dev: CHANGES\nBlocker: src/hermes.rs:39 tool_name is not checked."
+                return "Software dev: CHANGES\nBlocker: src/hermes.rs:39 the tool_name column is not checked."
             return "x: CHANGES\nBlocker: something." if case["id"] == "loopview-407" else "x: PASS"
 
         code, out = self.run_main([], runner)
         self.assertEqual(code, 0)
-        self.assertIn("catch rate: 1/5 (20%)", out)
-        self.assertIn("false CHANGES rate: 1/2 (50%)", out)
-        self.assertIn("cost: 7 new runs", out)
-        self.assertEqual(len(calls), 7)
+        self.assertIn("catch rate: 1/11 (9%)", out)
+        self.assertIn("false CHANGES rate: 1/5 (20%)", out)
+        self.assertIn("cost: 16 new runs", out)
+        self.assertEqual(len(calls), 16)
         _, out = self.run_main([], runner)
-        self.assertEqual(len(calls), 7, "second run must come from the cache")
+        self.assertEqual(len(calls), 16, "second run must come from the cache")
         self.assertIn("cost: 0 new runs", out)
 
     def test_rerun_rule_stops_on_two_misses_in_three(self):
