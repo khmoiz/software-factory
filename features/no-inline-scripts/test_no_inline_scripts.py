@@ -113,12 +113,19 @@ TABLE = [
     ("echo python3 -c", B),  # accepted false block: harmless, see README
     ("python3 -Wignore::DeprecationWarning run.py", P),
     ("python3 -m json.tool < data.json", P),
-    ('git commit -m "avoid python3 -c and <<EOF"', P),
+    ('git commit -m "avoid python3 -c and <<EOF"', B),  # accepted false block: quotes are not parsed for -c
+    ('git commit -m "avoid python -m and <<EOF"', P),
     ("python3 tool.py --count -c 3", P),
     ("grep -c '<<' notes.md", P),
     ("python3 -X dev run.py", P),
     ("cat in.json | python3 run.py", P),
     ("gh pr view 120 --json title -q .title", P),
+    # round 5: -c rule reads the raw line, so substitutions and quotes cannot hide it
+    ("echo \"$(python3 -c 'import sys;print(sys.argv)')\"", B),
+    ("x=$(python3 -c 'print(1)')", B),
+    ("echo `python3 -c 'print((1))'`", B),
+    ('echo "${x:-$(python3 -c 1)}"', B),
+    ("pip install python-dateutil -c constraints.txt", P),
 ]
 
 

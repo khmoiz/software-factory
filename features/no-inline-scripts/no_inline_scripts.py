@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """pre_tool_call hook for worker and reviewer agents: block inline python code and heredocs.
 
-Split the line into simple commands (|, ;, &&, ||, (, ), newline) and parse `...`, $(...), eval and
-sh/bash/zsh -c strings the same way. Block (a) any word python* followed by a -c flag cluster, at any position
-(a guard against slips, not a sandbox: `echo python3 -c` is a harmless false block); (b) python with no script
-file in command position (after VAR=x and wrappers) unless --version/-V/-h/--help/-m; (c) any unquoted heredoc.
+Block (a) any word whose basename is python[0-9.]* followed by a -c flag cluster, anywhere in the raw line with
+quotes, $, (, ), `, {, }, ;, |, & and newlines blanked, so no substitution or quoting hides it (a guard against
+slips, not a sandbox: `echo python3 -c` is a harmless false block); (b) python with no script file in command
+position (after VAR=x and wrappers) unless --version/-V/-h/--help/-m, with eval and sh -c strings parsed again;
+(c) any unquoted heredoc.
 The message points to a script file under ~/.hermes/cache/scratch. Install: see README.md. Exit 2 stops the call.
 """
 
@@ -25,8 +26,8 @@ INFO = {"--version", "-V", "-h", "--help", "-m"}
 CONTROL = set("|&;()")
 FLAGS = re.compile(r"(?:-([^WX-]*))?")  # short-flag cluster; -W/-X take a value, so stop there
 HEREDOC = re.compile(r"(?<!<)<<(?!<)")
-# shortcut: no nested `...` or $(...) inside one another; upgrade to a real parser if workers nest them
-SUBST = re.compile(r"`([^`]*)`|\$\(([^()]*)\)")
+PYTHON = re.compile(r"python[0-9.]*$")
+BLANK = str.maketrans({c: " " for c in "'\"$()`{};|&\n"})
 
 
 def _unquoted(command):
@@ -74,10 +75,6 @@ def _python_inline(args, stdin):
 
 
 def _simple_blocked(words):
-    if any(
-        os.path.basename(w).startswith("python") and _python_inline(words[k + 1 :], False) for k, w in enumerate(words)
-    ):
-        return True
     i = 0
     while i < len(words) and (
         re.match(r"\w+=", words[i])
@@ -104,9 +101,6 @@ def _simple_blocked(words):
 
 
 def _blocked_text(command):
-    if any(_blocked_text(a or b) for a, b in SUBST.findall(command)):
-        return True
-    command = SUBST.sub(" x ", command)
     mask = _unquoted(command)
     if HEREDOC.search(mask):
         return True
@@ -133,7 +127,11 @@ def blocked(payload):
     args = payload.get("tool_input")
     if not isinstance(args, dict):
         args = {}
-    return _blocked_text(str(args.get("command") or ""))
+    command = str(args.get("command") or "")
+    words = command.translate(BLANK).split()
+    if any(PYTHON.match(os.path.basename(w)) and _python_inline(words[k + 1 :], False) for k, w in enumerate(words)):
+        return True
+    return _blocked_text(command)
 
 
 if __name__ == "__main__":

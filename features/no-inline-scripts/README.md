@@ -6,11 +6,11 @@ Worker and reviewer agents must not run inline code. The rule "no inline heredoc
 
 `no_inline_scripts.py` is a `pre_tool_call` shell hook. It is a guard against plausible slips, not a sandbox. It splits the line into simple commands (`|`, `;`, `&&`, `||`, `(`, `)`, newline) and parses `` `...` ``, `$(...)`, `eval`, `sh/bash/zsh -c` strings and quoted command lines (`env -S '...'`) the same way. It blocks:
 
-- Any word whose basename starts with `python`, at **any position**, followed by a short-flag cluster with `c` (`-c`, `-Ic`, `-u -c`) before its script file. `-W` and `-X` take a value, so `-Wignore::DeprecationWarning` is not `-c`. No wrapper list: `timeout 30 python3 -c`, `uv run python3 -c`, `nohup`, `{ ...; }`, `then`, `do` are all caught.
+- Any word whose basename matches `python[0-9.]*` (so `python-dateutil` is not python), at **any position** in the raw line with quotes, `$`, `(`, `)`, backticks, `{`, `}`, `;`, `|`, `&` and newlines blanked (so `"$(python3 -c '...')"` is caught), followed by a short-flag cluster with `c` (`-c`, `-Ic`, `-u -c`) before its script file. `-W` and `-X` take a value, so `-Wignore::DeprecationWarning` is not `-c`. No wrapper list: `timeout 30 python3 -c`, `uv run python3 -c`, `nohup`, `{ ...; }`, `then`, `do` are all caught.
 - python in **command position** (after `VAR=x`, `env`, `sudo`, `command`, `exec`, `nice`, `time`, `xargs`) with no script file (stdin, `-`, `<`, `<<<`, pipe). `--version`, `-V`, `-h`, `--help` and `-m <module>` pass.
 - Any unquoted heredoc (`<<`, `<<-`). A here-string `<<<` passes for other commands.
 
-Python as an argument with no `-c` (`echo python3`, `which python3`, `command -v python3`) passes. Accepted false block: `echo python3 -c` is blocked; it is harmless and rare.
+Python as an argument with no `-c` (`echo python3`, `which python3`, `command -v python3`) passes. Accepted false blocks: `echo python3 -c` and `git commit -m "... python3 -c ..."` are blocked; harmless and rare.
 
 The block message tells the agent to write the script to `~/.hermes/cache/scratch/<name>.py` and run the file. Exit 2 stops the call. A payload that does not parse, or unbalanced quotes, is blocked. An empty command passes.
 
