@@ -202,4 +202,5 @@ env -u PYTHONPATH .venv-career/bin/python -m loop release $ID
 
 - Each acceptance item in a receipt has a check that fails on the base commit and one run of the real path (the CLI or tool on real-shaped synthetic data) with its output. A unit test alone is not proof.
 - List each ticket item with its proof line. One real-path run uses the oldest or empty input shape (old schema, missing data, the other OS).
+- Reading the code is not a check. List every input the change newly reads, and run one input that lacks the newest of them.
 - A fail verdict always has reason text in the verdict entry, not only a pointer to a file or comment.
