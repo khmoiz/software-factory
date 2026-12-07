@@ -177,8 +177,9 @@ def base_merge_keep(summary, commits, prev, patch):
     if not summary["checks"] or any(c["state"] not in PASSING for c in summary["checks"]):
         return []
     kept = []
+    prev_roles = {k.casefold(): v for k, v in prev["roles"].items()}  # old records keep their case
     for role in summary["roles"]:
-        if role["stale"] and role["verdict"] == "PASS" and prev["roles"].get(role["role"]) == "PASS":
+        if role["stale"] and role["verdict"] == "PASS" and prev_roles.get(role["role"].casefold()) == "PASS":
             role["stale"] = False
             kept.append(role["role"])
     return kept
