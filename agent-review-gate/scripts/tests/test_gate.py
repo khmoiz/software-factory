@@ -434,6 +434,46 @@ class VerdictRecordTests(unittest.TestCase):
         self.assertEqual(by_pr[2]["roles"], {"Security": "CHANGES"})
         self.assertEqual({pr: r["first_pass"] for pr, r in by_pr.items()}, {1: True, 2: False, 3: None})
 
+    def test_backfill_replaces_old_record_without_first_pass(self):
+        prs = [
+            {"number": 1, "merged_at": "2026-01-01T00:00:00Z", "head": {"sha": "a" * 40}},
+            {"number": 2, "merged_at": "2026-01-02T00:00:00Z", "head": {"sha": "b" * 40}},
+        ]
+        comments = {
+            1: [comment(1, "Security: PASS")],
+            2: [comment(2, "Security: CHANGES\nB: a.rs:1 bad")],
+        }
+        old = {
+            "repo": "khmoiz/loopview",
+            "pr": 1,
+            "head": "a" * 40,
+            "round": {"Security": 1},
+            "roles": {"Security": "PASS"},
+            "time": "2026-01-01T00:00:00Z",
+        }
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(old, sort_keys=True) + "\n")
+
+        def fake_list(path, key=None):
+            if path.startswith("repos/khmoiz/loopview/pulls?"):
+                return prs
+            return comments[int(path.split("/issues/")[1].split("/")[0])]
+
+        with (
+            mock.patch.dict(os.environ, {"FACTORY_VERDICTS": self.path}),
+            mock.patch.object(gate.pr_report, "gh_list", side_effect=fake_list),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(gate.main(["--backfill", "khmoiz/loopview"]), 0)
+        with open(self.path, encoding="utf-8") as fh:
+            recs = [json.loads(ln) for ln in fh.read().splitlines()]
+        self.assertEqual(sorted(r["pr"] for r in recs), [1, 2])  # no duplicate of PR 1
+        by_pr = {r["pr"]: r for r in recs}
+        self.assertIs(by_pr[1]["first_pass"], True)
+        self.assertIs(by_pr[2]["first_pass"], False)
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), ["verdicts.jsonl"])  # no temp file left behind
+
 
 class ConfigAndSchemaTests(unittest.TestCase):
     def setUp(self):

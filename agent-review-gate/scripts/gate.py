@@ -28,6 +28,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 import pr_report
@@ -115,16 +116,29 @@ def record_verdicts(repo, pr, head, summary, comments):
         print(f"warning: verdict record not written: {exc}", file=sys.stderr)
 
 
+def write_records(path, recs):
+    """Replace the verdict file atomically: temp file in the same folder, then rename."""
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".verdicts-", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        for rec in recs:
+            fh.write(json.dumps(rec, sort_keys=True) + "\n")
+    os.replace(tmp, path)
+
+
 def backfill(repo, limit=None):
     """One record per merged PR, from its comments (one read). Prints the first-pass count.
 
     limit N: only the newest N merged PRs (by merge time).
     """
     path = verdict_path()
-    done = set()
+    existing = []
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as fh:
-            done = {(r["repo"], r["pr"], r["head"]) for r in map(json.loads, fh.read().splitlines())}
+            existing = [json.loads(ln) for ln in fh.read().splitlines() if ln.strip()]
+    index = {(r["repo"], r["pr"], r["head"]): i for i, r in enumerate(existing)}
+    changed = False
     merged = [p for p in pr_report.gh_list(f"repos/{repo}/pulls?state=closed") if p.get("merged_at")]
     merged.sort(key=lambda p: p["merged_at"], reverse=True)
     merged = merged[:limit] if limit else merged
@@ -145,17 +159,25 @@ def backfill(repo, limit=None):
             reviewed += 1
             first_v += fp
         head = p["head"]["sha"]
-        if (repo, p["number"], head) not in done:
-            rec = {
-                "repo": repo,
-                "pr": p["number"],
-                "head": head,
-                "round": count,
-                "roles": latest,
-                "first_pass": fp,
-                "time": p["merged_at"],
-            }
-            append_record(rec, path)
+        rec = {
+            "repo": repo,
+            "pr": p["number"],
+            "head": head,
+            "round": count,
+            "roles": latest,
+            "first_pass": fp,
+            "time": p["merged_at"],
+        }
+        key = (repo, p["number"], head)
+        if key not in index:
+            existing.append(rec)
+            index[key] = len(existing) - 1
+            changed = True
+        elif "first_pass" not in existing[index[key]]:  # a record from before first_pass: replace it
+            existing[index[key]] = rec
+            changed = True
+    if changed:
+        write_records(path, existing)
     print(
         f"first pass: {first_v} of {reviewed} merged PRs with a verdict "
         f"({len(merged) - reviewed} with no verdict, {len(merged)} merged)"
