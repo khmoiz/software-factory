@@ -7,6 +7,7 @@ Usage:
 The linked issue is the first `Closes #N` or `Refs #N` (or `Refs owner/repo#N`) in the PR body; HTML
 comments are ignored. Without --issue-body the issue body comes from `gh issue view`. Fails (exit 1)
 when an item has no valid line, and when the body says `Closes` and has a `Skipped:` line.
+A Done: line needs `Checked: <run>`; a Skipped: line needs `Reason: <why>`.
 No linked issue: the check passes and says so.
 A `Fixes-PR: #N` line must name a merged PR in --repo (checked with `gh pr view`).
 """
@@ -72,6 +73,8 @@ def check(pr_body, issue_body, issue_closed=False):
         ]
         if not valid and any(m.group(1) == "Skipped" for m in hits):
             problems.append(f"Skipped: line for acceptance item needs `Reason: <why>`: {item}")
+        elif not valid and any(m.group(1) == "Done" for m in hits):
+            problems.append(f"Done: line for acceptance item needs `Checked: <run>`: {item}")
         elif not valid:
             problems.append(f"no Done:/Skipped: line for acceptance item: {item}")
     if closes and any(m.group(1) == "Skipped" for m in entries):
