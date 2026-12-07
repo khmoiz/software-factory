@@ -7,7 +7,26 @@ import unittest
 BRIEF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "templates", "reviewer-brief.md")
 
 
+import sys  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(BRIEF), "..", "scripts"))
+
+import gate  # noqa: E402
 from sandbox import SandboxTestCase  # noqa: E402
+from test_pr_report import comment  # noqa: E402
+
+
+class CauseModelLineTest(unittest.TestCase):
+    def test_verdict_in_brief_format_gives_cause_and_model(self):
+        # Round 1 of PR 117: the brief had no Cause or Model line, so records got cause 'other' and model null.
+        with open(BRIEF) as f:
+            text = f.read()
+        self.assertIn("\nCause: <one tag: missed-item, failed-run, wrong-data, process, ui, security, other>.", text)
+        self.assertIn("\nModel: <the model you run on, e.g. claude-haiku-5-5>.", text)
+        body = "Software dev: CHANGES\nCause: wrong-data\nModel: claude-haiku-5-5\nB: a.rs:1 bad. Fix: fix it."
+        cause, models = gate.verdict_facts([comment(1, body)])
+        self.assertEqual(cause, "wrong-data")
+        self.assertEqual(models, {"Software dev": "claude-haiku-5-5"})
 
 
 class RunProofTest(SandboxTestCase):
