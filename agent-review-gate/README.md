@@ -34,7 +34,7 @@ Review tooling for pull requests: severity triage, a sticky PR status report, an
 
 Run the gate by hand: `python3 agent-review-gate/scripts/gate.py 12 --repo OWNER/NAME --rules .github/review-rules.toml --json`.
 
-Verdict record: each gate run appends one JSON line to `$FACTORY_VERDICTS`, or to `~/.local/state/software-factory/verdicts.jsonl` when that is unset. The line holds the repo, PR, head sha, round per role, role verdicts (`PASS`, `CHANGES` or `missing`) and the UTC time. `gate.py --backfill OWNER/NAME` writes the same lines for the merged PRs of a repo, once, from their comments, and prints the first-pass count. The shape is `agent-review-gate/schemas/verdict-record.schema.json`. loopview reads this file offline, pinned to a factory version, and must validate each line against that schema. A failed write prints one warning and never fails the gate.
+Verdict record: each gate run appends one JSON line to `$FACTORY_VERDICTS`, or to `~/.local/state/software-factory/verdicts.jsonl` when that is unset. The line holds the repo, PR, head sha, round per role, role verdicts (`PASS`, `CHANGES` or `missing`) and the UTC time. Its `fixes_pr` is N of the body's `Fixes-PR: #N` line, or `null`. `gate.py --backfill OWNER/NAME` writes the same lines for the merged PRs of a repo, once, from their comments, and prints the first-pass count. The shape is `agent-review-gate/schemas/verdict-record.schema.json`. loopview reads this file offline, pinned to a factory version, and must validate each line against that schema. A failed write prints one warning and never fails the gate.
 
 Migration: a record written before `first_pass` existed is replaced by the next `--backfill` run. The file is rewritten atomically. Records that already have `first_pass` stay.
 

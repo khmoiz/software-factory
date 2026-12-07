@@ -15,6 +15,10 @@
       "description": "Cause tag from the `Cause:` line of the first CHANGES comment (missing or unknown tag: other). null when no CHANGES comment.",
       "enum": ["missed-item", "failed-run", "wrong-data", "process", "ui", "security", "other", null]
     },
+    "fixes_pr": {
+      "description": "N of the PR body's `Fixes-PR: #N` line. null when the body has no such line (or more than one, or a non-number).",
+      "type": ["integer", "null"]
+    },
     "model_served": {
       "description": "Role to the `Model:` footer of its latest verdict comment. null when that comment has no footer.",
       "type": "object",

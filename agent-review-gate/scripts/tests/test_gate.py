@@ -407,6 +407,22 @@ class VerdictRecordTests(SandboxTestCase):
             rec = json.loads(fh.read().splitlines()[0])
         self.assertIsNone(rec["first_pass"])
 
+    def test_fixes_pr_line_is_written(self):
+        data = pr41()
+        data["meta"]["body"] = "## Why\n\nFixes-PR: #113\n"
+        gate_run(data, OK_STATUS, verdicts=self.path)
+        with open(self.path, encoding="utf-8") as fh:
+            rec = json.loads(fh.read().splitlines()[0])
+        self.assertEqual(rec["fixes_pr"], 113)
+
+    def test_no_fixes_pr_line_is_null(self):
+        data = pr41()
+        data["meta"]["body"] = "## Why\n\nNo bug fix here.\n"
+        gate_run(data, OK_STATUS, verdicts=self.path)
+        with open(self.path, encoding="utf-8") as fh:
+            rec = json.loads(fh.read().splitlines()[0])
+        self.assertIsNone(rec["fixes_pr"])
+
     def test_failed_write_warns_and_gate_still_passes(self):
         blocker = os.path.join(self.dir, "not-a-dir")
         with open(blocker, "w", encoding="utf-8") as fh:
@@ -450,6 +466,40 @@ class VerdictRecordTests(SandboxTestCase):
         self.assertEqual(by_pr[1]["roles"], {"security": "PASS"})
         self.assertEqual(by_pr[2]["roles"], {"security": "CHANGES"})
         self.assertEqual({pr: r["first_pass"] for pr, r in by_pr.items()}, {1: True, 2: False, 3: None})
+
+    def test_backfill_fills_fixes_pr_from_body(self):
+        prs = [
+            {"number": 132, "merged_at": "2026-01-01T00:00:00Z", "head": {"sha": "a" * 40}, "body": "Fixes-PR: #113"}
+        ]
+        old = {
+            "repo": "khmoiz/loopview",
+            "pr": 132,
+            "head": "a" * 40,
+            "round": {"Security": 1},
+            "roles": {"Security": "PASS"},
+            "first_pass": True,
+            "first_reject_cause": None,
+            "model_served": {},
+            "time": "2026-01-01T00:00:00Z",
+        }
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(old, sort_keys=True) + "\n")
+
+        def fake_list(path, key=None):
+            if path.startswith("repos/khmoiz/loopview/pulls?"):
+                return prs
+            return [comment(1, "Security: PASS")]
+
+        with (
+            mock.patch.dict(os.environ, {"FACTORY_VERDICTS": self.path}),
+            mock.patch.object(gate.pr_report, "gh_list", side_effect=fake_list),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(gate.main(["--backfill", "khmoiz/loopview"]), 0)
+        with open(self.path, encoding="utf-8") as fh:
+            recs = [json.loads(ln) for ln in fh.read().splitlines()]
+        self.assertEqual(recs[0]["fixes_pr"], 113)
 
     def test_backfill_replaces_old_record_without_first_pass(self):
         prs = [
