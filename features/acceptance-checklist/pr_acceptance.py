@@ -20,7 +20,7 @@ import sys
 LINK = re.compile(r"\b(Closes|Refs)\s+(?:([\w.-]+/[\w.-]+))?#(\d+)", re.I)
 ITEM = re.compile(r"^\s*-\s*\[([ xX])\]\s+(.*\S)\s*$")
 LINE = re.compile(r"^\s*(?:[-*]\s+)?(Done|Skipped):\s*(.*)$")
-FIXES = re.compile(r"^\s*Fixes-PR:\s*#(\d+)\s*$", re.M)
+FIXES = re.compile(r"Fixes-PR: #(\d+)")
 
 
 def norm(text):
@@ -86,12 +86,21 @@ def pr_state(number, repo):
 
 
 def fixes_problems(pr_body, repo, state_of):
-    """Problem messages for `Fixes-PR: #N` lines: N must be a merged PR in the same repo."""
+    """Problem messages for `Fixes-PR` lines: exactly one `Fixes-PR: #N` line, N a merged PR in the same repo."""
+    lines = [line.strip() for line in strip_comments(pr_body).splitlines() if line.strip().startswith("Fixes-PR:")]
+    if not lines:
+        return []
     problems = []
-    for number in FIXES.findall(strip_comments(pr_body)):
-        state = state_of(number, repo)
+    if len(lines) > 1:
+        problems.append(f"Fixes-PR: {len(lines)} lines found; keep one line.")
+    for line in lines:
+        match = FIXES.fullmatch(line)
+        if match is None:
+            problems.append(f"Fixes-PR line must read `Fixes-PR: #<number>`; found `{line}`.")
+            continue
+        state = state_of(match.group(1), repo)
         if state != "MERGED":
-            problems.append(f"Fixes-PR: #{number} must name a merged PR in {repo}; found {state}.")
+            problems.append(f"Fixes-PR: #{match.group(1)} must name a merged PR in {repo}; found {state}.")
     return problems
 
 

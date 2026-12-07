@@ -136,9 +136,34 @@ class PrAcceptanceTests(SandboxTestCase):
     def test_no_fixes_line_passes(self):
         self.assertEqual(pa.fixes_problems(FULL, "khmoiz/software-factory", lambda n, r: "OPEN"), [])
 
-    def test_fixes_pr_template_placeholder_and_comment_ignored(self):
-        body = FULL + "\nFixes-PR: #N\n<!-- Fixes-PR: #99 -->\n"
+    def test_fixes_pr_comment_ignored(self):
+        body = FULL + "\n<!-- Fixes-PR: #99 -->\n"
         self.assertEqual(pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "OPEN"), [])
+
+    def test_fixes_pr_template_placeholder_fails(self):
+        body = FULL + "\nFixes-PR: #N\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR line must read `Fixes-PR: #<number>`; found `Fixes-PR: #N`."])
+
+    def test_fixes_pr_without_hash_fails(self):
+        body = FULL + "\nFixes-PR: 120\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR line must read `Fixes-PR: #<number>`; found `Fixes-PR: 120`."])
+
+    def test_fixes_pr_non_digit_fails(self):
+        body = FULL + "\nFixes-PR: #abc\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR line must read `Fixes-PR: #<number>`; found `Fixes-PR: #abc`."])
+
+    def test_fixes_pr_empty_value_fails(self):
+        body = FULL + "\nFixes-PR:\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR line must read `Fixes-PR: #<number>`; found `Fixes-PR:`."])
+
+    def test_two_fixes_pr_lines_fail(self):
+        body = FULL + "\nFixes-PR: #120\nFixes-PR: #121\n"
+        problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
+        self.assertEqual(problems, ["Fixes-PR: 2 lines found; keep one line."])
 
     def test_cli_fixes_pr_open_fails_without_link(self):
         d = tempfile.TemporaryDirectory()
