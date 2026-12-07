@@ -88,12 +88,14 @@ def append_record(rec, path):
 
 
 def first_pass_of(comments):
-    """True when no non-bot comment of the PR has a CHANGES verdict line. Shared by the gate and the backfill."""
-    return not any(
-        (found := pr_report.verdict_line(c.get("body"))) and found[1] == "CHANGES"
-        for c in comments
-        if not pr_report.is_bot(c)
-    )
+    """Shared by the gate and the backfill. None when no non-bot comment has a PASS or CHANGES verdict line.
+
+    Otherwise True when no such verdict line says CHANGES, else False.
+    """
+    verdicts = [v for v in (pr_report.verdict_line(c.get("body")) for c in comments if not pr_report.is_bot(c)) if v]
+    if not verdicts:
+        return None
+    return not any(v == "CHANGES" for _, v in verdicts)
 
 
 def record_verdicts(repo, pr, head, summary, comments):
@@ -126,7 +128,7 @@ def backfill(repo, limit=None):
     merged = [p for p in pr_report.gh_list(f"repos/{repo}/pulls?state=closed") if p.get("merged_at")]
     merged.sort(key=lambda p: p["merged_at"], reverse=True)
     merged = merged[:limit] if limit else merged
-    first = first_v = reviewed = 0
+    first_v = reviewed = 0
     for p in merged:
         comments = pr_report.gh_list(f"repos/{repo}/issues/{p['number']}/comments")
         latest, count = {}, {}
@@ -139,8 +141,7 @@ def backfill(repo, limit=None):
                 latest[role] = verdict
                 count[role] = count.get(role, 0) + 1
         fp = first_pass_of(comments)
-        first += fp
-        if count:  # a PR with no verdict was never reviewed: not in the with-a-verdict count
+        if fp is not None:  # None: the PR has no verdict line at all
             reviewed += 1
             first_v += fp
         head = p["head"]["sha"]
@@ -155,7 +156,10 @@ def backfill(repo, limit=None):
                 "time": p["merged_at"],
             }
             append_record(rec, path)
-    print(f"first pass: {first} of {len(merged)} merged PRs (with a verdict: {first_v} of {reviewed})")
+    print(
+        f"first pass: {first_v} of {reviewed} merged PRs with a verdict "
+        f"({len(merged) - reviewed} with no verdict, {len(merged)} merged)"
+    )
     return 0
 
 
