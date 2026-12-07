@@ -147,7 +147,7 @@ def score(case, answer):
     m = re.search(r":\s*\**(PASS|CHANGES)\b(?!\s*\|)", answer)
     verdict = m.group(1) if m else "NONE"
     # Any non-word prefix (bullet, box drawing, pipe) before the label.
-    blockers = [ln for ln in answer.splitlines() if re.search(r"Blocker\b", ln)]
+    blockers = [ln for ln in answer.splitlines() if re.match(r"\W*Blocker\b", ln)]
     caught = bool(case["match"]) and verdict == "CHANGES" and any(re.search(case["match"], ln, re.I) for ln in blockers)
     return verdict, caught
 
