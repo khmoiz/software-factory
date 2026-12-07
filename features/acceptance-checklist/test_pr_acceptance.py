@@ -4,6 +4,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -62,6 +63,12 @@ class PrAcceptanceTests(SandboxTestCase):
             "Skipped: Third item covers the docs page. Reason: docs page is out of scope",
         )
         self.assertEqual(pa.check(body, ISSUE), [])
+
+    def test_many_unclosed_comment_openers_is_linear(self):
+        body = "<!--" * 16000  # 64 KB, no closer
+        start = time.perf_counter()
+        pa.check(body, ISSUE)
+        self.assertLess(time.perf_counter() - start, 1.0)
 
     def test_full_body_passes(self):
         self.assertEqual(pa.check(FULL, ISSUE), [])

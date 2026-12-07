@@ -16,7 +16,6 @@ import subprocess
 import sys
 
 LINK = re.compile(r"\b(Closes|Refs)\s+(?:([\w.-]+/[\w.-]+))?#(\d+)", re.I)
-COMMENT = re.compile(r"<!--.*?-->", re.S)
 ITEM = re.compile(r"^\s*-\s*\[[ xX]\]\s+(.*\S)\s*$")
 LINE = re.compile(r"^\s*(?:[-*]\s+)?(Done|Skipped):\s*(.*)$")
 
@@ -26,7 +25,16 @@ def norm(text):
 
 
 def strip_comments(text):
-    return COMMENT.sub("", text)
+    # Linear scan: the regex `<!--.*?-->` is quadratic on many unclosed openers.
+    out, i = [], 0
+    while (start := text.find("<!--", i)) >= 0:
+        end = text.find("-->", start + 4)
+        if end < 0:
+            break
+        out.append(text[i:start])
+        i = end + 3
+    out.append(text[i:])
+    return "".join(out)
 
 
 def acceptance_items(issue_body):
