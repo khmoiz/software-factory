@@ -27,6 +27,7 @@ merged PRs of OWNER/NAME, read once from their comments, and prints the first-pa
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -99,8 +100,38 @@ def first_pass_of(comments):
     return not any(v == "CHANGES" for _, v in verdicts)
 
 
+CAUSES = ("missed-item", "failed-run", "wrong-data", "process", "ui", "security", "other")
+CAUSE_RE = re.compile(r"^\s*Cause:\s*(\S+)\s*$", re.MULTILINE)
+MODEL_RE = re.compile(r"^\s*Model:\s*(\S.*?)\s*$", re.MULTILINE)
+
+
+def verdict_facts(comments):
+    """Shared by the gate and the backfill: (first_reject_cause, model_served).
+
+    The cause is the `Cause: <tag>` line of the first non-bot CHANGES comment; a missing or unknown tag is `other`.
+    None when no CHANGES comment exists. model_served maps each role to the `Model: <name>` footer of its latest
+    verdict comment, None when that comment has no footer.
+    """
+    cause, models = None, {}
+    for c in comments:
+        if pr_report.is_bot(c):
+            continue
+        body = c.get("body") or ""
+        found = pr_report.verdict_line(body)
+        if not found:
+            continue
+        role, verdict = found
+        if verdict == "CHANGES" and cause is None:
+            tag = CAUSE_RE.search(body)
+            cause = tag.group(1) if tag and tag.group(1) in CAUSES else "other"
+        model = MODEL_RE.search(body)
+        models[role] = model.group(1) if model else None
+    return cause, models
+
+
 def record_verdicts(repo, pr, head, summary, comments):
     """Append one verdict record. A failed write prints one warning on stderr and never fails the gate."""
+    cause, models = verdict_facts(comments)
     rec = {
         "repo": repo,
         "pr": pr,
@@ -108,6 +139,8 @@ def record_verdicts(repo, pr, head, summary, comments):
         "round": {r["role"]: r.get("round", 0) for r in summary["roles"]},
         "roles": {row["role"]: row["status"] for row in summary["required"]},
         "first_pass": first_pass_of(comments),
+        "first_reject_cause": cause,
+        "model_served": models,
         "time": utc_now(),
     }
     try:
@@ -158,6 +191,7 @@ def backfill(repo, limit=None):
         if fp is not None:  # None: the PR has no verdict line at all
             reviewed += 1
             first_v += fp
+        cause, models = verdict_facts(comments)
         head = p["head"]["sha"]
         rec = {
             "repo": repo,
@@ -166,6 +200,8 @@ def backfill(repo, limit=None):
             "round": count,
             "roles": latest,
             "first_pass": fp,
+            "first_reject_cause": cause,
+            "model_served": models,
             "time": p["merged_at"],
         }
         key = (repo, p["number"], head)
@@ -173,7 +209,8 @@ def backfill(repo, limit=None):
             existing.append(rec)
             index[key] = len(existing) - 1
             changed = True
-        elif "first_pass" not in existing[index[key]]:  # a record from before first_pass: replace it
+        elif not {"first_pass", "first_reject_cause", "model_served"} <= existing[index[key]].keys():
+            # a record from before these fields: replace it
             existing[index[key]] = rec
             changed = True
     if changed:

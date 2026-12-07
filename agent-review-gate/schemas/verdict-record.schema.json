@@ -4,12 +4,21 @@
   "title": "Review verdict record",
   "description": "One JSON line in the verdict file written by gate.py. Written by gate.py runs and by gate.py --backfill.",
   "type": "object",
-  "required": ["repo", "pr", "head", "round", "roles", "first_pass", "time"],
+  "required": ["repo", "pr", "head", "round", "roles", "first_pass", "first_reject_cause", "model_served", "time"],
   "additionalProperties": false,
   "properties": {
     "first_pass": {
       "description": "true when a PASS or CHANGES verdict line exists and none says CHANGES. false when one says CHANGES. null when the PR has no verdict line.",
       "type": ["boolean", "null"]
+    },
+    "first_reject_cause": {
+      "description": "Cause tag from the `Cause:` line of the first CHANGES comment (missing or unknown tag: other). null when no CHANGES comment.",
+      "enum": ["missed-item", "failed-run", "wrong-data", "process", "ui", "security", "other", null]
+    },
+    "model_served": {
+      "description": "Role to the `Model:` footer of its latest verdict comment. null when that comment has no footer.",
+      "type": "object",
+      "additionalProperties": {"type": ["string", "null"]}
     },
     "repo": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
     "pr": {"type": "integer", "minimum": 1},
