@@ -16,8 +16,12 @@ def run(command, raw=None):
     return subprocess.run([sys.executable, str(SCRIPT)], input=data, capture_output=True, text=True)
 
 
-class GhBodyLintTests(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class GhBodyLintTests(SandboxTestCase):
     def setUp(self):
+        super().setUp()
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.bad = pathlib.Path(self.dir.name, "bad.md")

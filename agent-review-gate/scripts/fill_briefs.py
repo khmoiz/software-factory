@@ -18,7 +18,13 @@ import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "templates", "reviewer-brief.md")
-OUT = os.path.expanduser("~/.hermes/cache/scratch")
+
+
+def out_dir():
+    """Scratch folder for briefs. Read at call time so HOME changes apply."""
+    return os.path.expanduser("~/.hermes/cache/scratch")
+
+
 CODE_EXT = (".rs", ".py", ".sh", ".bash", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go")
 # Usage card under every map: agents read it, so they never run `graphify --help`. Max 8 lines.
 USAGE_CARD = """## Graphify: when to use it (do not run --help)
@@ -79,7 +85,7 @@ def main() -> None:
         s += "\n\n" + cmap.rstrip("\n") + "\n\n" + USAGE_CARD + "\n"
         if extra:
             s += "\n\n## Appended for review\n\n" + extra
-        path = os.path.join(OUT, f"rb-{key}-{a.pr}{a.suffix}.md")
+        path = os.path.join(out_dir(), f"rb-{key}-{a.pr}{a.suffix}.md")
         with open(path, "w") as f:
             f.write(s)
         print(path, "|", s.splitlines()[0][:80])

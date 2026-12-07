@@ -73,8 +73,12 @@ def git(cwd, *args):
     ).stdout.strip()
 
 
-class PreflightTest(unittest.TestCase):
+from sandbox import SandboxTestCase  # noqa: E402
+
+
+class PreflightTest(SandboxTestCase):
     def setUp(self):
+        super().setUp()
         self.tmp = tempfile.mkdtemp(prefix="pf-test-")
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
@@ -255,10 +259,11 @@ class AcceptanceTest(PreflightTest):
         self.assertNotIn("graphify", self.calls())
 
 
-class DiskGuardTest(unittest.TestCase):
+class DiskGuardTest(SandboxTestCase):
     """disk_guard.sh reads free space with df -Pk (POSIX). A fake df stands in for each case."""
 
     def setUp(self):
+        super().setUp()
         self.tmp = tempfile.mkdtemp(prefix="pf-df-")
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
