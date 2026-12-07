@@ -109,6 +109,7 @@ def gate_run(
     verdicts=None,
     diff: "str | dict" = "",
     pushed=None,
+    plan=PLAN,
 ):
     def api(path, *a, **k):
         # pushed: {sha: created_at of a suite for PR #41} or {sha: [suite, ...]}, the push time the keep reads
@@ -126,7 +127,7 @@ def gate_run(
         mock.patch.object(gate.pr_report, "gh_api", side_effect=api),
         # diff: one text for every head, or {head sha: text} for the live PASS-head fetch
         mock.patch.object(gate, "pr_diff", side_effect=lambda r, b, h: diff[h] if isinstance(diff, dict) else diff),
-        mock.patch.object(gate.triage, "build_result", return_value=PLAN),
+        mock.patch.object(gate.triage, "build_result", return_value=plan),
         mock.patch.object(gate.triage, "load_rules", return_value={}),
         mock.patch.object(gate.triage, "changed_paths", return_value=[]),
         mock.patch.object(gate.os.path, "isfile", return_value=True),
@@ -709,6 +710,37 @@ class RolesOnlyTests(SandboxTestCase):
         self.assertEqual(rc, 1)
         self.assertIn("role Security: CHANGES", out)
         self.assertNotIn("status", out)
+
+
+PAIR_PLAN = dict(PLAN, reviewers=["Ticket alignment"], models={"Ticket alignment": "opus"})
+
+
+def paired_verdict(pr, repo_other):
+    return comment(
+        950 + pr,
+        f"Ticket alignment: PASS\nHead: push\nF: Same ticket as the other half in {repo_other}. Both halves checked.",
+    )
+
+
+class PairedVerdictTests(SandboxTestCase):
+    """#116 item 3: one reviewer posts one alignment verdict on each half of a paired change. Guards on main."""
+
+    def gate(self, pr, repo, comments):
+        data = pr41()
+        data["comments"] = comments
+        argv = (str(pr), "--repo", repo, "--rules", "r.toml", "--roles-only")
+        return gate_run(data, [], argv=argv, plan=PAIR_PLAN)
+
+    def test_paired_verdict_passes_on_each_half(self):
+        rc_a, out_a = self.gate(41, "khmoiz/loopview", [paired_verdict(41, "khmoiz/gate-b#42")])
+        rc_b, out_b = self.gate(42, "khmoiz/gate-b", [paired_verdict(42, "khmoiz/loopview#41")])
+        self.assertEqual(rc_a, 0, out_a)
+        self.assertEqual(rc_b, 0, out_b)
+
+    def test_verdict_on_a_alone_does_not_satisfy_b(self):
+        rc, out = self.gate(42, "khmoiz/gate-b", [])
+        self.assertEqual(rc, 1)
+        self.assertIn("role Ticket alignment: missing", out)
 
 
 class UnmetTests(SandboxTestCase):
