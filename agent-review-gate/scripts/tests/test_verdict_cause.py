@@ -69,6 +69,23 @@ class RecordFieldsTests(SandboxTestCase):
         self.assertEqual(schema_errors(rec, schema), [])
 
 
+class OldShapeSchemaTests(unittest.TestCase):
+    def test_old_record_without_cause_or_model_passes_schema(self):
+        # verdict lines written before the cause/model fields must still validate
+        rec = {
+            "repo": "o/r",
+            "pr": 41,
+            "head": "a" * 40,
+            "round": {"Security": 1},
+            "roles": {"Security": "PASS"},
+            "first_pass": True,
+            "time": "2026-01-01T00:00:00Z",
+        }
+        with open(SCHEMA, encoding="utf-8") as fh:
+            schema = json.load(fh)
+        self.assertEqual(schema_errors(rec, schema), [])
+
+
 class VerdictCountTests(unittest.TestCase):
     def test_counts_causes_and_models_per_repo(self):
         recs = [

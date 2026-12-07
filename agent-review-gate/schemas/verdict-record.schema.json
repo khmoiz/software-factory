@@ -4,7 +4,7 @@
   "title": "Review verdict record",
   "description": "One JSON line in the verdict file written by gate.py. Written by gate.py runs and by gate.py --backfill.",
   "type": "object",
-  "required": ["repo", "pr", "head", "round", "roles", "first_pass", "first_reject_cause", "model_served", "time"],
+  "required": ["repo", "pr", "head", "round", "roles", "first_pass", "time"],
   "additionalProperties": false,
   "properties": {
     "first_pass": {
