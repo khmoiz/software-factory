@@ -145,8 +145,30 @@ def select(checks, stage, files, level):
 
 def check_env():
     """The hook's env without GIT_*: git exports GIT_DIR to hooks, and a check that runs git in a temp repo
-    would then change this repo (a test once set core.bare=true on the main checkout)."""
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    would then change this repo (a test once set core.bare=true on the main checkout).
+    No PYTHONPATH: a shell's foreign site-packages (another Python's binary modules) breaks the check's python3."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "PYTHONPATH"}
+
+
+def stub_warning(stage):
+    """One warning line when the installed hook stub pins a factory sha other than factory_ref. Never fails."""
+    with open(CONFIG) as fh:
+        pin = tomllib.loads(fh.read()).get("factory_ref")
+    hook = git("rev-parse", "--git-path", f"hooks/{stage}").strip()
+    if not pin or not os.path.isfile(hook):
+        return None
+    try:
+        with open(hook, errors="replace") as fh:
+            m = re.search(r"= sha ([0-9a-f]{40})", fh.read())
+    except (OSError, ValueError):  # a warning must never fail the hook
+        return None
+    if m and m.group(1) != pin:
+        install = os.path.join(os.path.dirname(SELF), "install.py")
+        return (
+            f"local checks: {stage} stub pins factory {m.group(1)[:12]}, {CONFIG} pins {pin[:12]}; "
+            f"fix: python3 {install} --repo {os.getcwd()}"
+        )
+    return None
 
 
 def expand_argv(argv, files):
@@ -441,6 +463,9 @@ def main(argv=None):
             if not pushes:
                 print("local checks: nothing pushed (deletion only)")
                 return 0
+            warning = stub_warning(args.stage)
+            if warning:
+                print(warning)
             problem = gh_ready()
             if problem:
                 print(f"local checks: {problem}; push blocked")
