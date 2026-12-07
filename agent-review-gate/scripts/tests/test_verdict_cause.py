@@ -119,6 +119,14 @@ class VerdictCountTests(unittest.TestCase):
 
 
 class BackfillFieldsTests(SandboxTestCase):
+    def setUp(self):
+        super().setUp()
+        cutoff = mock.patch.object(
+            gate.pr_report, "gh_api", return_value=json.dumps({"merged_at": "2026-12-07T13:58:14Z"})
+        )
+        cutoff.start()
+        self.addCleanup(cutoff.stop)
+
     def test_backfill_writes_cause_and_model_and_upgrades_old_record(self):
         path = os.path.join(self.sandbox, "v.jsonl")
         old = {
