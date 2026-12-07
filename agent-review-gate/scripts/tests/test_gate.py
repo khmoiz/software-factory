@@ -20,22 +20,26 @@ from test_pr_report import check, comment, load  # noqa: E402
 from test_triage import RULES  # noqa: E402
 
 SCHEMA = os.path.join(HERE, "..", "..", "schemas", "verdict-record.schema.json")
-PY_TYPES = {"object": dict, "string": str, "integer": int}
+PY_TYPES = {"object": dict, "string": str, "integer": int, "boolean": bool, "null": type(None)}
 
 
 def schema_errors(value, schema, where="record"):
-    """Stdlib check of the keywords the verdict schema uses: type, enum, pattern, minimum, properties, required."""
+    """Stdlib check of the keywords the verdict schema uses: type (or a list of types), enum, pattern, minimum,
+    properties, required, additionalProperties."""
     errs = []
-    t = schema.get("type")
-    if t and (not isinstance(value, PY_TYPES[t]) or (t == "integer" and isinstance(value, bool))):
-        return [f"{where}: expected {t}"]
+    types = schema.get("type")
+    types = types if isinstance(types, list) or types is None else [types]
+    if types and not any(
+        isinstance(value, PY_TYPES[t]) and not (t == "integer" and isinstance(value, bool)) for t in types
+    ):
+        return [f"{where}: expected {'/'.join(types)}"]
     if "enum" in schema and value not in schema["enum"]:
         errs.append(f"{where}: {value!r} not in enum")
     if "pattern" in schema and not re.fullmatch(schema["pattern"], str(value)):
         errs.append(f"{where}: {value!r} does not match {schema['pattern']}")
     if "minimum" in schema and value < schema["minimum"]:
         errs.append(f"{where}: below minimum {schema['minimum']}")
-    if t == "object":
+    if types and "object" in types:
         props, extra = schema.get("properties", {}), schema.get("additionalProperties", True)
         errs += [f"{where}: missing {k}" for k in schema.get("required", []) if k not in value]
         for k, v in value.items():
@@ -366,6 +370,30 @@ class VerdictRecordTests(SandboxTestCase):
         self.assertEqual(rec["roles"]["Security"], "CHANGES")
         self.assertEqual(rec["round"]["Security"], 2)  # fixture PASS + this CHANGES
 
+    def test_changes_then_pass_is_not_first_pass(self):
+        extra = [comment(900, "Security: CHANGES\nB: a.rs:1 bad name."), comment(901, "Security: PASS")]
+        gate_run(pr41(extra), OK_STATUS, verdicts=self.path)
+        with open(self.path, encoding="utf-8") as fh:
+            rec = json.loads(fh.read().splitlines()[0])
+        self.assertIs(rec["first_pass"], False)
+        self.assertEqual(rec["roles"]["Security"], "PASS")
+
+    def test_pass_only_is_first_pass(self):
+        data = pr41()
+        data["comments"] = [c for c in data["comments"] if "CHANGES" not in c["body"]]  # the fixture has CHANGES rounds
+        gate_run(data, OK_STATUS, verdicts=self.path)
+        with open(self.path, encoding="utf-8") as fh:
+            rec = json.loads(fh.read().splitlines()[0])
+        self.assertIs(rec["first_pass"], True)
+
+    def test_no_verdict_is_null_first_pass(self):
+        data = pr41()
+        data["comments"] = []  # no comment at all, so no verdict line
+        gate_run(data, OK_STATUS, verdicts=self.path)
+        with open(self.path, encoding="utf-8") as fh:
+            rec = json.loads(fh.read().splitlines()[0])
+        self.assertIsNone(rec["first_pass"])
+
     def test_failed_write_warns_and_gate_still_passes(self):
         blocker = os.path.join(self.dir, "not-a-dir")
         with open(blocker, "w", encoding="utf-8") as fh:
@@ -401,13 +429,54 @@ class VerdictRecordTests(SandboxTestCase):
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
             self.assertEqual(gate.main(["--backfill", "khmoiz/loopview"]), 0)
-        self.assertIn("first pass: 1 of 2 merged PRs with a verdict (3 merged)", out.getvalue())
+        self.assertIn("first pass: 1 of 2 merged PRs with a verdict (1 with no verdict, 3 merged)", out.getvalue())
         with open(self.path, encoding="utf-8") as fh:
             recs = [json.loads(ln) for ln in fh.read().splitlines()]
         self.assertEqual(len(recs), 3)
         by_pr = {r["pr"]: r for r in recs}
         self.assertEqual(by_pr[1]["roles"], {"Security": "PASS"})
         self.assertEqual(by_pr[2]["roles"], {"Security": "CHANGES"})
+        self.assertEqual({pr: r["first_pass"] for pr, r in by_pr.items()}, {1: True, 2: False, 3: None})
+
+    def test_backfill_replaces_old_record_without_first_pass(self):
+        prs = [
+            {"number": 1, "merged_at": "2026-01-01T00:00:00Z", "head": {"sha": "a" * 40}},
+            {"number": 2, "merged_at": "2026-01-02T00:00:00Z", "head": {"sha": "b" * 40}},
+        ]
+        comments = {
+            1: [comment(1, "Security: PASS")],
+            2: [comment(2, "Security: CHANGES\nB: a.rs:1 bad")],
+        }
+        old = {
+            "repo": "khmoiz/loopview",
+            "pr": 1,
+            "head": "a" * 40,
+            "round": {"Security": 1},
+            "roles": {"Security": "PASS"},
+            "time": "2026-01-01T00:00:00Z",
+        }
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(old, sort_keys=True) + "\n")
+
+        def fake_list(path, key=None):
+            if path.startswith("repos/khmoiz/loopview/pulls?"):
+                return prs
+            return comments[int(path.split("/issues/")[1].split("/")[0])]
+
+        with (
+            mock.patch.dict(os.environ, {"FACTORY_VERDICTS": self.path}),
+            mock.patch.object(gate.pr_report, "gh_list", side_effect=fake_list),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(gate.main(["--backfill", "khmoiz/loopview"]), 0)
+        with open(self.path, encoding="utf-8") as fh:
+            recs = [json.loads(ln) for ln in fh.read().splitlines()]
+        self.assertEqual(sorted(r["pr"] for r in recs), [1, 2])  # no duplicate of PR 1
+        by_pr = {r["pr"]: r for r in recs}
+        self.assertIs(by_pr[1]["first_pass"], True)
+        self.assertIs(by_pr[2]["first_pass"], False)
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), ["verdicts.jsonl"])  # no temp file left behind
 
 
 class ConfigAndSchemaTests(SandboxTestCase):
@@ -466,7 +535,7 @@ class ConfigAndSchemaTests(SandboxTestCase):
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
             self.assertEqual(gate.main(["--backfill", "khmoiz/loopview", "--limit", "2"]), 0)
-        self.assertIn("first pass: 0 of 1 merged PRs with a verdict (2 merged)", out.getvalue())
+        self.assertIn("first pass: 0 of 1 merged PRs with a verdict (1 with no verdict, 2 merged)", out.getvalue())
         with open(self.path, encoding="utf-8") as fh:
             self.assertEqual(sorted(json.loads(ln)["pr"] for ln in fh.read().splitlines()), [2, 3])
 

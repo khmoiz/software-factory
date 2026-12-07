@@ -4,9 +4,13 @@
   "title": "Review verdict record",
   "description": "One JSON line in the verdict file written by gate.py. Written by gate.py runs and by gate.py --backfill.",
   "type": "object",
-  "required": ["repo", "pr", "head", "round", "roles", "time"],
+  "required": ["repo", "pr", "head", "round", "roles", "first_pass", "time"],
   "additionalProperties": false,
   "properties": {
+    "first_pass": {
+      "description": "true when a PASS or CHANGES verdict line exists and none says CHANGES. false when one says CHANGES. null when the PR has no verdict line.",
+      "type": ["boolean", "null"]
+    },
     "repo": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
     "pr": {"type": "integer", "minimum": 1},
     "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},

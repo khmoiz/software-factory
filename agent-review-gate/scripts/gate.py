@@ -28,6 +28,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 import pr_report
@@ -87,7 +88,18 @@ def append_record(rec, path):
         fh.write(json.dumps(rec, sort_keys=True) + "\n")
 
 
-def record_verdicts(repo, pr, head, summary):
+def first_pass_of(comments):
+    """Shared by the gate and the backfill. None when no non-bot comment has a PASS or CHANGES verdict line.
+
+    Otherwise True when no such verdict line says CHANGES, else False.
+    """
+    verdicts = [v for v in (pr_report.verdict_line(c.get("body")) for c in comments if not pr_report.is_bot(c)) if v]
+    if not verdicts:
+        return None
+    return not any(v == "CHANGES" for _, v in verdicts)
+
+
+def record_verdicts(repo, pr, head, summary, comments):
     """Append one verdict record. A failed write prints one warning on stderr and never fails the gate."""
     rec = {
         "repo": repo,
@@ -95,6 +107,7 @@ def record_verdicts(repo, pr, head, summary):
         "head": head,
         "round": {r["role"]: r.get("round", 0) for r in summary["roles"]},
         "roles": {row["role"]: row["status"] for row in summary["required"]},
+        "first_pass": first_pass_of(comments),
         "time": utc_now(),
     }
     try:
@@ -103,23 +116,36 @@ def record_verdicts(repo, pr, head, summary):
         print(f"warning: verdict record not written: {exc}", file=sys.stderr)
 
 
+def write_records(path, recs):
+    """Replace the verdict file atomically: temp file in the same folder, then rename."""
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".verdicts-", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        for rec in recs:
+            fh.write(json.dumps(rec, sort_keys=True) + "\n")
+    os.replace(tmp, path)
+
+
 def backfill(repo, limit=None):
     """One record per merged PR, from its comments (one read). Prints the first-pass count.
 
     limit N: only the newest N merged PRs (by merge time).
     """
     path = verdict_path()
-    done = set()
+    existing = []
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as fh:
-            done = {(r["repo"], r["pr"], r["head"]) for r in map(json.loads, fh.read().splitlines())}
+            existing = [json.loads(ln) for ln in fh.read().splitlines() if ln.strip()]
+    index = {(r["repo"], r["pr"], r["head"]): i for i, r in enumerate(existing)}
+    changed = False
     merged = [p for p in pr_report.gh_list(f"repos/{repo}/pulls?state=closed") if p.get("merged_at")]
     merged.sort(key=lambda p: p["merged_at"], reverse=True)
     merged = merged[:limit] if limit else merged
-    first = reviewed = 0
+    first_v = reviewed = 0
     for p in merged:
         comments = pr_report.gh_list(f"repos/{repo}/issues/{p['number']}/comments")
-        latest, count, changes = {}, {}, False
+        latest, count = {}, {}
         for c in comments:
             if pr_report.is_bot(c):
                 continue
@@ -128,22 +154,34 @@ def backfill(repo, limit=None):
                 role, verdict = found
                 latest[role] = verdict
                 count[role] = count.get(role, 0) + 1
-                changes = changes or verdict == "CHANGES"
-        if count:  # a PR with no verdict was never reviewed: not in the denominator
+        fp = first_pass_of(comments)
+        if fp is not None:  # None: the PR has no verdict line at all
             reviewed += 1
-            first += not changes
+            first_v += fp
         head = p["head"]["sha"]
-        if (repo, p["number"], head) not in done:
-            rec = {
-                "repo": repo,
-                "pr": p["number"],
-                "head": head,
-                "round": count,
-                "roles": latest,
-                "time": p["merged_at"],
-            }
-            append_record(rec, path)
-    print(f"first pass: {first} of {reviewed} merged PRs with a verdict ({len(merged)} merged)")
+        rec = {
+            "repo": repo,
+            "pr": p["number"],
+            "head": head,
+            "round": count,
+            "roles": latest,
+            "first_pass": fp,
+            "time": p["merged_at"],
+        }
+        key = (repo, p["number"], head)
+        if key not in index:
+            existing.append(rec)
+            index[key] = len(existing) - 1
+            changed = True
+        elif "first_pass" not in existing[index[key]]:  # a record from before first_pass: replace it
+            existing[index[key]] = rec
+            changed = True
+    if changed:
+        write_records(path, existing)
+    print(
+        f"first pass: {first_v} of {reviewed} merged PRs with a verdict "
+        f"({len(merged) - reviewed} with no verdict, {len(merged)} merged)"
+    )
     return 0
 
 
@@ -254,7 +292,7 @@ def main(argv=None):
     lines = unmet(summary, statuses, require, args.roles_only)
     override = summary["override"]
     passed = override is not None or not lines
-    record_verdicts(args.repo, args.pr, head, summary)
+    record_verdicts(args.repo, args.pr, head, summary, data["comments"])
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
     if args.json:
         print(
