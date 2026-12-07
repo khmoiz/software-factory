@@ -6,7 +6,9 @@ The message points to a script file under ~/.hermes/cache/scratch. Install: see 
 """
 
 import json
+import os
 import re
+import shlex
 import sys
 
 MSG = (
@@ -14,16 +16,85 @@ MSG = (
     "Write the script to ~/.hermes/cache/scratch/<name>.py and run the file: python3 ~/.hermes/cache/scratch/<name>.py."
 )
 
-# shortcut: the regex sees only the command text, so a python -c inside a called script is not seen; upgrade if it bites
-INLINE_PY = re.compile(r"(?:^|[\s;&|(])python[\d.]*\s+(?:-\S+\s+)*-c")
+SHELLS = {"sh", "bash", "zsh"}
+PY_NAME = re.compile(r"python(\d+(\.\d+)*)?$")
+# `<<` or `<<-` heredoc; `<<<` here-string passes
+HEREDOC = re.compile(r"(?<!<)<<(?!<)")
+
+
+def _unquoted(command):
+    """Blank quoted and escaped characters so a '<<' inside quotes is not a heredoc."""
+    out, quote, esc = [], None, False
+    for ch in command:
+        if esc:
+            esc = False
+            out.append(" ")
+        elif ch == "\\" and quote != "'":
+            esc = True
+            out.append(" ")
+        elif quote:
+            quote = None if ch == quote else quote
+            out.append(" ")
+        elif ch in "'\"":
+            quote = ch
+            out.append(" ")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _c_index(tokens, i):
+    """Index of the -c flag in the option run after tokens[i]; -1 if none or -m (module run)."""
+    j = i + 1
+    while j < len(tokens) and tokens[j].startswith("-") and tokens[j] != "-":
+        tok = tokens[j]
+        if tok.startswith("--"):
+            j += 1
+            continue
+        for ch in tok[1:]:
+            if ch == "c":
+                return j
+            if ch == "m":
+                return -1
+            if ch in "WX":
+                break
+        j += 2 if tok[1:] in ("W", "X") else 1
+    return -1
+
+
+def _inline(tokens):
+    for i, tok in enumerate(tokens):
+        name = os.path.basename(tok)
+        if not (PY_NAME.match(name) or name in SHELLS):
+            continue
+        j = _c_index(tokens, i)
+        if j < 0:
+            continue
+        if PY_NAME.match(name):
+            return True
+        # sh -c / bash -c / zsh -c: the next token is a command string; check it too
+        if j + 1 < len(tokens) and _blocked_text(tokens[j + 1]):
+            return True
+    return False
+
+
+def _blocked_text(command):
+    if HEREDOC.search(_unquoted(command)):
+        return True
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return True  # fail closed on unbalanced quotes
+    return _inline(tokens)
 
 
 def blocked(payload):
     args = payload.get("tool_input")
     if not isinstance(args, dict):
         args = {}
-    command = str(args.get("command") or "")
-    return bool(INLINE_PY.search(command)) or "<<" in command
+    return _blocked_text(str(args.get("command") or ""))
 
 
 if __name__ == "__main__":

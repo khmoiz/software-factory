@@ -41,7 +41,44 @@ ALLOWED = [
 ]
 
 
+def run_guard(cmd):
+    return guard.blocked({"tool_input": {"command": cmd}})
+
+
 class InlineScriptTests(SandboxTestCase):
+    def test_blocks_absolute_path_python_c(self):
+        self.assertTrue(run_guard("/usr/bin/python3 -c 'print(1)'"))
+
+    def test_blocks_sh_c_wrapped_python(self):
+        self.assertTrue(run_guard("sh -c 'python3 -c 1'"))
+
+    def test_blocks_bash_c_wrapped_python(self):
+        self.assertTrue(run_guard('bash -c "python3 -c 1"'))
+
+    def test_blocks_zsh_c_wrapped_python(self):
+        self.assertTrue(run_guard("zsh -c 'python3 -c 1'"))
+
+    def test_blocks_env_wrapped_python_c(self):
+        self.assertTrue(run_guard("env -i FOO=1 /opt/homebrew/bin/python3 -c 1"))
+
+    def test_blocks_python_w_flag_before_c(self):
+        self.assertTrue(run_guard("python3 -W ignore -c 'print(1)'"))
+
+    def test_blocks_python_combined_Sc(self):
+        self.assertTrue(run_guard("python3 -Sc 'print(1)'"))
+
+    def test_blocks_python_combined_Ic(self):
+        self.assertTrue(run_guard("python3 -Ic 'print(1)'"))
+
+    def test_blocks_heredoc_dash(self):
+        self.assertTrue(run_guard("cat <<-EOF\nhi\nEOF"))
+
+    def test_allows_here_string(self):
+        self.assertFalse(run_guard("cat <<< 'hi'"))
+
+    def test_allows_lt_lt_inside_quotes(self):
+        self.assertFalse(run_guard("echo 'a << b'"))
+
     def test_blocked_forms(self):
         for cmd in BLOCKED:
             with self.subTest(cmd=cmd):
