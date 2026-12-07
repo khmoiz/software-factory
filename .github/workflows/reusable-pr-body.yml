@@ -30,6 +30,7 @@ jobs:
       - name: Lint the PR body
         env:
           BODY: ${{ github.event.pull_request.body }}
+          TITLE: ${{ github.event.pull_request.title }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
@@ -39,5 +40,5 @@ jobs:
           if grep -nE '/(Users|home)/[^/[:space:]]+/' "$RUNNER_TEMP/pr-body.md"; then
             echo "::error::The PR body holds a local path. Remove it."; rc=1
           fi
-          python3 factory/features/acceptance-checklist/pr_acceptance.py "$RUNNER_TEMP/pr-body.md" --repo "$REPO" || rc=1
+          python3 factory/features/acceptance-checklist/pr_acceptance.py "$RUNNER_TEMP/pr-body.md" --repo "$REPO" --title "$TITLE" || rc=1
           exit "$rc"
