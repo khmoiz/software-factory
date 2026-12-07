@@ -160,6 +160,24 @@ class PrAcceptanceTests(SandboxTestCase):
         problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")
         self.assertEqual(problems, ["Fixes-PR line must read `Fixes-PR: #<number>`; found `Fixes-PR:`."])
 
+    def test_fix_title_without_line_fails(self):
+        problems = pa.fixes_problems(FULL, "khmoiz/software-factory", lambda n, r: "MERGED", "fix(gate): x")
+        self.assertEqual(
+            problems,
+            ["fix PR needs one line: `Fixes-PR: #N` (a merged PR in khmoiz/software-factory) or `Fixes-PR: none`."],
+        )
+
+    def test_fix_title_with_none_passes(self):
+        body = FULL + "\nFixes-PR: none\n"
+        self.assertEqual(pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "OPEN", "fix: x"), [])
+
+    def test_fix_title_with_merged_pr_passes(self):
+        body = FULL + "\nFixes-PR: #120\n"
+        self.assertEqual(pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED", "fix: x"), [])
+
+    def test_feat_title_without_line_passes(self):
+        self.assertEqual(pa.fixes_problems(FULL, "khmoiz/software-factory", lambda n, r: "OPEN", "feat: x"), [])
+
     def test_two_fixes_pr_lines_fail(self):
         body = FULL + "\nFixes-PR: #120\nFixes-PR: #121\n"
         problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED")

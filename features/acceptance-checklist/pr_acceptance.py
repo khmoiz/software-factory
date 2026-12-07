@@ -21,6 +21,7 @@ LINK = re.compile(r"\b(Closes|Refs)\s+(?:([\w.-]+/[\w.-]+))?#(\d+)", re.I)
 ITEM = re.compile(r"^\s*-\s*\[([ xX])\]\s+(.*\S)\s*$")
 LINE = re.compile(r"^\s*(?:[-*]\s+)?(Done|Skipped):\s*(.*)$")
 FIXES = re.compile(r"Fixes-PR: #(\d+)")
+FIX_TITLE = re.compile(r"fix(\([^)]*\))?:")
 
 
 def norm(text):
@@ -85,15 +86,22 @@ def pr_state(number, repo):
     return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else "UNKNOWN"
 
 
-def fixes_problems(pr_body, repo, state_of):
-    """Problem messages for `Fixes-PR` lines: exactly one `Fixes-PR: #N` line, N a merged PR in the same repo."""
+def fixes_problems(pr_body, repo, state_of, title=""):
+    """Problem messages for `Fixes-PR` lines: one `Fixes-PR: #N` (merged, same repo) or `Fixes-PR: none`.
+
+    A fix PR (title `fix:` or `fix(scope):`) must have the line.
+    """
     lines = [line.strip() for line in strip_comments(pr_body).splitlines() if line.strip().startswith("Fixes-PR:")]
     if not lines:
+        if FIX_TITLE.match(title):
+            return [f"fix PR needs one line: `Fixes-PR: #N` (a merged PR in {repo}) or `Fixes-PR: none`."]
         return []
     problems = []
     if len(lines) > 1:
         problems.append(f"Fixes-PR: {len(lines)} lines found; keep one line.")
     for line in lines:
+        if line == "Fixes-PR: none":
+            continue
         match = FIXES.fullmatch(line)
         if match is None:
             problems.append(f"Fixes-PR line must read `Fixes-PR: #<number>`; found `{line}`.")
@@ -110,10 +118,11 @@ def main(argv=None):
     ap.add_argument("--repo", default="khmoiz/software-factory")
     ap.add_argument("--issue-body", help="issue body file (offline); default: gh issue view")
     ap.add_argument("--issue-closed", action="store_true", help="offline: the issue is closed")
+    ap.add_argument("--title", default="", help="PR title; a `fix:` title requires a Fixes-PR line")
     args = ap.parse_args(argv)
     with open(args.pr_body, encoding="utf-8") as fh:
         pr_body = fh.read()
-    fix_problems = fixes_problems(pr_body, args.repo, pr_state)
+    fix_problems = fixes_problems(pr_body, args.repo, pr_state, args.title)
     for problem in fix_problems:
         print(f"FAIL {problem}")
     links = list(LINK.finditer(strip_comments(pr_body)))
