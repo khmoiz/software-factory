@@ -21,6 +21,13 @@ class RunProofTest(unittest.TestCase):
         ):
             self.assertIn(rule, text)
 
+    def test_new_inputs_are_run_without_them(self):
+        # A/B re-run: the run rule alone found the PR 405 bug 0 of 3; with this input list rule, 3 of 3 (narrow focus kept).
+        with open(BRIEF) as f:
+            text = f.read()
+        self.assertIn("list every input the diff newly reads", text)
+        self.assertIn("Run at least one input that lacks the newest of them.", text)
+
 
 if __name__ == "__main__":
     unittest.main()
