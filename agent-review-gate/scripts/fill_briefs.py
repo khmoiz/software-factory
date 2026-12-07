@@ -99,11 +99,19 @@ def main() -> None:
         code = code_files(r.stdout.split())
         if code:
             p.error(f"--no-map refused: PR touches code ({', '.join(code[:5])}). Run brief_map.py and pass --map-file")
-    if not a.suffix:  # round 1 only: later rounds brief just the roles that asked for changes
-        try:
-            needed = required_roles(a.repo, a.pr)
-        except (OSError, ValueError, KeyError, pr_report.GhError) as e:
-            p.error(f"required roles unknown (triage): {e}")
+    # Every round: a push can raise the role set (PR 139 crossed small_diff.max_lines after round 1).
+    try:
+        needed = required_roles(a.repo, a.pr)
+        if a.suffix:  # later rounds brief the roles that asked for changes, plus required roles with no verdict yet
+            seen = {
+                norm(v[0])
+                for c in pr_report.gh_list(f"repos/{a.repo}/issues/{a.pr}/comments")
+                if pr_report.trusted(c) and (v := pr_report.verdict_line(c.get("body")))
+            }
+            needed = [r for r in needed if not ({norm(r)} | set(pr_report.ROLE_ALIASES.get(norm(r), ()))) & seen]
+    except (OSError, ValueError, KeyError, pr_report.GhError) as e:
+        p.error(f"required roles unknown (triage): {e}")
+    if needed:
         given = {norm(x) for spec in a.role for x in spec.split("=", 2)[:2]}
         missing = [
             r for r in needed if not ({norm(r)} | {norm(x) for x in pr_report.ROLE_ALIASES.get(norm(r), ())}) & given

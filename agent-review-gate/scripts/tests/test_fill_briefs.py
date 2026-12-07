@@ -94,16 +94,21 @@ class NoMapGuardTest(SandboxTestCase):
             f.write(f"#!/bin/sh\n{body}\n")
         os.chmod(p, 0o755)
 
-    def stub_gh_files(self, names):
-        # gh pr diff --name-only gives names; gh api pulls/N/files gives JSON; gh api pulls/N gives the base.
+    def stub_gh_files(self, names, verdicts=()):
+        # gh pr diff --name-only gives names; gh api pulls/N/files gives JSON; gh api pulls/N gives the base;
+        # gh api issues/N/comments gives one trusted comment per verdict line.
         listing = os.path.join(self.home, "files.txt")
         with open(listing, "w") as f:
             f.write("\n".join(names) + "\n")
         js = os.path.join(self.home, "files.json")
         with open(js, "w") as f:
             f.write(json.dumps([{"filename": n, "additions": 1, "deletions": 0} for n in names]))
+        cj = os.path.join(self.home, "comments.json")
+        with open(cj, "w") as f:
+            f.write(json.dumps([{"body": v, "author_association": "OWNER"} for v in verdicts]))
         self.stub_gh(
-            f'case "$*" in *files*) cat {js};; *pulls*) echo \'{{"base":{{"ref":"main"}}}}\';; *) cat {listing};; esac'
+            f'case "$*" in *files*) cat {js};; *comments*) cat {cj};; *pulls*) echo \'{{"base":{{"ref":"main"}}}}\';; '
+            f"*) cat {listing};; esac"
         )
 
     def brief_args(self, *extra):
@@ -171,11 +176,18 @@ class NoMapGuardTest(SandboxTestCase):
         )
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_later_round_skips_required_role_check(self):
-        # Round 2 briefs only the roles that asked for changes, so a missing security brief is fine.
-        self.stub_gh_files(["agent-review-gate/scripts/x.py"])
+    def test_later_round_skips_roles_that_already_gave_a_verdict(self):
+        # Round 2 briefs only the roles that asked for changes, so security with a verdict needs no brief.
+        self.stub_gh_files(["agent-review-gate/scripts/x.py"], verdicts=["Security: PASS"])
         r = run(FILL_BRIEFS, *self.brief_args("--map-file", self.map_file, "--suffix", "r2"), env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_later_round_requires_role_with_no_verdict_yet(self):
+        # PR 139: round 1 was small (security, alignment); a push made it big, and the gate wanted more roles.
+        self.stub_gh_files(["agent-review-gate/scripts/x.py"], verdicts=["K: PASS"])
+        r = run(FILL_BRIEFS, *self.brief_args("--map-file", self.map_file, "--suffix", "r2"), env=self.env)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("security", r.stderr)
 
     def test_pair_names_both_prs_and_both_clones(self):
         self.stub_gh_files(["docs/a.md"])
