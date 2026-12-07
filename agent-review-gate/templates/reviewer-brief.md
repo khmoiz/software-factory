@@ -2,10 +2,10 @@ Review PR #{pr} of {repo} (ticket: issue #{issue}). Role: {role_name}. Base: the
 
 First: load skill `ponytail` with skill_view (level full). It is about 1k tokens. Do not load other skills unless this brief names them.
 
-Worker start: the clone is ready. `preflight.py <repo> --review-clone ~/.hermes/cache/scratch/pr-{pr} --head <PR head sha>` built it before you started, and its block shows OK or FAIL per line. Your first command is the proof run. Do not repeat its checks. Shell: set HOME in scratch only on the command under test, never for the shell or gh.
+Worker start: the clone is ready. `preflight.py <repo> --review-clone ~/.hermes/cache/scratch/pr-{pr} --head <PR head sha>` built it before you started, and its block shows OK or FAIL per line. Your first command is the proof run. Do not repeat its checks. Shell: set HOME in scratch only on the command under test, never for the shell or gh. With a scratch HOME, keep `CARGO_HOME` at its real path (a new HOME otherwise downloads the crate registry again, about 1.5 GB).
 
 Read: `gh issue view {issue} -R {repo}` (body AND latest comments: the orchestrator amends scope there), `gh pr diff {pr} -R {repo}`, `gh pr checks {pr} -R {repo}`.
-Built clone: ~/.hermes/cache/scratch/pr-{pr} (read HEATMAP.md first; TESTS.txt; the release binary under target/release/). Do not edit it. For an experiment: `cp -R` it to pr-{pr}-{role}, then `trash` the copy. Never use recursive `rm`. Never push, commit, approve or merge. Delete your comment body file after a successful post. Stop every process and tmux session you start (a TUI, `--watch`, `--demo`) before you answer: a left-open one keeps running for days.
+Built clone: ~/.hermes/cache/scratch/pr-{pr} (read HEATMAP.md first; TESTS.txt; the release binary under target/release/). Do not edit it. For an experiment: `cp -R` it to pr-{pr}-{role}, then `cargo clean` in the copy (when it has a Cargo.toml), then `trash` the copy. `trash` frees no space until the Trash is emptied. Never use recursive `rm`. Never push, commit, approve or merge. Delete your comment body file after a successful post. Stop every process and tmux session you start (a TUI, `--watch`, `--demo`) before you answer: a left-open one keeps running for days.
 
 Blocker on a test or file: name the exact function and `file:line`, and check it with `git grep` against the PR head AND `origin/<base>`. A test that is already on the base is not this PR's blocker. Before you say a test is missing, grep for it by what it asserts, not by the first similar name.
 
