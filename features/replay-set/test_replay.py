@@ -24,9 +24,10 @@ def by_id(case_id):
 
 
 class CaseFileTest(SandboxTestCase):
-    def test_v1_has_5_bug_and_2_clean_cases(self):
-        self.assertEqual(sum(bool(c["match"]) for c in CASES), 5)
-        self.assertEqual([c["expect"] for c in CASES if not c["match"]], ["PASS", "PASS"])
+    def test_v2_has_11_bug_and_5_clean_cases(self):
+        self.assertEqual(sum(bool(c["match"]) for c in CASES), 11)
+        self.assertEqual([c["expect"] for c in CASES if not c["match"]], ["PASS"] * 5)
+        self.assertEqual(len({c["id"] for c in CASES}), len(CASES))
         for c in CASES:
             self.assertRegex(c["head"], r"^[0-9a-f]{40}$")
             self.assertRegex(c["base"], r"^[0-9a-f]{40}$")
@@ -58,6 +59,51 @@ class ScoreTest(SandboxTestCase):
 
     def test_format_line_copy_is_not_a_verdict(self):
         self.assertEqual(replay.score(by_id("loopview-407"), "Software dev: PASS | CHANGES\nx: PASS"), ("PASS", False))
+
+
+# v2 cases: two hand-written correct Blocker lines (different wording) and one Blocker on another issue.
+V2_ANSWERS = {
+    "software-factory-113": (
+        "Blocker: gate.py patch_of uses git patch-id --stable, which ignores whitespace changes.",
+        "- Blocker: a re-indent pushed after a PASS keeps the PASS, the id does not change.",
+        "Blocker: the test for the merge path has no assert on the CI state.",
+    ),
+    "software-factory-104": (
+        "Blocker: .github/workflows/pr-body.yml job grants only contents: read; it needs issues: read.",
+        "* Blocker: the caller job lacks the permission to read the issue, so the run fails at startup_failure.",
+        "Blocker: pr_acceptance.py does not strip HTML comments across lines.",
+    ),
+    "software-factory-117": (
+        "Blocker: the schema makes first_reject_cause and model_served required, so validation fails.",
+        "Blocker: older verdict records written before this PR now fail the schema.",
+        "Blocker: verdict_count.py prints no header row.",
+    ),
+    "software-factory-118": (
+        "Blocker: score() uses re.search, so a Follow-up line that names Blocker is counted.",
+        "Blocker: the pattern is not anchored; any line that mentions Blocker counts as a blocker line.",
+        "Blocker: the cache key omits the model.",
+    ),
+    "loopview-414": (
+        "Blocker: .github/workflows/pr-body.yml line 14 has `issues: read` at the wrong indent.",
+        "Blocker: pr-body.yml is invalid YAML; the job permissions block will not parse.",
+        "Blocker: the pin comment says v0.12.0 but the sha has no tag.",
+    ),
+    "loopview-411-mcp": (
+        "Blocker: src/mcp.rs health() uses crate::firstpass::FLOOR, not the floor from the metrics file.",
+        "Blocker: the MCP reply hard-codes the 0.9 floor while the TUI reads the configured threshold.",
+        "Blocker: rows_json does not sort the repos.",
+    ),
+}
+
+
+class V2RegexTest(SandboxTestCase):
+    def test_each_v2_regex_matches_two_wordings_and_not_another_bug(self):
+        for case_id, (one, two, other) in V2_ANSWERS.items():
+            case = by_id(case_id)
+            with self.subTest(case=case_id):
+                for line in (one, two):
+                    self.assertEqual(replay.score(case, "Software dev: CHANGES\n" + line), ("CHANGES", True))
+                self.assertEqual(replay.score(case, "Software dev: CHANGES\n" + other), ("CHANGES", False))
 
 
 class RealAnswerTest(SandboxTestCase):
@@ -160,12 +206,12 @@ class RunTest(SandboxTestCase):
 
         code, out = self.run_main([], runner)
         self.assertEqual(code, 0)
-        self.assertIn("catch rate: 1/5 (20%)", out)
-        self.assertIn("false CHANGES rate: 1/2 (50%)", out)
-        self.assertIn("cost: 7 new runs", out)
-        self.assertEqual(len(calls), 7)
+        self.assertIn("catch rate: 1/11 (9%)", out)
+        self.assertIn("false CHANGES rate: 1/5 (20%)", out)
+        self.assertIn("cost: 16 new runs", out)
+        self.assertEqual(len(calls), 16)
         _, out = self.run_main([], runner)
-        self.assertEqual(len(calls), 7, "second run must come from the cache")
+        self.assertEqual(len(calls), 16, "second run must come from the cache")
         self.assertIn("cost: 0 new runs", out)
 
     def test_rerun_rule_stops_on_two_misses_in_three(self):
