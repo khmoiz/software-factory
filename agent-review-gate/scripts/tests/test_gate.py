@@ -2,7 +2,6 @@
 
 import atexit
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -777,8 +776,33 @@ def synthetic_diffs(folder):
 
 
 def patch_id(diff):
-    """Exact-text id of a PR diff: whitespace changes change it."""
-    return hashlib.sha256(diff.encode("utf-8")).hexdigest()
+    return gate.patch_key(diff)
+
+
+class PatchKeyTests(unittest.TestCase):
+    """Same change after a base merge (new index lines, moved hunks, other context) keeps its key; an indent change does not."""
+
+    BASE = "diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"
+
+    def test_index_offset_and_context_do_not_change_key(self):
+        moved = "diff --git a/a.txt b/a.txt\nindex 3333333..4444444 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -10,4 +12,4 @@ x\n zero\n one\n-two\n+TWO\n three\n"
+        self.assertEqual(patch_id(self.BASE), patch_id(moved))
+
+    def test_indent_change_changes_key(self):
+        indent = self.BASE.replace("+TWO", "+  TWO")
+        self.assertNotEqual(patch_id(self.BASE), patch_id(indent))
+
+    def test_mode_change_changes_key(self):
+        head = "diff --git a/x.sh b/x.sh\nold mode 100644\nnew mode 100755\n"
+        self.assertNotEqual(patch_id(head), patch_id(head.replace("100755", "100600")))
+
+    def test_rename_changes_key(self):
+        rename = "diff --git a/a.txt b/b.txt\nsimilarity index 90%\nrename from a.txt\nrename to b.txt\n"
+        self.assertNotEqual(patch_id(rename), patch_id(rename.replace("90%", "60%")))
+
+    def test_binary_edit_changes_key(self):
+        binary = "diff --git a/i.png b/i.png\nindex 1111111..2222222 100644\nBinary files a/i.png and b/i.png differ\n"
+        self.assertNotEqual(patch_id(binary), patch_id(binary.replace("2222222", "3333333")))
 
 
 if __name__ == "__main__":
