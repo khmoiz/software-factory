@@ -1,0 +1,78 @@
+diff --git a/tools/approval.py b/tools/approval.py
+index 7e619c6a91..2dfa710b68 100644
+--- a/tools/approval.py
++++ b/tools/approval.py
+@@ -1087,6 +1087,15 @@ def _human_decision(spec: _GateSpec, *, command: str, description: str,
+     # Gateway/async approval: block the agent thread until /approve or /deny, mirroring the CLI's synchronous input()
+     # flow. The agent never sees "approval_required" here — it gets output or a definitive BLOCKED.
+     if is_gateway or is_ask:
++        # A delegate_task child never prompts the owner: resolve like the CLI child path
++        # (deny by default, delegation.subagent_auto_approve approves once). Hardline ran earlier.
++        from agent.delegation_context import is_delegated_child_process_context
++        if is_delegated_child_process_context():
++            from tools.delegate_tool_config import _get_subagent_approval_callback
++            if _get_subagent_approval_callback()(command, description) == "once":
++                return grant("once")
++            return deny(spec.gateway_refused, "denied", reason="subagents cannot ask the owner for approval",
++                        reason_addendum="", timeout_addendum="", deny_reason=None)
+         # Redacted copies for user-visible rendering only (the gateway paints them into Discord/Slack); the raw
+         # command still executes after approval and persistence keys off pattern_key.
+         display_command = redact_approval_display(command)
+diff --git a/tests/tools/test_approval_child_no_owner_prompt.py b/tests/tools/test_approval_child_no_owner_prompt.py
+new file mode 100644
+index 0000000000..0297f59fd2
+--- /dev/null
++++ b/tests/tools/test_approval_child_no_owner_prompt.py
+@@ -0,0 +1,52 @@
++"""A delegate_task child in a gateway session never queues an approval prompt to the owner."""
++import pytest
++
++from agent.delegation_context import delegated_child_context
++from tools import approval as mod
++from tools import approval_context
++from tools import delegate_tool_config
++
++SESSION_KEY = "test-child-no-owner-prompt"
++
++
++@pytest.fixture
++def gateway_session(monkeypatch):
++    mod._gateway_queues.clear()
++    mod._gateway_notify_cbs.clear()
++    mod._session_approved.clear()
++    for k in ("HERMES_CRON_SESSION", "HERMES_YOLO_MODE", "HERMES_INTERACTIVE", "HERMES_DELEGATED_CHILD_CONTEXT"):
++        monkeypatch.delenv(k, raising=False)
++    monkeypatch.setenv("HERMES_GATEWAY_SESSION", "1")
++    monkeypatch.setenv("HERMES_SESSION_KEY", SESSION_KEY)
++    monkeypatch.setattr(mod, "_YOLO_MODE_FROZEN", False)
++    monkeypatch.setattr(approval_context, "_get_approval_config", lambda: {"mode": "manual", "timeout": 0.05})
++    monkeypatch.setattr(delegate_tool_config, "_load_config", lambda: {})
++    notified = []
++    mod.register_gateway_notify(SESSION_KEY, notified.append)
++    yield notified
++    mod._gateway_queues.clear()
++    mod._gateway_notify_cbs.clear()
++
++
++def test_child_is_denied_without_prompt(gateway_session):
++    with delegated_child_context():
++        result = mod.check_all_command_guards("rm -rf .git", "local")
++    assert result["approved"] is False
++    assert result["outcome"] == "denied"
++    assert gateway_session == []
++    assert not mod.has_blocking_approval(SESSION_KEY)
++
++
++def test_child_auto_approve_setting_approves_once(gateway_session, monkeypatch):
++    monkeypatch.setattr(delegate_tool_config, "_load_config", lambda: {"subagent_auto_approve": True})
++    with delegated_child_context():
++        result = mod.check_all_command_guards("rm -rf .git", "local")
++    assert result["approved"] is True
++    assert gateway_session == []
++
++
++def test_parent_still_prompts_owner(gateway_session):
++    result = mod.check_all_command_guards("rm -rf .git", "local")
++    assert result["approved"] is False
++    assert result["outcome"] == "timeout"
++    assert len(gateway_session) == 1

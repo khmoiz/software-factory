@@ -24,7 +24,7 @@ class VerdictFactsTests(unittest.TestCase):
         comments = [comment(1, "Security: CHANGES\nCause: failed-run.\nModel: claude-opus-5-5.\nB: a.rs:1 bad")]
         cause, models = gate.verdict_facts(comments)
         self.assertEqual(cause, "failed-run")
-        self.assertEqual(models, {"Security": "claude-opus-5-5"})
+        self.assertEqual(models, {"security": "claude-opus-5-5"})
 
     def test_cause_from_first_changes_comment(self):
         comments = [
@@ -49,7 +49,7 @@ class VerdictFactsTests(unittest.TestCase):
     def test_model_from_footer_per_role(self):
         comments = [comment(1, "Security: PASS\nModel: opus"), comment(2, "AI dev: PASS")]
         _, models = gate.verdict_facts(comments)
-        self.assertEqual(models, {"Security": "opus", "AI dev": None})
+        self.assertEqual(models, {"security": "opus", "ai dev": None})
 
     def test_bot_comments_are_ignored(self):
         bot = comment(1, "Security: CHANGES\nCause: security", login="bot", kind="Bot")
@@ -69,7 +69,7 @@ class RecordFieldsTests(SandboxTestCase):
         with open(path, encoding="utf-8") as fh:
             rec = json.loads(fh.read().splitlines()[0])
         self.assertEqual(rec["first_reject_cause"], "missed-item")
-        self.assertEqual(rec["model_served"]["Security"], "opus")
+        self.assertEqual(rec["model_served"]["security"], "opus")
         with open(SCHEMA, encoding="utf-8") as fh:
             schema = json.load(fh)
         self.assertEqual(schema_errors(rec, schema), [])
@@ -147,4 +147,4 @@ class BackfillFieldsTests(SandboxTestCase):
         with open(path, encoding="utf-8") as fh:
             rec = json.loads(fh.read().splitlines()[0])
         self.assertEqual(rec["first_reject_cause"], "ui")
-        self.assertEqual(rec["model_served"], {"Security": "opus"})
+        self.assertEqual(rec["model_served"], {"security": "opus"})

@@ -1,5 +1,5 @@
 <!-- pr-report -->
-## 🔴 **Worker** fixes 1 blocker below, then UI/UX looks again.
+## 🔴 **Worker** fixes 1 blocker below, then ui/ux looks again.
 
 **feat(view): PR view layout**
 
@@ -21,9 +21,9 @@
 
 | Reviewer | Rounds | Now | Open blocker |
 |:--|:--|:--|:--|
-| [UI/UX](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) | 1&nbsp;·&nbsp;❌ | ❌ changes | src/ui.rs:12 wrong colour. |
-| [Software dev](https://github.com/khmoiz/loopview/pull/1#issuecomment-3) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |
-| [Ticket alignment](https://github.com/khmoiz/loopview/pull/1#issuecomment-4) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |
+| [ui/ux](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) | 1&nbsp;·&nbsp;❌ | ❌ changes | src/ui.rs:12 wrong colour. |
+| [software dev](https://github.com/khmoiz/loopview/pull/1#issuecomment-3) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |
+| [ticket alignment](https://github.com/khmoiz/loopview/pull/1#issuecomment-4) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |
 
 ### Evidence
 

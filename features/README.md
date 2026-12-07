@@ -4,6 +4,7 @@ Each folder records one change to the agent runtime that the factory relies on. 
 
 - `verify-skill`: each repo has one skill that tells an agent how to run the real product and capture proof (#101).
 - `offline-stop`: when the host has no network, the agent stops the turn and does not retry.
-- `no-inline-scripts`: a shell hook blocks `python -c` and heredocs for workers and reviewers; the script goes to a file (#119).
+- `no-inline-scripts`: a shell hook blocks `python -c` and heredocs for workers and reviewers. The script goes to a file (#119).
 - `acceptance-checklist`: a PR body needs one `Done:` or `Skipped:` line per acceptance item of its linked issue. A `Closes` PR fails on any `Skipped:` line.
 - `child-no-execute-code`: subagents get no `execute_code`, so no child sends an approval prompt to the owner.
+- `child-no-owner-prompt`: a subagent command that needs approval gets a deny by default, so no child sends an approval prompt to the owner.

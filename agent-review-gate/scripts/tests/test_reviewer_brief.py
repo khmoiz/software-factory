@@ -26,7 +26,7 @@ class CauseModelLineTest(unittest.TestCase):
         body = "Software dev: CHANGES\nCause: wrong-data\nModel: claude-haiku-5-5\nB: a.rs:1 bad. Fix: fix it."
         cause, models = gate.verdict_facts([comment(1, body)])
         self.assertEqual(cause, "wrong-data")
-        self.assertEqual(models, {"Software dev": "claude-haiku-5-5"})
+        self.assertEqual(models, {"software dev": "claude-haiku-5-5"})
 
 
 class RunProofTest(SandboxTestCase):

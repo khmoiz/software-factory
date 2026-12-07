@@ -21,7 +21,7 @@
 
 | Reviewer | Rounds | Now | Open blocker |
 |:--|:--|:--|:--|
-| [UI/UX](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) | 1&nbsp;·&nbsp;❌ | ❌ changes | src/ui.rs:3 x |
+| [ui/ux](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) | 1&nbsp;·&nbsp;❌ | ❌ changes | src/ui.rs:3 x |
 | software dev | 0 | ⏳ not run | — |
 | alignment | 0 | ⏳ not run | — |
 
