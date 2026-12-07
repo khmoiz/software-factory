@@ -4,6 +4,7 @@
 Usage:
   python3 agent-review-gate/scripts/gate.py <pr> [--repo OWNER/NAME] [--rules PATH]
       [--require-status CTX[,CTX]] [--roles-only] [--json]
+  python3 agent-review-gate/scripts/gate.py --backfill OWNER/NAME
 
 Met when all three hold:
 - every required role's latest verdict is PASS (triage.py decides the roles);
@@ -17,12 +18,17 @@ the statuses, so the reusable workflow can post its verdict as a `review-gate` s
 Otherwise exit 1 and print one line per unmet condition. A role at the round cap
 (ROUND_CAP verdicts, latest CHANGES) prints `round cap: orchestrator decides`.
 Data comes from pr_report.py, so the parsing rules are the same as the sticky report.
+
+Each run appends one verdict record (JSON line) to FACTORY_VERDICTS, else
+~/.local/state/software-factory/verdicts.jsonl. --backfill writes the same records for the
+merged PRs of OWNER/NAME, read once from their comments, and prints the first-pass count.
 """
 
 import argparse
 import json
 import os
 import sys
+from datetime import datetime, timezone
 
 import pr_report
 import triage
@@ -65,6 +71,84 @@ def mark_level_rise(summary, commits, commit_files, rules, base_merges=frozenset
             role["stale"] = True
 
 
+def verdict_path():
+    """FACTORY_VERDICTS, else the user state folder."""
+    default = os.path.join("~", ".local", "state", "software-factory", "verdicts.jsonl")
+    return os.environ.get("FACTORY_VERDICTS") or os.path.expanduser(default)
+
+
+def verdict_of(body):
+    """(role, PASS|CHANGES) from a comment's first non-empty line, else None. Same rule as pr_report.summarise."""
+    first = next((ln for ln in (body or "").splitlines() if ln.strip()), "")
+    m = pr_report.VERDICT_RE.match(first)
+    return (m.group(1).strip(), m.group(2)) if m else None
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def append_record(rec, path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, sort_keys=True) + "\n")
+
+
+def record_verdicts(repo, pr, head, summary):
+    """Append one verdict record. A failed write prints one warning on stderr and never fails the gate."""
+    rec = {
+        "repo": repo,
+        "pr": pr,
+        "head": head,
+        "round": {r["role"]: r.get("round", 0) for r in summary["roles"]},
+        "roles": {row["role"]: row["status"] for row in summary["required"]},
+        "time": utc_now(),
+    }
+    try:
+        append_record(rec, verdict_path())
+    except OSError as exc:
+        print(f"warning: verdict record not written: {exc}", file=sys.stderr)
+
+
+def backfill(repo):
+    """One record per merged PR, from its comments (one read). Prints the first-pass count."""
+    path = verdict_path()
+    done = set()
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            done = {(r["repo"], r["pr"], r["head"]) for r in map(json.loads, fh.read().splitlines())}
+    merged = [p for p in pr_report.gh_list(f"repos/{repo}/pulls?state=closed") if p.get("merged_at")]
+    first = reviewed = 0
+    for p in merged:
+        comments = pr_report.gh_list(f"repos/{repo}/issues/{p['number']}/comments")
+        latest, count, changes = {}, {}, False
+        for c in comments:
+            if pr_report.is_bot(c):
+                continue
+            found = verdict_of(c.get("body"))
+            if found:
+                role, verdict = found
+                latest[role] = verdict
+                count[role] = count.get(role, 0) + 1
+                changes = changes or verdict == "CHANGES"
+        if count:  # a PR with no verdict was never reviewed: not in the denominator
+            reviewed += 1
+            first += not changes
+        head = p["head"]["sha"]
+        if (repo, p["number"], head) not in done:
+            rec = {
+                "repo": repo,
+                "pr": p["number"],
+                "head": head,
+                "round": count,
+                "roles": latest,
+                "time": p["merged_at"],
+            }
+            append_record(rec, path)
+    print(f"first pass: {first} of {reviewed} merged PRs with a verdict ({len(merged)} merged)")
+    return 0
+
+
 def unmet(summary, statuses, require, roles_only=False):
     """Pure: return one line per unmet condition."""
     lines = []
@@ -100,13 +184,24 @@ def unmet(summary, statuses, require, roles_only=False):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
-    ap.add_argument("pr", type=pr_report.validate_pr)
+    ap.add_argument("pr", nargs="?", type=pr_report.validate_pr)
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), help="OWNER/NAME")
     ap.add_argument("--rules", default=None, help="rules file (default: REVIEW_RULES or .github/review-rules.toml)")
     ap.add_argument("--require-status", default="", help="comma list of commit status contexts that must be success")
     ap.add_argument("--roles-only", action="store_true", help="judge reviewer verdicts only (no checks, no statuses)")
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
+    ap.add_argument("--backfill", metavar="OWNER/NAME", help="write verdict records for merged PRs (reads GitHub)")
     args = ap.parse_args(argv)
+    if args.backfill:
+        if not pr_report.REPO_RE.fullmatch(args.backfill):
+            ap.error("--backfill takes OWNER/NAME")
+        try:
+            return backfill(args.backfill)
+        except (pr_report.GhError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    if args.pr is None:
+        ap.error("pass a PR number, or --backfill OWNER/NAME")
     if not pr_report.REPO_RE.fullmatch(args.repo or ""):
         ap.error("pass --repo OWNER/NAME (GITHUB_REPOSITORY is not set)")
     rules_path = args.rules or pr_report.default_rules_path()
@@ -158,6 +253,7 @@ def main(argv=None):
     lines = unmet(summary, statuses, require, args.roles_only)
     override = summary["override"]
     passed = override is not None or not lines
+    record_verdicts(args.repo, args.pr, head, summary)
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
     if args.json:
         print(
