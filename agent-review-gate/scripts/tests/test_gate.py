@@ -2,6 +2,7 @@
 
 import atexit
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -716,6 +717,13 @@ class BaseMergePassTests(SandboxTestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("role Security: PASS before last push", out)
 
+    def test_base_merge_changing_only_indentation_fails(self):
+        commits = self.merge_commits() + [self.commit(self.NEW, "2026-12-03T09:30:00Z", 2)]
+        rc, out = self.run_pass(commits, self.NEW, [check(2, "lint")], self.diffs["indent"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("role Security: PASS before last push", out)
+        self.assertNotIn("kept PASS", out)
+
     def test_one_line_code_change_fails(self):
         commits = self.merge_commits() + [self.commit(self.NEW, "2026-12-03T09:30:00Z", 1)]
         rc, out = self.run_pass(commits, self.NEW, [check(2, "lint")], self.diffs["change"])
@@ -751,15 +759,26 @@ def synthetic_diffs(folder):
     diffs = {"pass": git("diff", "main...pr")}
     git("switch", "-q", "main")
     write("b.txt", "base\n")
+    git("switch", "-q", "-c", "indent", "pr")
+    git("merge", "-q", "--no-commit", "main")
+    write_unstaged = os.path.join(repo, "a.txt")
+    with open(write_unstaged, "w", encoding="utf-8") as fh:
+        fh.write("one\n  TWO\nthree\n")
+    git("add", "a.txt")
+    git("commit", "-q", "-m", "merge main, re-indent a.txt")
+    diffs["indent"] = git("diff", "main...indent")
     git("switch", "-q", "pr")
     git("merge", "-q", "--no-edit", "main")
     diffs["merge"] = git("diff", "main...pr")
     write("a.txt", "one\nTWO\nthree\nfour\n")
     diffs["change"] = git("diff", "main...pr")
-    diffs["pass_id"] = subprocess.run(
-        ["git", "patch-id", "--stable"], input=diffs["pass"], capture_output=True, text=True, check=True
-    ).stdout.split()[0]
+    diffs["pass_id"] = patch_id(diffs["pass"])
     return diffs
+
+
+def patch_id(diff):
+    """Exact-text id of a PR diff: whitespace changes change it."""
+    return hashlib.sha256(diff.encode("utf-8")).hexdigest()
 
 
 if __name__ == "__main__":

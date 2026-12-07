@@ -25,6 +25,7 @@ merged PRs of OWNER/NAME, read once from their comments, and prints the first-pa
 """
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -112,14 +113,12 @@ def pr_diff(repo, base, head):
 
 
 def patch_of(repo, base, head):
-    """git patch-id --stable of the PR's own change. None when the diff or git cannot give it."""
+    """sha256 of the PR's exact diff text (git patch-id ignores whitespace). None when the diff cannot be fetched."""
     try:
         diff = pr_diff(repo, base, head)
     except (pr_report.GhError, OSError):
         return None
-    proc = subprocess.run(["git", "patch-id", "--stable"], input=diff, capture_output=True, text=True)
-    fields = proc.stdout.split()
-    return fields[0] if proc.returncode == 0 and fields else None
+    return hashlib.sha256(diff.encode("utf-8")).hexdigest()
 
 
 def previous_record(repo, pr, head):
