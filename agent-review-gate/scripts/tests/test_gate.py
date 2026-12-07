@@ -998,5 +998,38 @@ class PatchKeyTests(unittest.TestCase):
         self.assertNotEqual(patch_id(binary), patch_id(binary.replace("2222222", "3333333")))
 
 
+class StatusDescTests(unittest.TestCase):
+    MISSING = 'role {}: missing (post a comment line "{}: PASS" or "{}: CHANGES")'
+
+    def line(self, role):
+        return self.MISSING.format(role, role, role)
+
+    def test_one_missing_role_keeps_old_text(self):
+        lines = [self.line("software dev"), self.line("AI dev")]
+        self.assertEqual(gate.status_desc(lines[:1]), lines[0])
+        self.assertEqual(gate.status_desc(lines[:1] + ["role x: CHANGES"]), lines[0] + " (+1 more in the job log)")
+
+    def test_four_missing_roles_name_all(self):
+        roles = ["software dev", "alignment", "AI dev", "security"]
+        desc = gate.status_desc([self.line(r) for r in roles])
+        self.assertEqual(desc, 'missing: software dev, alignment, AI dev, security (post "<role>: PASS")')
+        self.assertLessEqual(len(desc), 140)
+
+    def test_long_list_cut_ends_with_plus_n(self):
+        roles = [f"reviewer role number {i}" for i in range(8)]
+        desc = gate.status_desc([self.line(r) for r in roles])
+        self.assertLessEqual(len(desc), 140)
+        self.assertRegex(desc, r" \+\d+ \(post ")
+        self.assertIn("reviewer role number 0", desc)
+        self.assertNotIn("reviewer role number 7", desc)
+
+    def test_other_unmet_lines_counted(self):
+        lines = [self.line("alignment"), self.line("AI dev"), "role security: CHANGES"]
+        self.assertEqual(
+            gate.status_desc(lines),
+            'missing: alignment, AI dev (post "<role>: PASS") +1 more in the job log',
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

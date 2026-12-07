@@ -339,8 +339,30 @@ def unmet(summary, statuses, require, roles_only=False):
     return lines
 
 
+MISSING_RE = re.compile(r"role (.+): missing \(")
+
+
+def status_desc(lines):
+    """Pure: the review-gate status text (at most 140 chars). Names every missing role when two or more are missing."""
+    missing = [m.group(1) for m in map(MISSING_RE.match, lines) if m]
+    if len(missing) < 2:
+        desc = lines[0] if lines else "review gate failed"
+        return desc if len(lines) < 2 else f"{desc} (+{len(lines) - 1} more in the job log)"
+    extra = len(lines) - len(missing)
+    desc = ""
+    for k in range(len(missing), 0, -1):
+        names = ", ".join(missing[:k])
+        more = f" +{len(missing) - k}" if k < len(missing) else ""
+        tail = f" +{extra} more in the job log" if extra else ""
+        desc = f'missing: {names}{more} (post "<role>: PASS"){tail}'
+        if len(desc) <= 140:
+            break
+    return desc
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    ap.add_argument("--status-desc", metavar="JSON", help="print the review-gate status text for a --json result file")
     ap.add_argument("pr", nargs="?", type=pr_report.validate_pr)
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), help="OWNER/NAME")
     ap.add_argument("--rules", default=None, help="rules file (default: REVIEW_RULES or .github/review-rules.toml)")
@@ -350,6 +372,10 @@ def main(argv=None):
     ap.add_argument("--backfill", metavar="OWNER/NAME", help="write verdict records for merged PRs (reads GitHub)")
     ap.add_argument("--limit", type=int, metavar="N", help="with --backfill: only the newest N merged PRs")
     args = ap.parse_args(argv)
+    if args.status_desc:
+        with open(args.status_desc, encoding="utf-8") as fh:
+            print(status_desc(json.load(fh)["unmet"]))
+        return 0
     if args.backfill:
         if not pr_report.REPO_RE.fullmatch(args.backfill):
             ap.error("--backfill takes OWNER/NAME")
