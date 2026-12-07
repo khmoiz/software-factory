@@ -523,6 +523,41 @@ class VerdictRecordTests(SandboxTestCase):
         self.assertNotIn("fixes_pr", by_pr[1])  # merged before #125: unknown, so the field is absent
         self.assertIsNone(by_pr[2]["fixes_pr"])  # merged after #125 with no line: null means no escape
 
+    def _backfill_pre_cutoff_pr(self, cutoff_fn):
+        prs = [{"number": 1, "merged_at": "2026-12-07T13:00:00Z", "head": {"sha": "a" * 40}, "body": "Fixes-PR: #113"}]
+
+        def fake_api(path, method=None, body=None):
+            if path == "repos/khmoiz/software-factory/pulls/125":
+                return cutoff_fn()
+            return json.dumps({"merged_at": "2026-01-01T00:00:00Z"})  # loopview's own #125 is older
+
+        def fake_list(path, key=None):
+            return prs if path.startswith("repos/khmoiz/loopview/pulls?") else [comment(1, "Security: PASS")]
+
+        with (
+            mock.patch.dict(os.environ, {"FACTORY_VERDICTS": self.path}),
+            mock.patch.object(gate.pr_report, "gh_api", side_effect=fake_api),
+            mock.patch.object(gate.pr_report, "gh_list", side_effect=fake_list),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            rc = gate.main(["--backfill", "khmoiz/loopview"])
+        with open(self.path, encoding="utf-8") as fh:
+            return rc, json.loads(fh.read().splitlines()[0])
+
+    def test_backfill_cutoff_is_software_factory_125_not_own_125(self):
+        rc, rec = self._backfill_pre_cutoff_pr(lambda: json.dumps({"merged_at": "2026-12-07T13:58:14Z"}))
+        self.assertEqual(rc, 0)
+        self.assertNotIn("fixes_pr", rec)  # merged before software-factory #125: unknown
+
+    def test_backfill_failed_cutoff_lookup_writes_no_field_and_finishes(self):
+        def boom():
+            raise gate.pr_report.GhError("gh api failed: 404")
+
+        rc, rec = self._backfill_pre_cutoff_pr(boom)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("fixes_pr", rec)
+
     def test_backfill_replaces_old_record_without_first_pass(self):
         prs = [
             {"number": 1, "merged_at": "2026-01-01T00:00:00Z", "head": {"sha": "a" * 40}},
