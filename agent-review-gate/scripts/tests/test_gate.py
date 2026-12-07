@@ -792,6 +792,18 @@ class PatchKeyTests(unittest.TestCase):
         indent = self.BASE.replace("+TWO", "+  TWO")
         self.assertNotEqual(patch_id(self.BASE), patch_id(indent))
 
+    def test_mode_change_changes_key(self):
+        head = "diff --git a/x.sh b/x.sh\nold mode 100644\nnew mode 100755\n"
+        self.assertNotEqual(patch_id(head), patch_id(head.replace("100755", "100600")))
+
+    def test_rename_changes_key(self):
+        rename = "diff --git a/a.txt b/b.txt\nsimilarity index 90%\nrename from a.txt\nrename to b.txt\n"
+        self.assertNotEqual(patch_id(rename), patch_id(rename.replace("90%", "60%")))
+
+    def test_binary_edit_changes_key(self):
+        binary = "diff --git a/i.png b/i.png\nindex 1111111..2222222 100644\nBinary files a/i.png and b/i.png differ\n"
+        self.assertNotEqual(patch_id(binary), patch_id(binary.replace("2222222", "3333333")))
+
 
 if __name__ == "__main__":
     unittest.main()

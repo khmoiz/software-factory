@@ -143,8 +143,15 @@ def pr_diff(repo, base, head):
 
 
 def patch_key(diff):
-    """sha256 of the diff's file headers and +/- lines (exact bytes). Drops index, hunk and context lines, which a base merge moves."""
-    kept = [ln for ln in diff.split("\n") if ln.startswith(("diff --git", "---", "+++", "+", "-"))]
+    """sha256 of the PR diff's content, minus the index, hunk and context lines that a base merge moves.
+    A binary file keeps its index line: that line is the only name of the new content."""
+    kept = []
+    for section in re.split(r"(?m)^(?=diff --git )", diff):
+        binary = "GIT binary patch" in section or "Binary files " in section
+        for ln in section.split("\n"):
+            if ln.startswith("index ") and not binary or ln.startswith(("@@ ", " ")):
+                continue
+            kept.append(ln)
     return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()
 
 
