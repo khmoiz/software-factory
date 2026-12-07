@@ -27,6 +27,7 @@ merged PRs of OWNER/NAME, read once from their comments, and prints the first-pa
 import argparse
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -99,7 +100,62 @@ def first_pass_of(comments):
     return not any(v == "CHANGES" for _, v in verdicts)
 
 
-def record_verdicts(repo, pr, head, summary, comments):
+def pr_diff(repo, base, head):
+    """The PR's own change: diff from the merge base to head, as text."""
+    accept = "Accept: application/vnd.github.diff"
+    proc = subprocess.run(
+        ["gh", "api", "-H", accept, f"repos/{repo}/compare/{base}...{head}"], capture_output=True, text=True
+    )
+    if proc.returncode:
+        raise pr_report.GhError(f"gh api compare failed: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def patch_of(repo, base, head):
+    """git patch-id --stable of the PR's own change. None when the diff or git cannot give it."""
+    try:
+        diff = pr_diff(repo, base, head)
+    except (pr_report.GhError, OSError):
+        return None
+    proc = subprocess.run(["git", "patch-id", "--stable"], input=diff, capture_output=True, text=True)
+    fields = proc.stdout.split()
+    return fields[0] if proc.returncode == 0 and fields else None
+
+
+def previous_record(repo, pr, head):
+    """Newest verdict record for this PR at another head, else None."""
+    path = verdict_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            recs = [json.loads(ln) for ln in fh.read().splitlines() if ln.strip()]
+    except OSError:  # no file yet, or an unusable path: no previous record
+        return None
+    mine = [r for r in recs if r.get("repo") == repo and r.get("pr") == pr and r.get("head") != head]
+    return mine[-1] if mine else None
+
+
+def base_merge_keep(summary, commits, prev, patch):
+    """Clear the stale flag of PASS roles when every commit after the PASS head is a merge, the PR diff patch-id is
+    the same as at the PASS, and every check is green. Returns the kept role names, else []."""
+    if not prev or not patch or prev.get("patch_id") != patch:
+        return []
+    shas = [c.get("sha") for c in commits or []]
+    if prev["head"] not in shas:
+        return []
+    later = (commits or [])[shas.index(prev["head"]) + 1 :]
+    if not later or any(len(c.get("parents") or []) != 2 for c in later):
+        return []
+    if not summary["checks"] or any(c["state"] not in PASSING for c in summary["checks"]):
+        return []
+    kept = []
+    for role in summary["roles"]:
+        if role["stale"] and role["verdict"] == "PASS" and prev["roles"].get(role["role"]) == "PASS":
+            role["stale"] = False
+            kept.append(role["role"])
+    return kept
+
+
+def record_verdicts(repo, pr, head, summary, comments, patch=None):
     """Append one verdict record. A failed write prints one warning on stderr and never fails the gate."""
     rec = {
         "repo": repo,
@@ -108,6 +164,7 @@ def record_verdicts(repo, pr, head, summary, comments):
         "round": {r["role"]: r.get("round", 0) for r in summary["roles"]},
         "roles": {row["role"]: row["status"] for row in summary["required"]},
         "first_pass": first_pass_of(comments),
+        "patch_id": patch,
         "time": utc_now(),
     }
     try:
@@ -285,6 +342,9 @@ def main(argv=None):
         statuses = (
             {} if args.roles_only else latest_states(pr_report.gh_list(f"repos/{args.repo}/commits/{head}/statuses"))
         )
+        patch = patch_of(args.repo, data["meta"]["base"]["ref"], head)
+        prev = previous_record(args.repo, args.pr, head)
+        kept = base_merge_keep(summary, data["commits"], prev, patch)
     except (pr_report.GhError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -292,8 +352,9 @@ def main(argv=None):
     lines = unmet(summary, statuses, require, args.roles_only)
     override = summary["override"]
     passed = override is not None or not lines
-    record_verdicts(args.repo, args.pr, head, summary, data["comments"])
+    record_verdicts(args.repo, args.pr, head, summary, data["comments"], patch)
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
+    notes += [f"kept PASS {role}: PR #{args.pr} {(prev or {}).get('head')} -> {head} patch-id {patch}" for role in kept]
     if args.json:
         print(
             json.dumps(

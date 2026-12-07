@@ -12,6 +12,10 @@
       "type": ["boolean", "null"]
     },
     "repo": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
+    "patch_id": {
+      "description": "git patch-id --stable of the PR diff against the base. null when not known (old records, backfill).",
+      "type": ["string", "null"]
+    },
     "pr": {"type": "integer", "minimum": 1},
     "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "round": {

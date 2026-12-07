@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -106,6 +107,7 @@ def gate_run(
     statuses,
     argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks"),
     verdicts=None,
+    diff="",
 ):
     out = io.StringIO()
     with (
@@ -113,6 +115,7 @@ def gate_run(
         mock.patch.object(gate.pr_report, "fetch", return_value=data),
         mock.patch.object(gate.pr_report, "gh_list", return_value=statuses),
         mock.patch.object(gate.pr_report, "gh_api", return_value='{"files": []}'),
+        mock.patch.object(gate, "pr_diff", return_value=diff, create=True),
         mock.patch.object(gate.triage, "build_result", return_value=PLAN),
         mock.patch.object(gate.triage, "load_rules", return_value={}),
         mock.patch.object(gate.triage, "changed_paths", return_value=[]),
@@ -651,6 +654,112 @@ class SmallDiffGateTests(SandboxTestCase):
         self.assertEqual(rc, 1)
         self.assertIn("role software dev: missing", out)
         self.assertIn("role AI dev: missing", out)
+
+
+class BaseMergePassTests(SandboxTestCase):
+    """A base-branch merge after a PASS keeps it only when the PR diff patch-id and CI are unchanged."""
+
+    OLD, MERGE, NEW = "1" * 40, "2" * 40, "3" * 40
+
+    def setUp(self):
+        super().setUp()
+        self.path = os.path.join(self.sandbox, "verdicts.jsonl")
+        self.diffs = synthetic_diffs(self.sandbox)
+
+    def data(self, commits, head, checks):
+        data = pr41()
+        data["comments"] = [timed(900, "Security: CHANGES\nB: a.rs:1 bad", "2026-12-03T07:00:00Z")]
+        data["comments"] += [timed(901, "Security: PASS", "2026-12-03T08:00:00Z")]
+        data["comments"] += [
+            timed(910 + i, f"{r}: PASS", "2026-12-03T08:00:00Z") for i, r in enumerate(ROLES) if r != "Security"
+        ]
+        data["commits"], data["base_merges"], data["checks"] = commits, set(), checks
+        data["meta"]["head"]["sha"] = head
+        return data
+
+    def commit(self, sha, when, parents):
+        return {
+            "sha": sha,
+            "parents": [{"sha": "p"}] * parents,
+            "commit": {"message": "fix(gate): push", "committer": {"date": when}},
+        }
+
+    def run_pass(self, commits, head, checks, diff):
+        """Gate run at the PASS head, then at `head`. Returns the second run."""
+        at_pass = self.data([self.commit(self.OLD, "2026-12-03T07:30:00Z", 1)], self.OLD, [check(1, "lint")])
+        gate_run(at_pass, OK_STATUS, verdicts=self.path, diff=self.diffs["pass"])
+        return gate_run(self.data(commits, head, checks), OK_STATUS, verdicts=self.path, diff=diff)
+
+    def merge_commits(self):
+        return [
+            self.commit(self.OLD, "2026-12-03T07:30:00Z", 1),
+            self.commit(self.MERGE, "2026-12-03T09:00:00Z", 2),
+        ]
+
+    def test_base_merge_same_patch_and_green_ci_passes_and_logs(self):
+        rc, out = self.run_pass(self.merge_commits(), self.MERGE, [check(2, "lint")], self.diffs["merge"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"kept PASS Security: PR #41 {self.OLD} -> {self.MERGE} patch-id {self.diffs['pass_id']}", out)
+        with open(self.path, encoding="utf-8") as fh:
+            self.assertEqual(json.loads(fh.read().splitlines()[-1])["patch_id"], self.diffs["pass_id"])
+
+    def test_base_merge_red_ci_fails(self):
+        rc, out = self.run_pass(
+            self.merge_commits(), self.MERGE, [check(2, "lint", conclusion="failure")], self.diffs["merge"]
+        )
+        self.assertEqual(rc, 1, out)
+        self.assertIn("check lint: failure", out)
+        self.assertIn("role Security: PASS before last push", out)
+
+    def test_base_merge_missing_ci_fails(self):
+        rc, out = self.run_pass(self.merge_commits(), self.MERGE, [], self.diffs["merge"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("role Security: PASS before last push", out)
+
+    def test_one_line_code_change_fails(self):
+        commits = self.merge_commits() + [self.commit(self.NEW, "2026-12-03T09:30:00Z", 1)]
+        rc, out = self.run_pass(commits, self.NEW, [check(2, "lint")], self.diffs["change"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("role Security: PASS before last push", out)
+        self.assertNotIn("kept PASS", out)
+
+
+def synthetic_diffs(folder):
+    """Real git diffs (base...head) of a tiny repo: the PASS state, the same PR after a base merge, and one more line."""
+    repo = os.path.join(folder, "repo")
+    os.makedirs(repo)
+
+    def git(*args, text=True):
+        proc = subprocess.run(
+            ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.test", *args],
+            capture_output=True,
+            text=text,
+            check=True,
+        )
+        return proc.stdout
+
+    def write(name, body):
+        with open(os.path.join(repo, name), "w", encoding="utf-8") as fh:
+            fh.write(body)
+        git("add", name)
+        git("commit", "-q", "-m", name)
+
+    git("init", "-q", "-b", "main")
+    write("a.txt", "one\ntwo\nthree\n")
+    git("switch", "-q", "-c", "pr")
+    write("a.txt", "one\nTWO\nthree\n")
+    diffs = {"pass": git("diff", "main...pr")}
+    git("switch", "-q", "main")
+    write("b.txt", "base\n")
+    git("switch", "-q", "pr")
+    git("merge", "-q", "--no-edit", "main")
+    diffs["merge"] = git("diff", "main...pr")
+    write("a.txt", "one\nTWO\nthree\nfour\n")
+    diffs["change"] = git("diff", "main...pr")
+    diffs["pass_id"] = subprocess.run(
+        ["git", "patch-id", "--stable"], input=diffs["pass"], capture_output=True, text=True, check=True
+    ).stdout.split()[0]
+    return diffs
 
 
 if __name__ == "__main__":
