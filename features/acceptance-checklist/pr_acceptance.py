@@ -104,7 +104,9 @@ def fixes_problems(pr_body, repo, state_of, title=""):
             continue
         match = FIXES.fullmatch(line)
         if match is None:
-            problems.append(f"Fixes-PR line must read `Fixes-PR: #<number>`; found `{line}`.")
+            problems.append(
+                f"Fixes-PR line must read `Fixes-PR: #<number>` or `Fixes-PR: none` (alone on the line; put any reason on the next line); found `{line}`."
+            )
             continue
         state = state_of(match.group(1), repo)
         if state != "MERGED":
