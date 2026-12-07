@@ -26,6 +26,7 @@ import triage  # noqa: E402
 
 TEMPLATE = os.path.join(HERE, "..", "templates", "reviewer-brief.md")
 PAIR_RE = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
+ISSUE_RE = re.compile(r"\d+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+")
 
 
 def out_dir():
@@ -66,7 +67,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--repo", required=True)
     p.add_argument("--pr", required=True)
-    p.add_argument("--issue", required=True)
+    p.add_argument("--issue", required=True, help="N (same repo) or OWNER/NAME#N")
     p.add_argument("--round", required=True, help="round line: head sha, rulings, posting rule")
     p.add_argument("--role", action="append", required=True, help="key=Display name=focus")
     p.add_argument("--suffix", default="", help="per-round name part, e.g. r2")
@@ -75,6 +76,9 @@ def main() -> None:
     p.add_argument("--no-map", help="reason this brief needs no code map (docs/pin-only PR)")
     p.add_argument("--pair", help="owner/repo#N: the other PR that meets the same ticket")
     a = p.parse_args()
+    # Only these two forms reach the gh command text in the brief.
+    if not ISSUE_RE.fullmatch(a.issue):
+        p.error(f"--issue must be N or OWNER/NAME#N, got {a.issue!r}")
     # The owner rule is to READ graphify and base, not only keep them fresh: no map, no brief.
     if not a.map_file and not a.no_map:
         p.error("run brief_map.py first and pass --map-file, or pass --no-map '<reason>'")
@@ -111,6 +115,14 @@ def main() -> None:
             )
             sys.exit(1)
     body = open(TEMPLATE).read().split("<!--")[0]
+    # --issue N names a ticket in --repo. --issue OWNER/NAME#N names a ticket in that repo.
+    m = PAIR_RE.fullmatch(a.issue)
+    if m:
+        issue_repo, issue_num = m.group(1), m.group(2)
+        ticket, issue_cmd = f"{issue_repo}#{issue_num}", f"gh issue view {issue_num} --repo {issue_repo}"
+    else:
+        issue_num = a.issue
+        ticket, issue_cmd = f"issue #{a.issue}", f"gh issue view {a.issue} -R {a.repo}"
     extra = open(a.append_file).read() if a.append_file else ""
     cmap = open(a.map_file).read() if a.map_file else f"No code map: {a.no_map}\n"
     pair_text = ""
@@ -121,7 +133,7 @@ def main() -> None:
         clone = f"pr-{m.group(1).replace('/', '-')}-{m.group(2)}"
         pair_text = (
             "## Paired PR\n\n"
-            f"Ticket #{a.issue} is met by two PRs. Treat them as one contract: {a.repo}#{a.pr} and {a.pair}.\n"
+            f"Ticket {ticket} is met by two PRs. Treat them as one contract: {a.repo}#{a.pr} and {a.pair}.\n"
             f"Clones: ~/.hermes/cache/scratch/pr-{a.pr} ({a.repo}#{a.pr}) and "
             f"~/.hermes/cache/scratch/{clone} ({a.pair}).\n"
             "Post one verdict on each PR.\n"
@@ -129,7 +141,14 @@ def main() -> None:
     for spec in a.role:
         key, name, focus = spec.split("=", 2)
         s = body.format(
-            repo=a.repo, pr=a.pr, issue=a.issue, role=key, role_name=name, role_focus=focus, round_line=a.round
+            repo=a.repo,
+            pr=a.pr,
+            ticket=ticket,
+            issue_cmd=issue_cmd,
+            role=key,
+            role_name=name,
+            role_focus=focus,
+            round_line=a.round,
         )
         s = re.sub(r"Built clone: .*?Do not edit it\. ", "", s)
         if pair_text:

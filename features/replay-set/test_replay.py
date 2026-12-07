@@ -44,6 +44,14 @@ class BriefTest(SandboxTestCase):
         self.assertNotIn("6b43701", text)
         self.assertNotIn("{pr}", text)
 
+    def test_replay_brief_has_ticket_line_and_issue_command(self):
+        template, _ = replay.brief_template("HEAD")
+        case = dict(by_id("loopview-405"), issue=174)
+        text = replay.fill(template, case, "/c", "/d.diff", "ticket body")
+        self.assertIn("(ticket: issue #174)", text)
+        self.assertIn("gh issue view 174 -R " + case["repo"], text)
+        self.assertNotIn("{ticket}", text)
+
 
 class ScoreTest(SandboxTestCase):
     def test_catch_needs_changes_and_a_matching_blocker(self):
