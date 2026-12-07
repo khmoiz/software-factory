@@ -3,6 +3,7 @@
 
   python3 preflight.py <repo-dir> [--new-worktree DIR --branch NAME --base origin/main]
       [--sym FILE::SYM ...] [--topic WORD ...] [--map-out PATH] [--min-gb N]
+  python3 preflight.py <repo-dir> --review-clone DIR --head SHA [--topic WORD ...] [--map-out PATH]
 
 Steps run in order. Each step fixes what it can, then checks:
   disk       disk_guard.sh. A FAIL stops the run.
@@ -434,6 +435,37 @@ def step_map(b, target, syms, topics, out):
     b.add("OK", "map", f"written to {os.path.basename(out)}")
 
 
+def step_review_clone(b, repo, dest, head, syms, topics, out):
+    """Clone the repo at the PR head into dest and build it. Python repos need no build."""
+    path = os.path.abspath(os.path.expanduser(dest))
+    if os.path.isdir(path) and os.listdir(path):
+        b.add("FAIL", "clone", f"{os.path.basename(path)} is not empty: refusing to use it", blocking=True)
+        return
+    # shortcut: the clone comes from the local repo, so the head must already be fetched there, upgrade: fetch from origin.
+    rc, _, _ = run_out(["git", "clone", "-q", "--no-checkout", repo, path], HERE)
+    if rc != 0:
+        b.add("FAIL", "clone", "git clone failed", blocking=True)
+        return
+    rc, _, _ = run_out(["git", "-C", path, "checkout", "-q", "--detach", head], HERE)
+    if rc != 0:
+        b.add("FAIL", "clone", f"head {head[:12]} is not in the repo: fetch the PR first", blocking=True)
+        return
+    b.add("FIXED", "clone", f"made {os.path.basename(path)} at {head[:7]}")
+    if os.path.isfile(os.path.join(path, "Cargo.toml")):
+        rc, _, _ = run_out(["cargo", "build", "--release"], path)
+        if rc != 0:
+            b.add("FAIL", "build", "cargo build --release failed", blocking=True)
+            return
+        b.add("OK", "build", "cargo build --release done")
+    else:
+        b.add("OK", "build", "no build for this repo (not Rust)")
+    if syms or topics:
+        # A clone has no AST index yet: scaffold and sync it, as step_graph does for a fresh clone.
+        run_out(["base", "scaffold"], path)
+        run_out(["base", "sync", "--ast", "--yes"], path)
+    step_map(b, path, syms, topics, out)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Ready a worktree and print an OK/FIXED/FAIL block.")
     p.add_argument("repo_dir")
@@ -444,11 +476,26 @@ def main(argv=None):
     p.add_argument("--topic", action="append", default=[])
     p.add_argument("--map-out")
     p.add_argument("--min-gb", type=int, default=20)
+    p.add_argument("--review-clone", metavar="DIR", help="clone the repo at --head into DIR and build it, then stop")
+    p.add_argument("--head", help="PR head sha for --review-clone")
     a = p.parse_args(argv)
     # Resolve now, against the caller's folder: map.py runs with cwd at the script folder.
     if a.map_out:
         a.map_out = os.path.abspath(a.map_out)
     repo = os.path.abspath(os.path.expanduser(a.repo_dir))
+    if a.review_clone:
+        if not a.head:
+            p.error("--review-clone needs --head")
+        b = Block(repo)
+        if not step_disk(b, a.min_gb):
+            b.emit()
+            return 1
+        out = a.map_out or os.path.join(
+            os.path.expanduser("~/.hermes/cache/scratch"), f"map-{os.path.basename(os.path.abspath(a.review_clone))}.md"
+        )
+        step_review_clone(b, repo, a.review_clone, a.head, a.sym, a.topic, out)
+        b.emit()
+        return 1 if b.blocking else 0
     b = Block(repo)
     if not step_disk(b, a.min_gb):
         b.emit()

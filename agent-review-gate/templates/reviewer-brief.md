@@ -2,7 +2,7 @@ Review PR #{pr} of {repo} (ticket: issue #{issue}). Role: {role_name}. Base: the
 
 First: load skill `ponytail` with skill_view (level full). It is about 1k tokens. Do not load other skills unless this brief names them.
 
-Worker start: run `python3 agent-review-gate/scripts/preflight.py <worktree>` once and read its block (OK, FIXED or FAIL per line). Do not repeat its checks.
+Worker start: the clone is ready. `preflight.py <repo> --review-clone ~/.hermes/cache/scratch/pr-{pr} --head <PR head sha>` built it before you started, and its block shows OK or FAIL per line. Your first command is the proof run. Do not repeat its checks. Shell: set HOME in scratch only on the command under test, never for the shell or gh.
 
 Read: `gh issue view {issue} -R {repo}` (body AND latest comments: the orchestrator amends scope there), `gh pr diff {pr} -R {repo}`, `gh pr checks {pr} -R {repo}`.
 Built clone: ~/.hermes/cache/scratch/pr-{pr} (read HEATMAP.md first; TESTS.txt; the release binary under target/release/). Do not edit it. For an experiment: `cp -R` it to pr-{pr}-{role}, then `trash` the copy. Never use recursive `rm`. Never push, commit, approve or merge. Delete your comment body file after a successful post. Stop every process and tmux session you start (a TUI, `--watch`, `--demo`) before you answer: a left-open one keeps running for days.
