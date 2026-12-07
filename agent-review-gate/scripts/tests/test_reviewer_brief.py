@@ -17,6 +17,7 @@ class RunProofTest(unittest.TestCase):
             "Reading the code is not a check.",
             "oldest or smallest shape",
             "at most 2 times",
+            "A run that fails on setup",
             "Round 2+: run again only the commands for your earlier blockers.",
         ):
             self.assertIn(rule, text)
