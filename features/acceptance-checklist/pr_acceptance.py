@@ -8,6 +8,7 @@ The linked issue is the first `Closes #N` or `Refs #N` (or `Refs owner/repo#N`) 
 comments are ignored. Without --issue-body the issue body comes from `gh issue view`. Fails (exit 1)
 when an item has no valid line, and when the body says `Closes` and has a `Skipped:` line.
 No linked issue: the check passes and says so.
+A `Fixes-PR: #N` line must name a merged PR in --repo (checked with `gh pr view`).
 """
 
 import argparse
@@ -19,6 +20,7 @@ import sys
 LINK = re.compile(r"\b(Closes|Refs)\s+(?:([\w.-]+/[\w.-]+))?#(\d+)", re.I)
 ITEM = re.compile(r"^\s*-\s*\[([ xX])\]\s+(.*\S)\s*$")
 LINE = re.compile(r"^\s*(?:[-*]\s+)?(Done|Skipped):\s*(.*)$")
+FIXES = re.compile(r"^\s*Fixes-PR:\s*#(\d+)\s*$", re.M)
 
 
 def norm(text):
@@ -74,6 +76,25 @@ def check(pr_body, issue_body, issue_closed=False):
     return problems
 
 
+def pr_state(number, repo):
+    res = subprocess.run(
+        ["gh", "pr", "view", number, "--repo", repo, "--json", "state", "-q", ".state"],
+        capture_output=True,
+        text=True,
+    )
+    return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else "UNKNOWN"
+
+
+def fixes_problems(pr_body, repo, state_of):
+    """Problem messages for `Fixes-PR: #N` lines: N must be a merged PR in the same repo."""
+    problems = []
+    for number in FIXES.findall(strip_comments(pr_body)):
+        state = state_of(number, repo)
+        if state != "MERGED":
+            problems.append(f"Fixes-PR: #{number} must name a merged PR in {repo}; found {state}.")
+    return problems
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("pr_body")
@@ -83,11 +104,14 @@ def main(argv=None):
     args = ap.parse_args(argv)
     with open(args.pr_body, encoding="utf-8") as fh:
         pr_body = fh.read()
+    fix_problems = fixes_problems(pr_body, args.repo, pr_state)
+    for problem in fix_problems:
+        print(f"FAIL {problem}")
     links = list(LINK.finditer(strip_comments(pr_body)))
     link = next((m for m in links if m.group(1).lower() == "closes"), links[0] if links else None)
     if link is None:
         print("no linked issue (Closes #N or Refs #N): acceptance check skipped")
-        return 0
+        return 1 if fix_problems else 0
     repo = link.group(2) or args.repo
     closed = args.issue_closed
     if args.issue_body:
@@ -107,9 +131,9 @@ def main(argv=None):
     problems = check(pr_body, issue_body, issue_closed=closed)
     for problem in problems:
         print(f"FAIL {problem}")
-    if not problems:
+    if not problems and not fix_problems:
         print(f"ok: acceptance items of {repo}#{link.group(3)} all have a line")
-    return 1 if problems else 0
+    return 1 if problems or fix_problems else 0
 
 
 if __name__ == "__main__":

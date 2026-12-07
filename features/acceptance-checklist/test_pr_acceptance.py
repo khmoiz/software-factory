@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE / "pr_acceptance.py"
@@ -119,6 +120,34 @@ class PrAcceptanceTests(SandboxTestCase):
         )
         self.assertEqual(r.returncode, 1)
         self.assertIn("Third item covers the docs page", r.stdout)
+
+    def test_fixes_pr_merged_passes(self):
+        body = FULL + "\nFixes-PR: #120\n"
+        self.assertEqual(pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "MERGED"), [])
+
+    def test_fixes_pr_open_or_unknown_fails_with_message(self):
+        body = FULL + "\nFixes-PR: #121\n"
+        for state in ("OPEN", "UNKNOWN"):
+            problems = pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r, s=state: s)
+            self.assertEqual(
+                problems, [f"Fixes-PR: #121 must name a merged PR in khmoiz/software-factory; found {state}."]
+            )
+
+    def test_no_fixes_line_passes(self):
+        self.assertEqual(pa.fixes_problems(FULL, "khmoiz/software-factory", lambda n, r: "OPEN"), [])
+
+    def test_fixes_pr_template_placeholder_and_comment_ignored(self):
+        body = FULL + "\nFixes-PR: #N\n<!-- Fixes-PR: #99 -->\n"
+        self.assertEqual(pa.fixes_problems(body, "khmoiz/software-factory", lambda n, r: "OPEN"), [])
+
+    def test_cli_fixes_pr_open_fails_without_link(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        body = pathlib.Path(d.name, "body.md")
+        body.write_text("## What\n\nNo ticket.\n\nFixes-PR: #1\n", encoding="utf-8")
+        with mock.patch.object(pa, "pr_state", lambda n, r: "OPEN"):
+            rc = pa.main([str(body), "--repo", "khmoiz/software-factory"])
+        self.assertEqual(rc, 1)
 
     def test_no_link_skips(self):
         d = tempfile.TemporaryDirectory()
