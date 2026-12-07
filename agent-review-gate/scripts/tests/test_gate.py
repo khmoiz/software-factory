@@ -341,6 +341,12 @@ class VerdictRecordTests(SandboxTestCase):
         super().setUp()
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "state", "verdicts.jsonl")
+        # the backfill reads PR #125's merge time; PRs in these tests merge before or after it
+        cutoff = mock.patch.object(
+            gate.pr_report, "gh_api", return_value=json.dumps({"merged_at": "2026-12-07T13:58:14Z"})
+        )
+        cutoff.start()
+        self.addCleanup(cutoff.stop)
 
     def tearDown(self):
         for root, dirs, files in os.walk(self.dir, topdown=False):
@@ -459,7 +465,7 @@ class VerdictRecordTests(SandboxTestCase):
 
     def test_backfill_fills_fixes_pr_from_body(self):
         prs = [
-            {"number": 132, "merged_at": "2026-01-01T00:00:00Z", "head": {"sha": "a" * 40}, "body": "Fixes-PR: #113"}
+            {"number": 132, "merged_at": "2026-12-08T00:00:00Z", "head": {"sha": "a" * 40}, "body": "Fixes-PR: #113"}
         ]
         old = {
             "repo": "khmoiz/loopview",
@@ -490,6 +496,32 @@ class VerdictRecordTests(SandboxTestCase):
         with open(self.path, encoding="utf-8") as fh:
             recs = [json.loads(ln) for ln in fh.read().splitlines()]
         self.assertEqual(recs[0]["fixes_pr"], 113)
+
+    def test_backfill_leaves_fixes_pr_absent_before_125(self):
+        prs = [
+            {"number": 1, "merged_at": "2026-12-07T13:00:00Z", "head": {"sha": "a" * 40}, "body": "Fixes-PR: #113"},
+            {"number": 2, "merged_at": "2026-12-07T14:00:00Z", "head": {"sha": "b" * 40}},
+        ]
+        old = {"repo": "khmoiz/loopview", "pr": 1, "head": "a" * 40, "roles": {}, "fixes_pr": None, "time": "x"}
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(old, sort_keys=True) + "\n")
+
+        def fake_list(path, key=None):
+            if path.startswith("repos/khmoiz/loopview/pulls?"):
+                return prs
+            return [comment(1, "Security: PASS")]
+
+        with (
+            mock.patch.dict(os.environ, {"FACTORY_VERDICTS": self.path}),
+            mock.patch.object(gate.pr_report, "gh_list", side_effect=fake_list),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(gate.main(["--backfill", "khmoiz/loopview"]), 0)
+        with open(self.path, encoding="utf-8") as fh:
+            by_pr = {r["pr"]: r for r in (json.loads(ln) for ln in fh.read().splitlines())}
+        self.assertNotIn("fixes_pr", by_pr[1])  # merged before #125: unknown, so the field is absent
+        self.assertIsNone(by_pr[2]["fixes_pr"])  # merged after #125 with no line: null means no escape
 
     def test_backfill_replaces_old_record_without_first_pass(self):
         prs = [
@@ -537,6 +569,11 @@ class ConfigAndSchemaTests(SandboxTestCase):
         super().setUp()
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "verdicts.jsonl")
+        cutoff = mock.patch.object(
+            gate.pr_report, "gh_api", return_value=json.dumps({"merged_at": "2026-12-07T13:58:14Z"})
+        )
+        cutoff.start()
+        self.addCleanup(cutoff.stop)
 
     def tearDown(self):
         for root, dirs, files in os.walk(self.dir, topdown=False):

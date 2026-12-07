@@ -117,6 +117,7 @@ def first_pass_of(comments):
     return not any(v == "CHANGES" for _, v in verdicts)
 
 
+FIXES_PR_SINCE = 125  # PR whose merge added the Fixes-PR line; PRs merged before it have no fix line
 CAUSES = ("missed-item", "failed-run", "wrong-data", "process", "ui", "security", "other")
 CAUSE_RE = re.compile(r"^\s*Cause:\s*(\S+?)[.,;:!]*\s*$", re.MULTILINE)
 MODEL_RE = re.compile(r"^\s*Model:\s*(\S.*?)[.,;:!]*\s*$", re.MULTILINE)
@@ -260,6 +261,8 @@ def backfill(repo, limit=None):
     merged = [p for p in pr_report.gh_list(f"repos/{repo}/pulls?state=closed") if p.get("merged_at")]
     merged.sort(key=lambda p: p["merged_at"], reverse=True)
     merged = merged[:limit] if limit else merged
+    # shortcut: the cutoff is PR #125's merge time, fixed; a PR merged before it cannot name a fix, so its escape is unknown
+    since = json.loads(pr_report.gh_api(f"repos/{repo}/pulls/{FIXES_PR_SINCE}"))["merged_at"]
     first_v = reviewed = 0
     for p in merged:
         comments = pr_report.gh_list(f"repos/{repo}/issues/{p['number']}/comments")
@@ -287,16 +290,19 @@ def backfill(repo, limit=None):
             "first_pass": fp,
             "first_reject_cause": cause,
             "model_served": models,
-            "fixes_pr": fixes_pr_of(p.get("body")),
             "time": p["merged_at"],
         }
+        if p["merged_at"] >= since:  # a field absent means unknown, null means no escaped defect
+            rec["fixes_pr"] = fixes_pr_of(p.get("body"))
         key = (repo, p["number"], head)
         if key not in index:
             existing.append(rec)
             index[key] = len(existing) - 1
             changed = True
-        elif not {"first_pass", "first_reject_cause", "model_served", "fixes_pr"} <= existing[index[key]].keys():
-            # a record from before these fields: replace it
+        elif not {"first_pass", "first_reject_cause", "model_served"} <= existing[index[key]].keys() or (
+            "fixes_pr" in existing[index[key]]
+        ) != ("fixes_pr" in rec):
+            # a record from before these fields, or one with a null fixes_pr that now must be absent: replace it
             existing[index[key]] = rec
             changed = True
     if changed:
