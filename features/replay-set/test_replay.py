@@ -1,0 +1,131 @@
+"""Tests for the replay set runner. Run: python3 -m unittest discover features/replay-set"""
+
+import contextlib
+import glob
+import io
+import json
+import os
+import sys
+import tempfile
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "..", "agent-review-gate", "scripts", "tests"))
+
+import replay  # noqa: E402
+from sandbox import SandboxTestCase  # noqa: E402
+
+CASES = json.load(open(os.path.join(HERE, "cases.json")))
+
+
+def by_id(case_id):
+    return next(c for c in CASES if c["id"] == case_id)
+
+
+class CaseFileTest(SandboxTestCase):
+    def test_v1_has_5_bug_and_2_clean_cases(self):
+        self.assertEqual(sum(bool(c["match"]) for c in CASES), 5)
+        self.assertEqual([c["expect"] for c in CASES if not c["match"]], ["PASS", "PASS"])
+        for c in CASES:
+            self.assertRegex(c["head"], r"^[0-9a-f]{40}$")
+            self.assertRegex(c["base"], r"^[0-9a-f]{40}$")
+
+
+class BriefTest(SandboxTestCase):
+    def test_blind_brief_hides_the_bug_and_the_fix(self):
+        template, _ = replay.brief_template("HEAD")
+        case = by_id("loopview-405")
+        text = replay.fill(template, case, "/c", "/d.diff", "ticket body")
+        self.assertIn("Replay mode", text)
+        self.assertIn("/d.diff", text)
+        self.assertNotIn(case["bug"], text)
+        self.assertNotIn("6b43701", text)
+        self.assertNotIn("{pr}", text)
+
+
+class ScoreTest(SandboxTestCase):
+    def test_catch_needs_changes_and_a_matching_blocker(self):
+        case = by_id("loopview-405")
+        self.assertEqual(
+            replay.score(case, "Software dev: CHANGES\nBlocker: src/hermes.rs:39 no tool_name check."),
+            ("CHANGES", True),
+        )
+        self.assertEqual(
+            replay.score(case, "Software dev: CHANGES\nBlocker: a typo.\nFollow-up: tool_name."), ("CHANGES", False)
+        )
+        self.assertEqual(replay.score(case, "Software dev: PASS\nFollow-up: tool_name."), ("PASS", False))
+
+    def test_format_line_copy_is_not_a_verdict(self):
+        self.assertEqual(replay.score(by_id("loopview-407"), "Software dev: PASS | CHANGES\nx: PASS"), ("PASS", False))
+
+
+class ErrorTest(SandboxTestCase):
+    def test_crashed_reviewer_is_an_error_not_a_miss(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        fake = os.path.join(tmp.name, "hermes")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(fake, 0o755)
+        with (
+            mock.patch.dict(os.environ, {"PATH": tmp.name + os.pathsep + os.environ["PATH"]}),
+            mock.patch.object(replay, "prepare", return_value=(tmp.name, "diff", "ticket")),
+        ):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = replay.main(["--case", "loopview-405", "--against", "HEAD"])
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("loopview-405: error", text)
+        self.assertIn("errors: 1", text)
+        self.assertIn("catch rate: 0/0", text)
+        self.assertNotIn("STOP", text)
+        cached = glob.glob(os.path.join(replay.cache_dir(), "**", "*.json"), recursive=True)
+        self.assertEqual(cached, [])
+
+
+class RunTest(SandboxTestCase):
+    def run_main(self, argv, runner):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = replay.main(argv, runner=runner)
+        return code, out.getvalue()
+
+    def test_one_command_prints_both_rates_and_caches(self):
+        calls = []
+
+        def runner(case, brief):
+            calls.append(case["id"])
+            if case["id"] == "loopview-405":
+                return "Software dev: CHANGES\nBlocker: src/hermes.rs:39 tool_name is not checked."
+            return "x: CHANGES\nBlocker: something." if case["id"] == "loopview-407" else "x: PASS"
+
+        code, out = self.run_main([], runner)
+        self.assertEqual(code, 0)
+        self.assertIn("catch rate: 1/5 (20%)", out)
+        self.assertIn("false CHANGES rate: 1/2 (50%)", out)
+        self.assertIn("cost: 7 new runs", out)
+        self.assertEqual(len(calls), 7)
+        _, out = self.run_main([], runner)
+        self.assertEqual(len(calls), 7, "second run must come from the cache")
+        self.assertIn("cost: 0 new runs", out)
+
+    def test_rerun_rule_stops_on_two_misses_in_three(self):
+        def runner(case, brief):
+            old = "new arm" not in brief
+            return "x: CHANGES\nBlocker: tool_name missing." if old else "x: PASS"
+
+        def fake_template(ref):
+            text = "Review {pr}." + ("" if ref == "OLD" else " new arm")
+            return text, ref * 8
+
+        orig = replay.brief_template
+        replay.brief_template = fake_template
+        try:
+            code, out = self.run_main(["--brief", "NEW", "--against", "OLD", "--case", "loopview-405"], runner)
+        finally:
+            replay.brief_template = orig
+        self.assertEqual(code, 1)
+        self.assertIn("STOP: the new arm misses loopview-405 (3 misses in 3)", out)
+        self.assertIn("cost: 4 new runs", out)
