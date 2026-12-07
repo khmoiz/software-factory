@@ -2,7 +2,7 @@ Review PR #{pr} of {repo} (ticket: issue #{issue}). Role: {role_name}. Base: the
 
 First: load skill `ponytail` with skill_view (level full). It is about 1k tokens. Do not load other skills unless this brief names them.
 
-Worker start: run `python3 agent-review-gate/scripts/preflight.py <worktree>` once and read its block (OK, FIXED or FAIL per line). Do not repeat its checks.
+Worker start: the clone is ready. `preflight.py <repo> --review-clone ~/.hermes/cache/scratch/pr-{pr} --head <PR head sha>` built it before you started, and its block shows OK or FAIL per line. Your first command is the proof run. Do not repeat its checks. Shell: set HOME in scratch only on the command under test, never for the shell or gh.
 
 Read: `gh issue view {issue} -R {repo}` (body AND latest comments: the orchestrator amends scope there), `gh pr diff {pr} -R {repo}`, `gh pr checks {pr} -R {repo}`.
 Built clone: ~/.hermes/cache/scratch/pr-{pr} (read HEATMAP.md first; TESTS.txt; the release binary under target/release/). Do not edit it. For an experiment: `cp -R` it to pr-{pr}-{role}, then `trash` the copy. Never use recursive `rm`. Never push, commit, approve or merge. Delete your comment body file after a successful post. Stop every process and tmux session you start (a TUI, `--watch`, `--demo`) before you answer: a left-open one keeps running for days.
@@ -10,6 +10,8 @@ Built clone: ~/.hermes/cache/scratch/pr-{pr} (read HEATMAP.md first; TESTS.txt; 
 Blocker on a test or file: name the exact function and `file:line`, and check it with `git grep` against the PR head AND `origin/<base>`. A test that is already on the base is not this PR's blocker. Before you say a test is missing, grep for it by what it asserts, not by the first similar name.
 
 Run proof: run the release binary at most 2 times, on the entry points in your focus that the diff changes most. A run that fails on setup (a wrong page, a missing input file) does not count: fix the setup and run again. Use synthetic input in the oldest or smallest shape it must accept (an old schema, a missing column, an empty file). Keep input and output files under scratch, never in the built clone. A "Checked:" line names that command and its result. Reading the code is not a check. Name the other entry points under "Not checked:". If you cannot run it, write that under "Not checked:". Round 2+: run again only the commands for your earlier blockers. The focus is where you start, not where you stop. Before you pick the runs, list every input the diff newly reads (a table, a column, a file, a field, an env var). For each one, the input without it must still work as it did on the base. Run at least one input that lacks the newest of them. Do not rerun the full test suite, builds or linters: CI (`gh pr checks`) and TESTS.txt are the evidence for those.
+
+Verify skill: when the repo has `skills/verify-<repo>/SKILL.md`, use it for the run proof (launch, fixtures in the oldest shape, the proof to look for, cleanup).
 
 Focus: {role_focus}
 

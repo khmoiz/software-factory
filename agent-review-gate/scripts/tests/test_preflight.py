@@ -507,6 +507,77 @@ class NoMachineFactsTest(PreflightTest):
         self.assertNotIn(self.FAKE_USER, out)
 
 
+class ReviewCloneTest(PreflightTest):
+    """--review-clone: the reviewer's clone is at the PR head and built before the reviewer starts."""
+
+    def setUp(self):
+        super().setUp()
+        # cargo stub: logs its call; FAKE_CARGO_FAIL makes the build fail.
+        cargo = os.path.join(self.bin, "cargo")
+        with open(cargo, "w") as fh:
+            fh.write('#!/bin/sh\necho "cargo $*" >> "$FAKE_LOG"\n[ -z "$FAKE_CARGO_FAIL" ]\n')
+        os.chmod(cargo, 0o755)
+        self.dest = os.path.join(self.tmp, "pr-110")
+
+    def head_commit(self, *names):
+        names = names or ("new.py",)
+        for name in names:
+            with open(os.path.join(self.repo, name), "w") as fh:
+                fh.write("x = 1\n")
+        git(self.repo, "add", *names)
+        git(self.repo, "commit", "-q", "-m", "pr head")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def test_clone_is_at_head_and_python_needs_no_build(self):
+        head = self.head_commit()
+        code, out, _ = self.preflight(self.repo, "--review-clone", self.dest, "--head", head)
+        self.assertEqual(code, 0, out)
+        self.assertIn("FIXED clone made pr-110 at", out)
+        self.assertIn("OK build no build for this repo", out)
+        self.assertEqual(git(self.dest, "rev-parse", "HEAD"), head)
+        self.assertNotIn("cargo", self.calls())
+
+    def test_rust_clone_gets_cargo_build_release(self):
+        head = self.head_commit("Cargo.toml")
+        code, out, _ = self.preflight(self.repo, "--review-clone", self.dest, "--head", head)
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK build cargo build --release done", out)
+        self.assertIn("cargo build --release", self.calls())
+
+    def test_failed_build_blocks(self):
+        head = self.head_commit("Cargo.toml")
+        env = dict(self.env, FAKE_CARGO_FAIL="1")
+        code, out, _ = self.preflight(self.repo, "--review-clone", self.dest, "--head", head, env=env)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL build cargo build --release failed", out)
+        self.assertIn("result: NOT READY, blocked by build.", out)
+
+    def test_unknown_head_blocks(self):
+        code, out, _ = self.preflight(self.repo, "--review-clone", self.dest, "--head", "0" * 40)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL clone head 000000000000 is not in the repo", out)
+
+    def test_nonempty_clone_folder_is_refused(self):
+        os.makedirs(self.dest)
+        with open(os.path.join(self.dest, "keep.txt"), "w") as fh:
+            fh.write("mine")
+        head = self.head_commit()
+        code, out, _ = self.preflight(self.repo, "--review-clone", self.dest, "--head", head)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL clone pr-110 is not empty: refusing to use it", out)
+
+    def test_clone_with_topic_gets_its_own_index_before_the_map(self):
+        head = self.head_commit()
+        self.preflight(self.repo, "--review-clone", self.dest, "--head", head, "--topic", "preflight")
+        self.assertIn("base scaffold", self.calls())
+        self.assertIn("base sync --ast --yes", self.calls())
+
+    def test_head_is_required(self):
+        code, _, err = self.preflight(self.repo, "--review-clone", self.dest)
+        self.assertEqual(code, 2, err)
+        self.assertIn("--review-clone needs --head", err)
+
+
 class FormatTest(PreflightTest):
     def test_block_is_at_most_12_lines_with_status_words(self):
         self.write_graph(stamp=None, age_s=0)
