@@ -88,6 +88,13 @@ class PrAcceptanceTests(SandboxTestCase):
         body = FULL.replace("Checked: grep -n docs README.md gives 1 hit", "")
         self.assertEqual(len(pa.check(body, ISSUE)), 1)
 
+    def test_done_without_checked_names_the_rule(self):
+        body = FULL.replace("Checked: grep -n docs README.md gives 1 hit", "")
+        self.assertEqual(
+            pa.check(body, ISSUE),
+            ["Done: line for acceptance item needs `Checked: <run>`: Third item covers the docs page"],
+        )
+
     def test_refs_ticked_item_needs_no_line(self):
         body = FULL.replace("Closes #7", "Refs #7").replace(
             "Done: First item covers the parser tests. Checked: python3 -m unittest gives 3 OK\n", ""
