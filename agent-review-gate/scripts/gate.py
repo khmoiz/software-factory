@@ -87,7 +87,16 @@ def append_record(rec, path):
         fh.write(json.dumps(rec, sort_keys=True) + "\n")
 
 
-def record_verdicts(repo, pr, head, summary):
+def first_pass_of(comments):
+    """True when no non-bot comment of the PR has a CHANGES verdict line. Shared by the gate and the backfill."""
+    return not any(
+        (found := pr_report.verdict_line(c.get("body"))) and found[1] == "CHANGES"
+        for c in comments
+        if not pr_report.is_bot(c)
+    )
+
+
+def record_verdicts(repo, pr, head, summary, comments):
     """Append one verdict record. A failed write prints one warning on stderr and never fails the gate."""
     rec = {
         "repo": repo,
@@ -95,6 +104,7 @@ def record_verdicts(repo, pr, head, summary):
         "head": head,
         "round": {r["role"]: r.get("round", 0) for r in summary["roles"]},
         "roles": {row["role"]: row["status"] for row in summary["required"]},
+        "first_pass": first_pass_of(comments),
         "time": utc_now(),
     }
     try:
@@ -116,10 +126,10 @@ def backfill(repo, limit=None):
     merged = [p for p in pr_report.gh_list(f"repos/{repo}/pulls?state=closed") if p.get("merged_at")]
     merged.sort(key=lambda p: p["merged_at"], reverse=True)
     merged = merged[:limit] if limit else merged
-    first = reviewed = 0
+    first = first_v = reviewed = 0
     for p in merged:
         comments = pr_report.gh_list(f"repos/{repo}/issues/{p['number']}/comments")
-        latest, count, changes = {}, {}, False
+        latest, count = {}, {}
         for c in comments:
             if pr_report.is_bot(c):
                 continue
@@ -128,10 +138,11 @@ def backfill(repo, limit=None):
                 role, verdict = found
                 latest[role] = verdict
                 count[role] = count.get(role, 0) + 1
-                changes = changes or verdict == "CHANGES"
-        if count:  # a PR with no verdict was never reviewed: not in the denominator
+        fp = first_pass_of(comments)
+        first += fp
+        if count:  # a PR with no verdict was never reviewed: not in the with-a-verdict count
             reviewed += 1
-            first += not changes
+            first_v += fp
         head = p["head"]["sha"]
         if (repo, p["number"], head) not in done:
             rec = {
@@ -140,10 +151,11 @@ def backfill(repo, limit=None):
                 "head": head,
                 "round": count,
                 "roles": latest,
+                "first_pass": fp,
                 "time": p["merged_at"],
             }
             append_record(rec, path)
-    print(f"first pass: {first} of {reviewed} merged PRs with a verdict ({len(merged)} merged)")
+    print(f"first pass: {first} of {len(merged)} merged PRs (with a verdict: {first_v} of {reviewed})")
     return 0
 
 
@@ -254,7 +266,7 @@ def main(argv=None):
     lines = unmet(summary, statuses, require, args.roles_only)
     override = summary["override"]
     passed = override is not None or not lines
-    record_verdicts(args.repo, args.pr, head, summary)
+    record_verdicts(args.repo, args.pr, head, summary, data["comments"])
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
     if args.json:
         print(

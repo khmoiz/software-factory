@@ -20,7 +20,7 @@ from test_pr_report import check, comment, load  # noqa: E402
 from test_triage import RULES  # noqa: E402
 
 SCHEMA = os.path.join(HERE, "..", "..", "schemas", "verdict-record.schema.json")
-PY_TYPES = {"object": dict, "string": str, "integer": int}
+PY_TYPES = {"object": dict, "string": str, "integer": int, "boolean": bool}
 
 
 def schema_errors(value, schema, where="record"):
@@ -362,6 +362,22 @@ class VerdictRecordTests(unittest.TestCase):
         self.assertEqual(rec["roles"]["Security"], "CHANGES")
         self.assertEqual(rec["round"]["Security"], 2)  # fixture PASS + this CHANGES
 
+    def test_changes_then_pass_is_not_first_pass(self):
+        extra = [comment(900, "Security: CHANGES\nB: a.rs:1 bad name."), comment(901, "Security: PASS")]
+        gate_run(pr41(extra), OK_STATUS, verdicts=self.path)
+        with open(self.path, encoding="utf-8") as fh:
+            rec = json.loads(fh.read().splitlines()[0])
+        self.assertIs(rec["first_pass"], False)
+        self.assertEqual(rec["roles"]["Security"], "PASS")
+
+    def test_pass_only_is_first_pass(self):
+        data = pr41()
+        data["comments"] = [c for c in data["comments"] if "CHANGES" not in c["body"]]  # the fixture has CHANGES rounds
+        gate_run(data, OK_STATUS, verdicts=self.path)
+        with open(self.path, encoding="utf-8") as fh:
+            rec = json.loads(fh.read().splitlines()[0])
+        self.assertIs(rec["first_pass"], True)
+
     def test_failed_write_warns_and_gate_still_passes(self):
         blocker = os.path.join(self.dir, "not-a-dir")
         with open(blocker, "w", encoding="utf-8") as fh:
@@ -397,13 +413,14 @@ class VerdictRecordTests(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
             self.assertEqual(gate.main(["--backfill", "khmoiz/loopview"]), 0)
-        self.assertIn("first pass: 1 of 2 merged PRs with a verdict (3 merged)", out.getvalue())
+        self.assertIn("first pass: 2 of 3 merged PRs (with a verdict: 1 of 2)", out.getvalue())
         with open(self.path, encoding="utf-8") as fh:
             recs = [json.loads(ln) for ln in fh.read().splitlines()]
         self.assertEqual(len(recs), 3)
         by_pr = {r["pr"]: r for r in recs}
         self.assertEqual(by_pr[1]["roles"], {"Security": "PASS"})
         self.assertEqual(by_pr[2]["roles"], {"Security": "CHANGES"})
+        self.assertEqual({pr: r["first_pass"] for pr, r in by_pr.items()}, {1: True, 2: False, 3: True})
 
 
 class ConfigAndSchemaTests(unittest.TestCase):
@@ -461,7 +478,7 @@ class ConfigAndSchemaTests(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
             self.assertEqual(gate.main(["--backfill", "khmoiz/loopview", "--limit", "2"]), 0)
-        self.assertIn("first pass: 0 of 1 merged PRs with a verdict (2 merged)", out.getvalue())
+        self.assertIn("first pass: 1 of 2 merged PRs (with a verdict: 0 of 1)", out.getvalue())
         with open(self.path, encoding="utf-8") as fh:
             self.assertEqual(sorted(json.loads(ln)["pr"] for ln in fh.read().splitlines()), [2, 3])
 
