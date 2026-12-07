@@ -70,7 +70,9 @@ def check(pr_body, issue_body, issue_closed=False):
             if (m.group(1) == "Done" and "Checked:" in m.group(2))
             or (m.group(1) == "Skipped" and "Reason:" in m.group(2))
         ]
-        if not valid:
+        if not valid and any(m.group(1) == "Skipped" for m in hits):
+            problems.append(f"Skipped: line for acceptance item needs `Reason: <why>`: {item}")
+        elif not valid:
             problems.append(f"no Done:/Skipped: line for acceptance item: {item}")
     if closes and any(m.group(1) == "Skipped" for m in entries):
         problems.append("body says Closes and has a Skipped: line: use Refs or finish the item")

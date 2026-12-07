@@ -71,6 +71,16 @@ class PrAcceptanceTests(SandboxTestCase):
         pa.check(body, ISSUE)
         self.assertLess(time.perf_counter() - start, 1.0)
 
+    def test_skipped_without_reason_names_the_rule(self):
+        body = FULL.replace("Closes #7", "Refs #7").replace(
+            "Done: Third item covers the docs page. Checked: grep -n docs README.md gives 1 hit",
+            "Skipped: Third item covers the docs page. Docs are out of scope",
+        )
+        self.assertEqual(
+            pa.check(body, ISSUE),
+            ["Skipped: line for acceptance item needs `Reason: <why>`: Third item covers the docs page"],
+        )
+
     def test_full_body_passes(self):
         self.assertEqual(pa.check(FULL, ISSUE), [])
 
