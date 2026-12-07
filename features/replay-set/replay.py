@@ -24,7 +24,8 @@ from collections import defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 TEMPLATE = "agent-review-gate/templates/reviewer-brief.md"
-MODEL = os.environ.get("REPLAY_MODEL", "claude-haiku-4-5")
+LEGACY_MODEL = "claude-haiku-4-5"  # the only model the old model-less cache could have run on
+MODEL = os.environ.get("REPLAY_MODEL", LEGACY_MODEL)
 PROVIDER = os.environ.get("REPLAY_PROVIDER", "anthropic")
 ROUND_1 = "Give every blocker in this one round."
 
@@ -145,47 +146,53 @@ def score(case, answer):
     # The first "<role>: PASS" or ": CHANGES", not a copy of the "PASS | CHANGES" format line.
     m = re.search(r":\s*\**(PASS|CHANGES)\b(?!\s*\|)", answer)
     verdict = m.group(1) if m else "NONE"
-    blockers = [ln for ln in answer.splitlines() if re.match(r"\s*[-*]?\s*Blocker\b", ln)]
+    # Any non-word prefix (bullet, box drawing, pipe) before the label.
+    blockers = [ln for ln in answer.splitlines() if re.match(r"\W*Blocker\b", ln)]
     caught = bool(case["match"]) and verdict == "CHANGES" and any(re.search(case["match"], ln, re.I) for ln in blockers)
     return verdict, caught
 
 
 def run_case(case, ref, attempt=1, runner=None):
-    """Cached result for (brief version, case, attempt). runner(case, brief_text) -> answer."""
+    """Cached raw answer for (brief version, model, case, attempt). The score is not cached: judge() scores it at print time.
+
+    runner(case, brief_text) -> answer. Entries without an answer (score-only) are misses.
+    """
     template, version = brief_template(ref)
-    key = os.path.join(cache_dir(), version[:12], f"{case['id']}.{attempt}.json")
-    if os.path.exists(key):
-        with open(key) as f:
-            return json.load(f), False
+    key = os.path.join(cache_dir(), version[:12], MODEL, f"{case['id']}.{attempt}.json")
+    # Model-less legacy entries are read only for the model that wrote them.
+    legacy = os.path.join(cache_dir(), version[:12], f"{case['id']}.{attempt}.json")
+    for path in [key] + ([legacy] if MODEL == LEGACY_MODEL else []):
+        if os.path.exists(path):
+            with open(path) as f:
+                entry = json.load(f)
+            if entry.get("answer"):
+                return entry, False
     start = time.time()
     if runner:
         answer = runner(case, fill(template, case, "<code>", "<diff>", "<ticket>"))
     else:
         code, diff, ticket = prepare(case)
         answer = review(fill(template, case, code, diff, ticket), code, case["id"])
-    if not answer or not answer.strip():
-        # Error, not a miss. Not cached, so the next run retries it.
-        return {
-            "case": case["id"],
-            "version": version,
-            "verdict": "error",
-            "caught": False,
-            "minutes": round((time.time() - start) / 60, 1),
-            "answer": "",
-        }, True
-    verdict, caught = score(case, answer)
-    res = {
+    entry = {
         "case": case["id"],
         "version": version,
-        "verdict": verdict,
-        "caught": caught,
+        "model": MODEL,
         "minutes": round((time.time() - start) / 60, 1),
-        "answer": answer,
+        "answer": answer or "",
     }
-    os.makedirs(os.path.dirname(key), exist_ok=True)
-    with open(key, "w") as f:
-        json.dump(res, f, indent=1)
-    return res, True
+    if entry["answer"].strip():
+        os.makedirs(os.path.dirname(key), exist_ok=True)
+        with open(key, "w") as f:
+            json.dump(entry, f, indent=1)
+    # An empty answer is an error, not a miss: not cached, so the next run retries it.
+    return entry, True
+
+
+def judge(case, entry):
+    """(verdict, caught) from the stored answer, with the current scorer."""
+    if not entry["answer"].strip():
+        return "error", False
+    return score(case, entry["answer"])
 
 
 def main(argv=None, runner=None):
@@ -201,32 +208,32 @@ def main(argv=None, runner=None):
 
     def go(case, ref, attempt=1):
         nonlocal runs, minutes
-        res, fresh = run_case(case, ref, attempt, runner)
-        runs, minutes = runs + fresh, minutes + (res["minutes"] if fresh else 0)
-        return res
+        entry, fresh = run_case(case, ref, attempt, runner)
+        runs, minutes = runs + fresh, minutes + (entry["minutes"] if fresh else 0)
+        return judge(case, entry)
 
     bugs = clean = caught = false_changes = errors = 0
     for case in cases:
-        res = go(case, a.brief)
-        if res["verdict"] == "error":
+        verdict, hit = go(case, a.brief)
+        if verdict == "error":
             errors += 1
             print(f"{case['id']}: error (not counted)")
             continue
         if case["match"]:
             bugs += 1
-            caught += res["caught"]
-            if a.against and not res["caught"] and go(case, a.against)["caught"]:
+            caught += hit
+            if a.against and not hit and go(case, a.against)[1]:
                 later = [go(case, a.brief, n) for n in (2, 3)]
                 # An error in a rerun is no miss, so it never STOPs.
-                if not any(r["verdict"] == "error" for r in later):
-                    misses = 1 + sum(not r["caught"] for r in later)
+                if not any(v == "error" for v, _ in later):
+                    misses = 1 + sum(not h for _, h in later)
                     if misses >= 2:
                         stop.append(f"{case['id']} ({misses} misses in 3)")
         else:
             clean += 1
-            false_changes += res["verdict"] == "CHANGES"
-        mark = "caught" if res["caught"] else ("missed" if case["match"] else res["verdict"])
-        print(f"{case['id']}: {res['verdict']} {mark}")
+            false_changes += verdict == "CHANGES"
+        mark = "caught" if hit else ("missed" if case["match"] else verdict)
+        print(f"{case['id']}: {verdict} {mark}")
     print(f"catch rate: {caught}/{bugs}" + (f" ({caught / bugs:.0%})" if bugs else ""))
     print(f"false CHANGES rate: {false_changes}/{clean}" + (f" ({false_changes / clean:.0%})" if clean else ""))
     print(f"errors: {errors} (left out of both rates)")

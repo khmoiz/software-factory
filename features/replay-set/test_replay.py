@@ -60,6 +60,63 @@ class ScoreTest(SandboxTestCase):
         self.assertEqual(replay.score(by_id("loopview-407"), "Software dev: PASS | CHANGES\nx: PASS"), ("PASS", False))
 
 
+class RealAnswerTest(SandboxTestCase):
+    """Real reviewer answer from the first run (5d990c5a0ea7, software-factory-33)."""
+
+    def real_answer(self):
+        with open(os.path.join(HERE, "fixtures", "software-factory-33-old.json")) as f:
+            return json.load(f)["answer"]
+
+    def test_case_33_regex_matches_os_system_alone(self):
+        # Regression guard, passes on main: the JSON escapes decode to a correct regex.
+        # Only os.system here: subprocess would match too and hide the bug.
+        case = by_id("software-factory-33")
+        self.assertRegex("Blocker: os.system('rm -rf x') passes the guard.", case["match"])
+
+    def test_box_prefixed_blocker_line_counts(self):
+        # Defect 2: a box prefix before Blocker made score() skip the line.
+        case = by_id("loopview-405")
+        answer = "│ Software dev: CHANGES\n│ Blocker: src/hermes.rs:39 tool_name is not checked."
+        self.assertEqual(replay.score(case, answer), ("CHANGES", True))
+
+    def test_real_first_run_answer_for_33_is_caught(self):
+        case = by_id("software-factory-33")
+        self.assertEqual(replay.score(case, self.real_answer()), ("CHANGES", True))
+
+
+class CacheTest(SandboxTestCase):
+    def test_entry_written_under_old_scorer_is_rescored(self):
+        # Old entry: raw answer plus a stale score (caught False). The new scorer must win.
+        _, version = replay.brief_template("HEAD")
+        path = os.path.join(replay.cache_dir(), version[:12], "software-factory-33.1.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(os.path.join(HERE, "fixtures", "software-factory-33-old.json")) as f:
+            answer = json.load(f)["answer"]
+        with open(path, "w") as f:
+            json.dump({"case": "software-factory-33", "answer": answer, "verdict": "CHANGES", "caught": False}, f)
+
+        def runner(case, brief):
+            raise AssertionError("must come from the cache")
+
+        with mock.patch.object(replay, "MODEL", "claude-haiku-4-5"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                replay.main(["--case", "software-factory-33"], runner=runner)
+        self.assertIn("catch rate: 1/1", out.getvalue())
+
+    def test_two_models_get_two_cache_entries(self):
+        calls = []
+
+        def runner(case, brief):
+            calls.append(case["id"])
+            return "x: PASS"
+
+        for model in ("model-a", "model-b"):
+            with mock.patch.object(replay, "MODEL", model), contextlib.redirect_stdout(io.StringIO()):
+                replay.main(["--case", "loopview-407"], runner=runner)
+        self.assertEqual(len(calls), 2)
+
+
 class ErrorTest(SandboxTestCase):
     def test_crashed_reviewer_is_an_error_not_a_miss(self):
         tmp = tempfile.TemporaryDirectory()
