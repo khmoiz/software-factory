@@ -24,6 +24,7 @@ Bug-fix PR (the role is alignment): when the bug came from a merged PR, the PR b
 Post ONE comment. Write the body file (under ~/.hermes/cache/scratch, a name with your role and round) in one command. Post it in a separate command, by full path, never through a shell variable: `~/.hermes/skills/software-development/pr-review-gate/scripts/checked_post.sh <file> gh pr comment {pr} -R {repo} --body-file <file>`. The script refuses text with a hard ste-lint finding or a local `/Users/<name>/` path: fix the text and post again. Keep the file if the post fails. Write it in ASD-STE100 (load skill `asd-ste100`): short sentences, active voice, no semicolons, one finding per line, no tables, no headings except the first line. Name no local paths. Maximum 8 lines, not counting the Cause and Model lines:
 
 {role_name}: PASS | CHANGES
+Head: <full 40-character sha you reviewed: the --head sha preflight gave you>. (always the second line; the gate keeps a PASS across a clean base merge only with this line)
 Cause: <one tag: missed-item, failed-run, wrong-data, process, ui, security, other>. (CHANGES only; pick the one cause of the first rejection.)
 Checked: <command> gives <result>.            (at most 2 lines; Blocker lines come first when lines run out)
 Blocker: <file:line> <problem>. Fix: <fix>.        (one line per blocker)

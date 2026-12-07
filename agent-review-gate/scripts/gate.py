@@ -178,37 +178,24 @@ def patch_of(repo, base, head):
         return None
 
 
-def previous_record(repo, pr, head):
-    """Newest verdict record for this PR at another head, else None."""
-    path = verdict_path()
-    try:
-        with open(path, encoding="utf-8") as fh:
-            recs = [json.loads(ln) for ln in fh.read().splitlines() if ln.strip()]
-    except OSError:  # no file yet, or an unusable path: no previous record
-        return None
-    mine = [r for r in recs if r.get("repo") == repo and r.get("pr") == pr and r.get("head") != head]
-    return mine[-1] if mine else None
-
-
-def base_merge_keep(summary, commits, prev, patch):
-    """Clear the stale flag of PASS roles when every commit after the PASS head is a merge, the PR diff patch-id is
-    the same as at the PASS, and every check is green. Returns the kept role names, else []."""
-    if not prev or not patch or prev.get("patch_id") != patch:
+def base_merge_keep(summary, commits, patch, key_at):
+    """Clear the stale flag of PASS roles whose comment names the head it reviewed (`Head: <sha>`), when that sha
+    is a PR commit, every commit after it is a merge, the PR diff key at it (key_at(sha), fetched live) is the same
+    as now, and every check is green. No Head line or an unknown sha: no keep. Returns [(role, head sha)], else []."""
+    if not patch or not summary["checks"] or any(c["state"] not in PASSING for c in summary["checks"]):
         return []
     shas = [c.get("sha") for c in commits or []]
-    if prev["head"] not in shas:
-        return []
-    later = (commits or [])[shas.index(prev["head"]) + 1 :]
-    if not later or any(len(c.get("parents") or []) != 2 for c in later):
-        return []
-    if not summary["checks"] or any(c["state"] not in PASSING for c in summary["checks"]):
-        return []
     kept = []
-    prev_roles = {k.casefold(): v for k, v in prev["roles"].items()}  # old records keep their case
     for role in summary["roles"]:
-        if role["stale"] and role["verdict"] == "PASS" and prev_roles.get(role["role"].casefold()) == "PASS":
+        sha = role.get("head")
+        if not (role["stale"] and role["verdict"] == "PASS" and sha in shas):
+            continue
+        later = commits[shas.index(sha) + 1 :]
+        if not later or any(len(c.get("parents") or []) != 2 for c in later):
+            continue
+        if key_at(sha) == patch:
             role["stale"] = False
-            kept.append(role["role"])
+            kept.append((role["role"], sha))
     return kept
 
 
@@ -409,8 +396,9 @@ def main(argv=None):
             {} if args.roles_only else latest_states(pr_report.gh_list(f"repos/{args.repo}/commits/{head}/statuses"))
         )
         patch = patch_of(args.repo, data["meta"]["base"]["ref"], head)
-        prev = previous_record(args.repo, args.pr, head)
-        kept = base_merge_keep(summary, data["commits"], prev, patch)
+        keys = {}
+        key_at = lambda sha: keys.setdefault(sha, patch_of(args.repo, data["meta"]["base"]["ref"], sha))  # noqa: E731
+        kept = base_merge_keep(summary, data["commits"], patch, key_at)
     except (pr_report.GhError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -420,7 +408,7 @@ def main(argv=None):
     passed = override is not None or not lines
     record_verdicts(args.repo, args.pr, head, summary, data["comments"], patch, fixes_pr_of(data["meta"].get("body")))
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
-    notes += [f"kept PASS {role}: PR #{args.pr} {(prev or {}).get('head')} -> {head} patch-id {patch}" for role in kept]
+    notes += [f"kept PASS {role}: PR #{args.pr} {at} -> {head} patch-id {patch}" for role, at in kept]
     if args.json:
         print(
             json.dumps(
