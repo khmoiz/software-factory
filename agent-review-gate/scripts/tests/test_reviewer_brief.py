@@ -26,6 +26,15 @@ class RunProofTest(SandboxTestCase):
         ):
             self.assertIn(rule, text)
 
+    def test_clone_is_ready_and_home_is_set_per_command(self):
+        # Issue 110: the clone is ready before the reviewer starts, so the first command is the proof run.
+        # #103: a shell-wide HOME broke gh auth, so HOME goes on the command under test only.
+        with open(BRIEF) as f:
+            text = f.read()
+        self.assertIn("the clone is ready", text)
+        self.assertIn("Your first command is the proof run.", text)
+        self.assertIn("set HOME in scratch only on the command under test, never for the shell or gh.", text)
+
     def test_new_inputs_are_run_without_them(self):
         # A/B re-run: the run rule alone found the PR 405 bug 0 of 3; with this input list rule, 3 of 3 (narrow focus kept).
         with open(BRIEF) as f:
