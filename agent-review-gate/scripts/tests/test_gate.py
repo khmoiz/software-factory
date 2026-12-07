@@ -108,13 +108,21 @@ def gate_run(
     argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--require-status", "local/checks"),
     verdicts=None,
     diff: "str | dict" = "",
+    pushed=None,
 ):
+    def api(path, *a, **k):
+        # pushed: {sha: check-suite created_at}, the server push time the keep reads
+        if path.endswith("/check-suites"):
+            t = (pushed or {}).get(path.split("/")[-2])
+            return json.dumps({"check_suites": [{"created_at": t}] if t else []})
+        return '{"files": []}'
+
     out = io.StringIO()
     with (
         mock.patch.dict(os.environ, {"FACTORY_VERDICTS": verdicts or DEFAULT_VERDICTS}),
         mock.patch.object(gate.pr_report, "fetch", return_value=data),
         mock.patch.object(gate.pr_report, "gh_list", return_value=statuses),
-        mock.patch.object(gate.pr_report, "gh_api", return_value='{"files": []}'),
+        mock.patch.object(gate.pr_report, "gh_api", side_effect=api),
         # diff: one text for every head, or {head sha: text} for the live PASS-head fetch
         mock.patch.object(gate, "pr_diff", side_effect=lambda r, b, h: diff[h] if isinstance(diff, dict) else diff),
         mock.patch.object(gate.triage, "build_result", return_value=PLAN),
@@ -685,10 +693,49 @@ class BaseMergePassTests(SandboxTestCase):
             "commit": {"message": "fix(gate): push", "committer": {"date": when}},
         }
 
-    def run_pass(self, commits, head, checks, diff):
-        """One gate run at `head` with an empty verdict file: the PASS-head diff is fetched live."""
-        diffs = {self.OLD: self.diffs["pass"], head: diff}
-        return gate_run(self.data(commits, head, checks), OK_STATUS, verdicts=self.path, diff=diffs)
+    def run_pass(self, commits, head, checks, diff, pushed=None, diffs=None):
+        """One gate run at `head` with an empty verdict file: the PASS-head diff is fetched live.
+        Push time defaults to each commit's committer date; `pushed` overrides it per sha."""
+        times = {c["sha"]: c["commit"]["committer"]["date"] for c in commits} | (pushed or {})
+        diffs = {self.OLD: self.diffs["pass"], head: diff} | (diffs or {})
+        return gate_run(self.data(commits, head, checks), OK_STATUS, verdicts=self.path, diff=diffs, pushed=times)
+
+    def test_faked_commit_date_pushed_after_pass_stays_stale(self):
+        fake = "4" * 40  # committer date before the PASS, but GitHub got it after the PASS
+        commits = [
+            self.commit(self.OLD, "2026-12-03T07:30:00Z", 1),
+            self.commit(fake, "2026-12-03T07:40:00Z", 1),
+            self.commit(self.MERGE, "2026-12-03T09:00:00Z", 2),
+        ]
+        rc, out = self.run_pass(
+            commits,
+            self.MERGE,
+            [check(2, "lint")],
+            self.diffs["merge"],
+            pushed={fake: "2026-12-03T08:30:00Z"},
+            diffs={fake: self.diffs["pass"]},
+        )
+        self.assertEqual(rc, 1, out)
+        self.assertIn("role Security: PASS before last push", out)
+        self.assertNotIn("kept PASS", out)
+
+    def test_commit_date_after_pass_but_pushed_before_keeps(self):
+        commits = [
+            self.commit(self.OLD, "2026-12-03T08:30:00Z", 1),  # committer clock ahead of the server
+            self.commit(self.MERGE, "2026-12-03T09:00:00Z", 2),
+        ]
+        rc, out = self.run_pass(
+            commits, self.MERGE, [check(2, "lint")], self.diffs["merge"], pushed={self.OLD: "2026-12-03T07:31:00Z"}
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"kept PASS security: PR #41 {self.OLD} -> {self.MERGE}", out)
+
+    def test_commit_without_check_suite_does_not_keep(self):
+        rc, out = self.run_pass(
+            self.merge_commits(), self.MERGE, [check(2, "lint")], self.diffs["merge"], pushed={self.OLD: None}
+        )
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("kept PASS", out)
 
     def test_empty_verdict_file_still_keeps_pass(self):
         open(self.path, "w").close()

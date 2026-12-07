@@ -163,27 +163,41 @@ def patch_of(repo, base, head):
         return None
 
 
-def pass_index(commits, at):
-    """Index of the newest commit committed at or before `at` (the head a verdict was given on), else None."""
+def pushed_at(repo, sha):
+    """Server time a commit reached GitHub: created_at of its earliest check suite. None when it has none.
+    Committer dates are set by the author, so they cannot place a commit before or after a verdict."""
+    try:
+        suites = json.loads(pr_report.gh_api(f"repos/{repo}/commits/{sha}/check-suites")).get("check_suites") or []
+    except (pr_report.GhError, ValueError):
+        return None
+    times = [t for t in (pr_report.parse_time(s.get("created_at")) for s in suites) if t]
+    return min(times) if times else None
+
+
+def pass_index(commits, at, push_time):
+    """Index of the last commit pushed before `at` (the head a verdict was given on), else None.
+    A commit with no push time counts as pushed after every verdict: then there is no PASS head (no keep)."""
     found = None
     for i, c in enumerate(commits or []):
-        when = pr_report.parse_time(((c.get("commit") or {}).get("committer") or {}).get("date"))
-        if when and at and when <= at:
+        when = push_time(c.get("sha"))
+        if not when:
+            return None
+        if at and when < at:
             found = i
     return found
 
 
-def base_merge_keep(summary, commits, patch, key_at):
+def base_merge_keep(summary, commits, patch, key_at, push_time):
     """Clear the stale flag of PASS roles when every commit after the PASS head is a merge, the PR diff key at the
-    PASS head (key_at(sha), fetched live) is the same as now, and every check is green.
-    Returns [(role, pass head sha)], else []."""
+    PASS head (key_at(sha), fetched live) is the same as now, and every check is green. The PASS head comes from
+    server push times (push_time(sha)), not commit dates. Returns [(role, pass head sha)], else []."""
     if not patch or not summary["checks"] or any(c["state"] not in PASSING for c in summary["checks"]):
         return []
     kept = []
     for role in summary["roles"]:
         if not (role["stale"] and role["verdict"] == "PASS"):
             continue
-        i = pass_index(commits, pr_report.parse_time(role.get("at")))
+        i = pass_index(commits, pr_report.parse_time(role.get("at")), push_time)
         later = commits[i + 1 :] if i is not None else []
         if not later or any(len(c.get("parents") or []) != 2 for c in later):
             continue
@@ -390,7 +404,9 @@ def main(argv=None):
         patch = patch_of(args.repo, data["meta"]["base"]["ref"], head)
         keys = {}
         key_at = lambda sha: keys.setdefault(sha, patch_of(args.repo, data["meta"]["base"]["ref"], sha))  # noqa: E731
-        kept = base_merge_keep(summary, data["commits"], patch, key_at)
+        pushes = {}
+        push_time = lambda sha: pushes.setdefault(sha, pushed_at(args.repo, sha))  # noqa: E731
+        kept = base_merge_keep(summary, data["commits"], patch, key_at, push_time)
     except (pr_report.GhError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
