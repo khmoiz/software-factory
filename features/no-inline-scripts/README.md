@@ -4,29 +4,23 @@ Worker and reviewer agents must not run inline code. The rule "no inline heredoc
 
 ## What
 
-`no_inline_scripts.py` is a `pre_tool_call` shell hook. It blocks:
+`no_inline_scripts.py` is a `pre_tool_call` shell hook. It checks the command in **command position** only. It splits the line into simple commands (`|`, `;`, `&&`, `||`, newline) and parses `` `...` ``, `$(...)`, `eval` and `sh/bash/zsh -c` strings the same way. It skips `VAR=x`, `env`, `sudo`, `command`, `exec`, `nice`, `time`, `xargs`. It blocks:
 
-- `python -c`, `python3 -c`, `python3.12 -c`. Flags before `-c` are allowed, for example `python3 -u -c`.
-- Any heredoc (`<<`).
+- python with a `-c` flag cluster (`-c`, `-Ic`, `-u -c`), or python with no script file (stdin, `-`, `<`, `<<<`, pipe). `--version`, `-V`, `-h`, `--help` and `-m <module>` pass.
+- Any unquoted heredoc (`<<`, `<<-`). A here-string `<<<` passes for other commands.
 
-The block message tells the agent to write the script to `~/.hermes/cache/scratch/<name>.py` and run the file. Allowed: `python3 file.py`, `cat <file`, `git log --format='<%an>'`.
+Python as an argument (`echo python3`, `which python3`, `command -v python3`) is not a run and passes.
 
-Exit 2 stops the call. A payload that does not parse is blocked. The hook fails closed.
+The block message tells the agent to write the script to `~/.hermes/cache/scratch/<name>.py` and run the file. Exit 2 stops the call. A payload that does not parse, or unbalanced quotes, is blocked. An empty command passes.
 
 ## Limits
 
-- The regex reads the command text only. It does not see a `python -c` inside a called script.
-- `<<` is blocked everywhere in a command, including a here-string (`<<<`) and text inside quotes. Over-blocking is the chosen trade-off.
+- It reads the command text only. It does not see a `python -c` inside a called script.
+- Nested substitutions (`$(a $(b))`) are not parsed inside each other.
 
 ## Test
 
-Run: `python3 -m unittest discover -s features/no-inline-scripts -p 'test_*.py'`. It runs 5 tests.
-
-- Blocked forms: 9 cases (`python3 -c 1`, `python3.12 -c`, `python3 -u -c`, `python3 -c"..."`, `cd x && python3 -c`, heredocs).
-- Allowed forms: 6 cases (`python3 file.py`, `cat <file`, `git log --format='<%an>'`).
-- Hook exit codes: block exits 2 with the scratch message. A script file exits 0. Invalid JSON exits 2.
-
-Before `no_inline_scripts.py` existed, the test run gave 1 error on import. This is the fail on main.
+Run: `python3 -m unittest discover -s features/no-inline-scripts -p 'test_*.py'`. One table of 70 command lines (both round 3 reviewer lists, backtick and `$( )` forms), each expected to block or pass, plus 3 hook exit-code tests. `NO_INLINE_HOOK=<path>` runs the table against another copy of the hook; on bef0671 18 rows fail.
 
 ## Install (owner, after merge)
 

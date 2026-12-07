@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """pre_tool_call hook for worker and reviewer agents: block inline python code and heredocs.
 
-Blocks `python -c`, `python3 -c` (any python[version] with -c, flags before it allowed) and any `<<` heredoc.
+Rule, by command position only. Split the line into simple commands (|, ;, &&, ||, (, ), newline) and parse
+`...`, $(...), eval and sh/bash/zsh -c strings the same way. Skip VAR=x and wrappers; the next word is the command.
+Block (a) python with a -c flag cluster, or python with no script file unless --version/-V/-h/--help/-m;
+(b) any unquoted heredoc `<<`/`<<-` (a `<<<` here-string passes). Python as an argument (echo python3) is no run.
 The message points to a script file under ~/.hermes/cache/scratch. Install: see README.md. Exit 2 stops the call.
 """
 
@@ -12,14 +15,18 @@ import shlex
 import sys
 
 MSG = (
-    "Blocked by owner rule: no inline scripts (python -c, python3 -c, heredoc <<). "
+    "Blocked by owner rule: no inline scripts (python -c, python reading stdin, heredoc <<). "
     "Write the script to ~/.hermes/cache/scratch/<name>.py and run the file: python3 ~/.hermes/cache/scratch/<name>.py."
 )
 
 SHELLS = {"sh", "bash", "zsh"}
+WRAPPERS = {"env", "sudo", "command", "exec", "nice", "time", "xargs"}
+INFO = {"--version", "-V", "-h", "--help", "-m"}
+CONTROL = set("|&;()")
 PY_NAME = re.compile(r"python(\d+(\.\d+)*)?$")
-# `<<` or `<<-` heredoc; `<<<` here-string passes
 HEREDOC = re.compile(r"(?<!<)<<(?!<)")
+# shortcut: no nested `...` or $(...) inside one another; upgrade to a real parser if workers nest them
+SUBST = re.compile(r"`([^`]*)`|\$\(([^()]*)\)")
 
 
 def _unquoted(command):
@@ -43,87 +50,78 @@ def _unquoted(command):
     return "".join(out)
 
 
-def _c_index(tokens, i):
-    """Index of the -c flag in the option run after tokens[i]; -1 if none or -m (module run)."""
-    j = i + 1
-    while j < len(tokens) and tokens[j].startswith("-") and tokens[j] != "-":
-        tok = tokens[j]
-        if tok.startswith("--"):
-            j += 1
-            continue
-        for ch in tok[1:]:
-            if ch == "c":
-                return j
-            if ch == "m":
-                return -1
-            if ch in "WX":
-                break
-        j += 2 if tok[1:] in ("W", "X") else 1
-    return -1
-
-
-CONTROL_CHARS = set("|&;()")
-REDIRECT_CHARS = set("<>")
-
-
-def _stdin_run(tokens, i):
-    """True if the python at tokens[i] has no script file and no -m: it reads code from stdin."""
-    j = i + 1
-    while j < len(tokens):
-        tok = tokens[j]
-        if set(tok) <= CONTROL_CHARS:
-            break
-        if set(tok) <= REDIRECT_CHARS | {"&"} and set(tok) & REDIRECT_CHARS:
-            j += 2  # redirect operator and its target file
-            continue
-        if tok.isdigit() and j + 1 < len(tokens) and set(tokens[j + 1]) <= REDIRECT_CHARS | {"&"}:
-            j += 1  # fd number before a redirect, e.g. 2>
-            continue
-        if tok == "-":
+def _python_inline(args):
+    """True if python with these args runs code from -c or from stdin."""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if set(tok) <= set("<>&"):
+            i += 2  # redirect operator and its target
+        elif tok.isdigit() and i + 1 < len(args) and args[i + 1][0] in "<>&":
+            i += 1  # fd number before a redirect, e.g. 2>
+        elif tok == "-":
             return True
-        if tok in ("-W", "-X"):
-            j += 2
-            continue
-        if tok.startswith("-") and not tok.startswith("--") and "m" in tok[1:]:
-            return False  # module run, e.g. -u -m unittest
-        if tok.startswith("-"):
-            j += 1
-            continue
-        return False  # first positional is the script file
-    return True
+        elif tok.startswith("-") and not tok.startswith("--") and "c" in tok:
+            return True
+        elif tok in INFO or tok.startswith("-") and not tok.startswith("--") and "m" in tok:
+            return False  # info call or module run
+        elif tok.startswith("-"):
+            i += 2 if tok in ("-W", "-X") else 1
+        else:
+            return False  # first positional is the script file
+    return True  # no script file: python reads code from stdin
 
 
-def _inline(tokens):
-    for i, tok in enumerate(tokens):
-        name = os.path.basename(tok)
-        if not (PY_NAME.match(name) or name in SHELLS):
-            continue
-        if PY_NAME.match(name) and _stdin_run(tokens, i):
-            return True
-        j = _c_index(tokens, i)
-        if j < 0:
-            continue
-        if PY_NAME.match(name):
-            return True
-        # sh -c / bash -c / zsh -c: the next token is a command string; check it too
-        if j + 1 < len(tokens) and _blocked_text(tokens[j + 1]):
-            return True
+def _simple_blocked(words):
+    i = 0
+    while i < len(words) and (
+        re.match(r"\w+=", words[i])
+        or words[i] in WRAPPERS
+        or i
+        and words[i - 1] in WRAPPERS | {"-n"}
+        and (words[i].startswith("-") or words[i].isdigit())
+    ):
+        if words[i] in ("-v", "-V") and words[i - 1] == "command":
+            return False  # command -v python3: a lookup, not a run
+        i += 1
+    if i == len(words):
+        return False
+    name, args = os.path.basename(words[i]), words[i + 1 :]
+    if name == "eval":
+        return _blocked_text(" ".join(args))
+    if PY_NAME.match(name):
+        return _python_inline(args)
+    if name in SHELLS:
+        for j, a in enumerate(args[:-1]):
+            if a.startswith("-") and not a.startswith("--") and "c" in a:
+                return _blocked_text(args[j + 1])
     return False
 
 
 def _blocked_text(command):
-    if HEREDOC.search(_unquoted(command)):
+    if any(_blocked_text(a or b) for a, b in SUBST.findall(command)):
+        return True
+    command = SUBST.sub(" x ", command)
+    mask = _unquoted(command)
+    if HEREDOC.search(mask):
         return True
     # an unquoted newline ends a command, like ';'
-    mask = _unquoted(command)
     command = "".join(";" if m == "\n" else c for c, m in zip(command, mask))
     try:
         lex = shlex.shlex(command, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
-        tokens = list(lex)
+        tokens = list(lex) + [";"]
     except ValueError:
         return True  # fail closed on unbalanced quotes
-    return _inline(tokens)
+    words = []
+    for tok in tokens:
+        if tok and set(tok) <= CONTROL:
+            if words and _simple_blocked(words):
+                return True
+            words = []
+        else:
+            words.append(tok)
+    return False
 
 
 def blocked(payload):

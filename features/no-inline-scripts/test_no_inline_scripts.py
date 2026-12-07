@@ -1,5 +1,6 @@
-"""Tests for no_inline_scripts.py: block python -c and heredocs, allow script files.
-Run: python3 -m unittest discover -s features/no-inline-scripts -p 'test_*.py'"""
+"""Tests for no_inline_scripts.py: one table of command lines, each expected to block or pass.
+Run: python3 -m unittest discover -s features/no-inline-scripts -p 'test_*.py'
+NO_INLINE_HOOK=<path> runs the same table against another copy of the hook (e.g. an older head)."""
 
 import importlib.util
 import json
@@ -11,113 +12,98 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "agent-review-gate", "scripts", "tests"))
 
-_spec = importlib.util.spec_from_file_location("no_inline_scripts", os.path.join(HERE, "no_inline_scripts.py"))
+SCRIPT = os.environ.get("NO_INLINE_HOOK") or os.path.join(HERE, "no_inline_scripts.py")
+_spec = importlib.util.spec_from_file_location("no_inline_scripts", SCRIPT)
 assert _spec is not None and _spec.loader is not None
 guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
 
 from sandbox import SandboxTestCase  # noqa: E402
 
-SCRIPT = os.path.join(HERE, "no_inline_scripts.py")
-
-BLOCKED = [
-    "python3 -c 1",
-    "python -c 'print(1)'",
-    'python3.12 -c "import os"',
-    "python3 -u -c 'print(1)'",
-    'python3 -c"print(1)"',
-    "cd x && python3 -c 'print(1)'",
-    "python3 - <<'EOF'\nprint(1)\nEOF",
-    "cat <<EOF\nhello\nEOF",
-    "python3 <<EOF > out.txt",
+B, P = True, False  # block, pass
+TABLE = [
+    # python -c, any spelling or position
+    ("python3 -c 1", B),
+    ("python -c 'print(1)'", B),
+    ('python3.12 -c "import os"', B),
+    ("python3 -u -c 'print(1)'", B),
+    ('python3 -c"print(1)"', B),
+    ("cd x && python3 -c 'print(1)'", B),
+    ("/usr/bin/python3 -c 'print(1)'", B),
+    ("/usr/bin/python3 -c 1", B),
+    ("python3 -I -c 1", B),
+    ("python3 -W ignore -c 'print(1)'", B),
+    ("python3 -Sc 'print(1)'", B),
+    ("python3 -Ic 'print(1)'", B),
+    ("env python3 -c 1", B),
+    ("env -i FOO=1 /opt/homebrew/bin/python3 -c 1", B),
+    ("FOO=1 sudo nice -n 5 python3 -c 1", B),
+    ("echo x | xargs python3 -c 1", B),
+    # nested: sh -c, eval, backticks, $( )
+    ("sh -c 'python3 -c 1'", B),
+    ('bash -c "python3 -c 1"', B),
+    ("zsh -c 'python3 -c 1'", B),
+    ("bash -c 'ls\npython3 -c 1'", B),
+    ("eval 'python3 -c 1'", B),
+    ("`python3 -c 1`", B),
+    ("echo `python3 -c 1`", B),
+    ("$(python3 -c 1)", B),
+    ('echo "$(python3 -c 1)"', B),
+    # python reading code from stdin
+    ("echo 'print(1)' | python3", B),
+    ("printf 'print(1)' | python3 -u", B),
+    ("cat x | python3 -", B),
+    ("cat x | /usr/bin/python3", B),
+    ("python3 - < x.py", B),
+    ("python3 < x.py", B),
+    ("python3 < code.py", B),
+    ("python3 <<< 'print(1)'", B),
+    ("echo 'x=1' | python3\nls", B),
+    # heredocs, any command
+    ("python3 - <<'EOF'\nprint(1)\nEOF", B),
+    ("cat <<EOF\nhello\nEOF", B),
+    ("cat <<-EOF\nhi\nEOF", B),
+    ("python3 <<EOF > out.txt", B),
+    ("bash <<EOF", B),
+    # python as an argument, info calls, script files
+    ("python3 file.py", P),
+    ("python3 ~/.hermes/cache/scratch/x.py", P),
+    ("python3 ~/.hermes/cache/scratch/x.py < in.txt", P),
+    ("python3 file.py < input.txt", P),
+    ("cat x | python3 file.py", P),
+    ("python3 x.py 2>&1 | tail -5", P),
+    ("python3 -m unittest discover", P),
+    ("python3 -m unittest discover -s features/no-inline-scripts -p 'test_*.py'", P),
+    ("python3 -m pytest -c x.ini", P),
+    ("python3 --version", P),
+    ("python3 -V", P),
+    ("python3 -h", P),
+    ("which python3", P),
+    ("brew info python3", P),
+    ("brew upgrade python3", P),
+    ("grep -n python3 x", P),
+    ("git log --grep python3", P),
+    ("echo python3", P),
+    ("type python3", P),
+    ("command -v python3", P),
+    ("ls /usr/bin/python3", P),
+    ("pip3 show requests | grep python3", P),
+    ("ls | grep python", P),
+    ("gh pr list --search python3", P),
+    ("grep -c x file", P),
+    ("cat <file", P),
+    ("cat <<< 'hi'", P),
+    ("echo 'a << b'", P),
+    ("git log --format='<%an>'", P),
+    ("echo hi", P),
 ]
-ALLOWED = [
-    "python3 file.py",
-    "python3 ~/.hermes/cache/scratch/x.py",
-    "python3 -m unittest discover",
-    "cat <file",
-    "git log --format='<%an>'",
-    "echo hi",
-]
-
-
-def run_guard(cmd):
-    return guard.blocked({"tool_input": {"command": cmd}})
 
 
 class InlineScriptTests(SandboxTestCase):
-    def test_blocks_absolute_path_python_c(self):
-        self.assertTrue(run_guard("/usr/bin/python3 -c 'print(1)'"))
-
-    def test_blocks_sh_c_wrapped_python(self):
-        self.assertTrue(run_guard("sh -c 'python3 -c 1'"))
-
-    def test_blocks_bash_c_wrapped_python(self):
-        self.assertTrue(run_guard('bash -c "python3 -c 1"'))
-
-    def test_blocks_zsh_c_wrapped_python(self):
-        self.assertTrue(run_guard("zsh -c 'python3 -c 1'"))
-
-    def test_blocks_env_wrapped_python_c(self):
-        self.assertTrue(run_guard("env -i FOO=1 /opt/homebrew/bin/python3 -c 1"))
-
-    def test_blocks_python_w_flag_before_c(self):
-        self.assertTrue(run_guard("python3 -W ignore -c 'print(1)'"))
-
-    def test_blocks_python_combined_Sc(self):
-        self.assertTrue(run_guard("python3 -Sc 'print(1)'"))
-
-    def test_blocks_python_combined_Ic(self):
-        self.assertTrue(run_guard("python3 -Ic 'print(1)'"))
-
-    def test_blocks_heredoc_dash(self):
-        self.assertTrue(run_guard("cat <<-EOF\nhi\nEOF"))
-
-    def test_allows_here_string(self):
-        self.assertFalse(run_guard("cat <<< 'hi'"))
-
-    def test_allows_lt_lt_inside_quotes(self):
-        self.assertFalse(run_guard("echo 'a << b'"))
-
-    def test_blocks_pipe_into_python_stdin(self):
-        self.assertTrue(run_guard("echo 'print(1)' | python3"))
-
-    def test_blocks_pipe_into_python_dash(self):
-        self.assertTrue(run_guard("cat x | python3 -"))
-
-    def test_blocks_python_stdin_from_file_redirect(self):
-        self.assertTrue(run_guard("python3 - < x.py"))
-
-    def test_blocks_python_no_arg_file_redirect(self):
-        self.assertTrue(run_guard("python3 < x.py"))
-
-    def test_blocks_python_here_string(self):
-        self.assertTrue(run_guard("python3 <<< 'print(1)'"))
-
-    def test_blocks_absolute_path_python_stdin(self):
-        self.assertTrue(run_guard("cat x | /usr/bin/python3"))
-
-    def test_blocks_python_stdin_after_newline(self):
-        self.assertTrue(run_guard("echo 'x=1' | python3\nls"))
-
-    def test_allows_script_file_with_redirect(self):
-        self.assertFalse(run_guard("python3 file.py < input.txt"))
-
-    def test_allows_pipe_into_script_file(self):
-        self.assertFalse(run_guard("cat x | python3 file.py"))
-
-    def test_allows_python_module_run(self):
-        self.assertFalse(run_guard("python3 -m unittest discover -s features/no-inline-scripts -p 'test_*.py'"))
-
-    def test_blocked_forms(self):
-        for cmd in BLOCKED:
+    def test_table(self):
+        for cmd, want in TABLE:
             with self.subTest(cmd=cmd):
-                self.assertTrue(guard.blocked({"tool_input": {"command": cmd}}))
-
-    def test_allowed_forms(self):
-        for cmd in ALLOWED:
-            with self.subTest(cmd=cmd):
-                self.assertFalse(guard.blocked({"tool_input": {"command": cmd}}))
+                self.assertEqual(guard.blocked({"tool_input": {"command": cmd}}), want)
 
     def test_hook_blocks_with_scratch_message(self):
         payload = json.dumps({"tool_input": {"command": "python3 -c 1"}})
