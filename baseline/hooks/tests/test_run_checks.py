@@ -406,6 +406,39 @@ class CheckEnvTest(unittest.TestCase):
         self.assertNotIn("GIT_INDEX_FILE", env)
         self.assertEqual(env["PATH"], "/bin")
 
+    def test_foreign_pythonpath_does_not_reach_a_check(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"PYTHONPATH": d}):
+            ok, _, detail = rc.run_check(
+                {"run": [sys.executable, "-c", "import os, sys; sys.exit('PYTHONPATH' in os.environ)"]}
+            )
+        self.assertTrue(ok, detail)
+
+
+class StubWarningTests(unittest.TestCase):
+    def warn(self, stub_sha, pin):
+        with tempfile.TemporaryDirectory() as d:
+            cwd = os.getcwd()
+            os.chdir(d)
+            try:
+                Path(rc.CONFIG).parent.mkdir(parents=True, exist_ok=True)
+                Path(rc.CONFIG).write_text(f'factory_ref = "{pin}"\n')
+                hook = Path(d, "pre-push")
+                hook.write_text(f"#!/bin/sh\n# factory ref x = sha {stub_sha}\n")
+                with mock.patch.object(rc, "git", return_value=str(hook) + "\n"):
+                    return rc.stub_warning("pre-push")
+            finally:
+                os.chdir(cwd)
+
+    def test_stale_stub_warns_with_fix(self):
+        msg = self.warn("d" * 40, "5" * 40)
+        self.assertIsNotNone(msg)
+        assert msg is not None
+        self.assertIn("pins factory dddddddddddd", msg)
+        self.assertIn("install.py --repo", msg)
+
+    def test_matching_stub_is_silent(self):
+        self.assertIsNone(self.warn("5" * 40, "5" * 40))
+
 
 class RefreshTests(unittest.TestCase):
     """Post stages: file ranges, the job argv (absolute path, neutral cwd), skips, and never failing git."""
