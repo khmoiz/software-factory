@@ -42,6 +42,14 @@ class RunProofTest(SandboxTestCase):
         self.assertIn("list every input the diff newly reads", text)
         self.assertIn("Run at least one input that lacks the newest of them.", text)
 
+    def test_brief_names_the_verify_skill(self):
+        # Issue #101: each agent found alone how to launch the app and build fixtures.
+        with open(BRIEF) as f:
+            text = f.read()
+        self.assertIn("`skills/verify-<repo>/SKILL.md`, use it for the run proof", text)
+        for placeholder in ("{pr}", "{repo}", "{role}"):
+            self.assertIn(placeholder, text)
+
 
 if __name__ == "__main__":
     unittest.main()

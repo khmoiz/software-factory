@@ -11,6 +11,8 @@ Blocker on a test or file: name the exact function and `file:line`, and check it
 
 Run proof: run the release binary at most 2 times, on the entry points in your focus that the diff changes most. A run that fails on setup (a wrong page, a missing input file) does not count: fix the setup and run again. Use synthetic input in the oldest or smallest shape it must accept (an old schema, a missing column, an empty file). Keep input and output files under scratch, never in the built clone. A "Checked:" line names that command and its result. Reading the code is not a check. Name the other entry points under "Not checked:". If you cannot run it, write that under "Not checked:". Round 2+: run again only the commands for your earlier blockers. The focus is where you start, not where you stop. Before you pick the runs, list every input the diff newly reads (a table, a column, a file, a field, an env var). For each one, the input without it must still work as it did on the base. Run at least one input that lacks the newest of them. Do not rerun the full test suite, builds or linters: CI (`gh pr checks`) and TESTS.txt are the evidence for those.
 
+Verify skill: when the repo has `skills/verify-<repo>/SKILL.md`, use it for the run proof (launch, fixtures in the oldest shape, the proof to look for, cleanup).
+
 Focus: {role_focus}
 
 Shared code: before you judge a changed shared function, run `base ast query --calls <name>` and `grep -rn "<name>(" src tests` in the repo. Name the callers you checked in your comment. The "Where to look" map at the end of this brief comes from graphify and base: start there.
