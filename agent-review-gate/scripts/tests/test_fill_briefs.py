@@ -171,6 +171,12 @@ class NoMapGuardTest(SandboxTestCase):
         )
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_later_round_skips_required_role_check(self):
+        # Round 2 briefs only the roles that asked for changes, so a missing security brief is fine.
+        self.stub_gh_files(["agent-review-gate/scripts/x.py"])
+        r = run(FILL_BRIEFS, *self.brief_args("--map-file", self.map_file, "--suffix", "r2"), env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_pair_names_both_prs_and_both_clones(self):
         self.stub_gh_files(["docs/a.md"])
         r = run(FILL_BRIEFS, *self.brief_args("--map-file", self.map_file, "--pair", "o2/r2#9"), env=self.env)

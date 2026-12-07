@@ -20,6 +20,12 @@ from test_pr_report import comment  # noqa: E402
 
 
 class VerdictFactsTests(unittest.TestCase):
+    def test_cause_and_model_keep_no_trailing_punctuation(self):
+        comments = [comment(1, "Security: CHANGES\nCause: failed-run.\nModel: claude-opus-5-5.\nB: a.rs:1 bad")]
+        cause, models = gate.verdict_facts(comments)
+        self.assertEqual(cause, "failed-run")
+        self.assertEqual(models, {"Security": "claude-opus-5-5"})
+
     def test_cause_from_first_changes_comment(self):
         comments = [
             comment(1, "Security: CHANGES\nCause: wrong-data\nB: a.rs:1 bad"),

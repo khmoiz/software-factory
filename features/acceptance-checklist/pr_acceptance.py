@@ -11,12 +11,13 @@ No linked issue: the check passes and says so.
 """
 
 import argparse
+import json
 import re
 import subprocess
 import sys
 
 LINK = re.compile(r"\b(Closes|Refs)\s+(?:([\w.-]+/[\w.-]+))?#(\d+)", re.I)
-ITEM = re.compile(r"^\s*-\s*\[[ xX]\]\s+(.*\S)\s*$")
+ITEM = re.compile(r"^\s*-\s*\[([ xX])\]\s+(.*\S)\s*$")
 LINE = re.compile(r"^\s*(?:[-*]\s+)?(Done|Skipped):\s*(.*)$")
 
 
@@ -37,24 +38,27 @@ def strip_comments(text):
     return "".join(out)
 
 
-def acceptance_items(issue_body):
+def acceptance_items(issue_body, open_only=False):
     items, inside = [], False
     for line in issue_body.splitlines():
         if line.startswith("## "):
             inside = line.strip().lower() == "## acceptance"
             continue
         match = ITEM.match(line) if inside else None
-        if match:
-            items.append(match.group(1))
+        if match and not (open_only and match.group(1).lower() == "x"):
+            items.append(match.group(2))
     return items
 
 
-def check(pr_body, issue_body):
-    """Problem messages; an empty list passes."""
+def check(pr_body, issue_body, issue_closed=False):
+    """Problem messages; an empty list passes. A Refs PR needs lines only for open items of an open issue."""
     body = strip_comments(pr_body)
     entries = [m for m in (LINE.match(line) for line in body.splitlines()) if m]
+    closes = any(m.group(1).lower() == "closes" for m in LINK.finditer(body))
+    if issue_closed and not closes:
+        return []
     problems = []
-    for item in acceptance_items(issue_body):
+    for item in acceptance_items(issue_body, open_only=not closes):
         key = norm(" ".join(item.split()[:6]))
         hits = [m for m in entries if key in norm(m.group(2))]
         valid = [
@@ -65,7 +69,6 @@ def check(pr_body, issue_body):
         ]
         if not valid:
             problems.append(f"no Done:/Skipped: line for acceptance item: {item}")
-    closes = any(m.group(1).lower() == "closes" for m in LINK.finditer(body))
     if closes and any(m.group(1) == "Skipped" for m in entries):
         problems.append("body says Closes and has a Skipped: line: use Refs or finish the item")
     return problems
@@ -76,6 +79,7 @@ def main(argv=None):
     ap.add_argument("pr_body")
     ap.add_argument("--repo", default="khmoiz/software-factory")
     ap.add_argument("--issue-body", help="issue body file (offline); default: gh issue view")
+    ap.add_argument("--issue-closed", action="store_true", help="offline: the issue is closed")
     args = ap.parse_args(argv)
     with open(args.pr_body, encoding="utf-8") as fh:
         pr_body = fh.read()
@@ -85,20 +89,22 @@ def main(argv=None):
         print("no linked issue (Closes #N or Refs #N): acceptance check skipped")
         return 0
     repo = link.group(2) or args.repo
+    closed = args.issue_closed
     if args.issue_body:
         with open(args.issue_body, encoding="utf-8") as fh:
             issue_body = fh.read()
     else:
         res = subprocess.run(
-            ["gh", "issue", "view", link.group(3), "--repo", repo, "--json", "body", "-q", ".body"],
+            ["gh", "issue", "view", link.group(3), "--repo", repo, "--json", "body,state"],
             capture_output=True,
             text=True,
         )
         if res.returncode != 0:
             print(f"cannot read issue #{link.group(3)} in {repo}: {res.stderr.strip()}")
             return 1
-        issue_body = res.stdout
-    problems = check(pr_body, issue_body)
+        data = json.loads(res.stdout)
+        issue_body, closed = data["body"], data["state"] == "CLOSED"
+    problems = check(pr_body, issue_body, issue_closed=closed)
     for problem in problems:
         print(f"FAIL {problem}")
     if not problems:

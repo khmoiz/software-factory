@@ -95,20 +95,21 @@ def main() -> None:
         code = code_files(r.stdout.split())
         if code:
             p.error(f"--no-map refused: PR touches code ({', '.join(code[:5])}). Run brief_map.py and pass --map-file")
-    try:
-        needed = required_roles(a.repo, a.pr)
-    except (OSError, ValueError, KeyError, pr_report.GhError) as e:
-        p.error(f"required roles unknown (triage): {e}")
-    given = {norm(x) for spec in a.role for x in spec.split("=", 2)[:2]}
-    missing = [
-        r for r in needed if not ({norm(r)} | {norm(x) for x in pr_report.ROLE_ALIASES.get(norm(r), ())}) & given
-    ]
-    if missing:
-        print(
-            f"missing brief for required role(s): {', '.join(missing)} (triage requires them; add --role)",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    if not a.suffix:  # round 1 only: later rounds brief just the roles that asked for changes
+        try:
+            needed = required_roles(a.repo, a.pr)
+        except (OSError, ValueError, KeyError, pr_report.GhError) as e:
+            p.error(f"required roles unknown (triage): {e}")
+        given = {norm(x) for spec in a.role for x in spec.split("=", 2)[:2]}
+        missing = [
+            r for r in needed if not ({norm(r)} | {norm(x) for x in pr_report.ROLE_ALIASES.get(norm(r), ())}) & given
+        ]
+        if missing:
+            print(
+                f"missing brief for required role(s): {', '.join(missing)} (triage requires them; add --role)",
+                file=sys.stderr,
+            )
+            sys.exit(1)
     body = open(TEMPLATE).read().split("<!--")[0]
     extra = open(a.append_file).read() if a.append_file else ""
     cmap = open(a.map_file).read() if a.map_file else f"No code map: {a.no_map}\n"

@@ -77,6 +77,16 @@ class PrAcceptanceTests(SandboxTestCase):
         body = FULL.replace("Checked: grep -n docs README.md gives 1 hit", "")
         self.assertEqual(len(pa.check(body, ISSUE)), 1)
 
+    def test_refs_ticked_item_needs_no_line(self):
+        body = FULL.replace("Closes #7", "Refs #7").replace(
+            "Done: First item covers the parser tests. Checked: python3 -m unittest gives 3 OK\n", ""
+        )
+        self.assertEqual(pa.check(body, ISSUE.replace("- [ ] First", "- [x] First")), [])
+
+    def test_refs_on_closed_issue_needs_no_lines(self):
+        body = "## What\n\nAdds the check.\n\nRefs #7\n"
+        self.assertEqual(pa.check(body, ISSUE, issue_closed=True), [])
+
     def test_html_comment_does_not_count_as_line(self):
         body = FULL.replace("Done: Third", "<!-- Done: Third item covers the docs page. Checked: x gives y -->\n")
         self.assertEqual(len(pa.check(body, ISSUE)), 1)
