@@ -26,6 +26,7 @@ import triage  # noqa: E402
 
 TEMPLATE = os.path.join(HERE, "..", "templates", "reviewer-brief.md")
 PAIR_RE = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
+ISSUE_RE = re.compile(r"\d+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+")
 
 
 def out_dir():
@@ -75,6 +76,9 @@ def main() -> None:
     p.add_argument("--no-map", help="reason this brief needs no code map (docs/pin-only PR)")
     p.add_argument("--pair", help="owner/repo#N: the other PR that meets the same ticket")
     a = p.parse_args()
+    # Only these two forms reach the gh command text in the brief.
+    if not ISSUE_RE.fullmatch(a.issue):
+        p.error(f"--issue must be N or OWNER/NAME#N, got {a.issue!r}")
     # The owner rule is to READ graphify and base, not only keep them fresh: no map, no brief.
     if not a.map_file and not a.no_map:
         p.error("run brief_map.py first and pass --map-file, or pass --no-map '<reason>'")

@@ -219,6 +219,18 @@ class NoMapGuardTest(SandboxTestCase):
         self.assertIn("(ticket: issue #2)", text)
         self.assertIn("gh issue view 2 -R o/r", text)
 
+    def test_issue_with_shell_text_is_refused_and_writes_no_brief(self):
+        self.stub_gh_files(["docs/a.md"])
+        for bad in ["a/b#1; rm x", "$(x)"]:
+            with self.subTest(issue=bad):
+                args = self.brief_args("--map-file", self.map_file)
+                i = args.index("--issue") + 1
+                args = args[:i] + (bad,) + args[i + 1 :]
+                r = run(FILL_BRIEFS, *args, env=self.env)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("--issue must be N or OWNER/NAME#N", r.stderr)
+                self.assertFalse(os.path.exists(os.path.join(self.home, ".hermes", "cache", "scratch", "rb-k-1.md")))
+
 
 class SandboxEscapeTest(SandboxTestCase):
     """Security probe: a real main() run writes only under the sandbox home."""
