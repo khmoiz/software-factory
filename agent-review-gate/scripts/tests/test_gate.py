@@ -676,10 +676,11 @@ class BaseMergePassTests(SandboxTestCase):
         self.path = os.path.join(self.sandbox, "verdicts.jsonl")
         self.diffs = synthetic_diffs(self.sandbox)
 
-    def data(self, commits, head, checks):
+    def data(self, commits, head, checks, reviewed: "str | None" = OLD):
         data = pr41()
         data["comments"] = [timed(900, "Security: CHANGES\nB: a.rs:1 bad", "2026-12-03T07:00:00Z")]
-        data["comments"] += [timed(901, "Security: PASS", "2026-12-03T08:00:00Z")]
+        body = "Security: PASS" + (f"\nHead: {reviewed}" if reviewed else "")
+        data["comments"] += [timed(901, body, "2026-12-03T08:00:00Z")]
         data["comments"] += [
             timed(910 + i, f"{r}: PASS", "2026-12-03T08:00:00Z") for i, r in enumerate(ROLES) if r != "Security"
         ]
@@ -694,68 +695,47 @@ class BaseMergePassTests(SandboxTestCase):
             "commit": {"message": "fix(gate): push", "committer": {"date": when}},
         }
 
-    def run_pass(self, commits, head, checks, diff, pushed=None, diffs=None):
-        """One gate run at `head` with an empty verdict file: the PASS-head diff is fetched live.
-        Push time defaults to each commit's committer date; `pushed` overrides it per sha."""
-        times = {c["sha"]: c["commit"]["committer"]["date"] for c in commits} | (pushed or {})
+    def run_pass(self, commits, head, checks, diff, reviewed: "str | None" = OLD, diffs=None):
+        """One gate run at `head` with an empty verdict file: the Head-line diff is fetched live. Check suites
+        follow the committer dates only so the same tests also run against the old timing gate (b7abf90)."""
+        times = {c["sha"]: c["commit"]["committer"]["date"] for c in commits}
         diffs = {self.OLD: self.diffs["pass"], head: diff} | (diffs or {})
-        return gate_run(self.data(commits, head, checks), OK_STATUS, verdicts=self.path, diff=diffs, pushed=times)
+        data = self.data(commits, head, checks, reviewed)
+        return gate_run(data, OK_STATUS, verdicts=self.path, diff=diffs, pushed=times)
 
-    def test_faked_commit_date_pushed_after_pass_stays_stale(self):
-        fake = "4" * 40  # committer date before the PASS, but GitHub got it after the PASS
+    def test_head_line_and_clean_base_merge_keeps(self):
         commits = [
-            self.commit(self.OLD, "2026-12-03T07:30:00Z", 1),
-            self.commit(fake, "2026-12-03T07:40:00Z", 1),
+            self.commit(self.OLD, "2026-12-03T08:30:00Z", 1),  # a date after the PASS: timing cannot place it
             self.commit(self.MERGE, "2026-12-03T09:00:00Z", 2),
         ]
+        rc, out = self.run_pass(commits, self.MERGE, [check(2, "lint")], self.diffs["merge"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"kept PASS security: PR #41 {self.OLD} -> {self.MERGE}", out)
+
+    def test_no_head_line_stays_stale(self):
         rc, out = self.run_pass(
-            commits,
-            self.MERGE,
-            [check(2, "lint")],
-            self.diffs["merge"],
-            pushed={fake: "2026-12-03T08:30:00Z"},
-            diffs={fake: self.diffs["pass"]},
+            self.merge_commits(), self.MERGE, [check(2, "lint")], self.diffs["merge"], reviewed=None
         )
         self.assertEqual(rc, 1, out)
         self.assertIn("role Security: PASS before last push", out)
         self.assertNotIn("kept PASS", out)
 
-    def test_side_branch_suite_before_pass_stays_stale(self):
-        side = "5" * 40  # pushed to another branch before the PASS, added to the PR after it
+    def test_head_sha_not_in_pr_stays_stale(self):
+        rc, out = self.run_pass(
+            self.merge_commits(), self.MERGE, [check(2, "lint")], self.diffs["merge"], reviewed="9" * 40
+        )
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("kept PASS", out)
+
+    def test_non_merge_commit_after_head_stays_stale(self):
+        side = "5" * 40  # a code commit after the reviewed head, then a base merge
         commits = [
             self.commit(self.OLD, "2026-12-03T07:30:00Z", 1),
             self.commit(side, "2026-12-03T07:40:00Z", 1),
             self.commit(self.MERGE, "2026-12-03T09:00:00Z", 2),
         ]
-        suites = [
-            {"created_at": "2026-12-03T07:41:00Z", "pull_requests": [], "head_branch": "side"},
-            {"created_at": "2026-12-03T08:30:00Z", "pull_requests": [{"number": 41}], "head_branch": "pr"},
-        ]
         rc, out = self.run_pass(
-            commits,
-            self.MERGE,
-            [check(2, "lint")],
-            self.diffs["merge"],
-            pushed={side: suites},
-            diffs={side: self.diffs["pass"]},
-        )
-        self.assertEqual(rc, 1, out)
-        self.assertNotIn("kept PASS", out)
-
-    def test_commit_date_after_pass_but_pushed_before_keeps(self):
-        commits = [
-            self.commit(self.OLD, "2026-12-03T08:30:00Z", 1),  # committer clock ahead of the server
-            self.commit(self.MERGE, "2026-12-03T09:00:00Z", 2),
-        ]
-        rc, out = self.run_pass(
-            commits, self.MERGE, [check(2, "lint")], self.diffs["merge"], pushed={self.OLD: "2026-12-03T07:31:00Z"}
-        )
-        self.assertEqual(rc, 0, out)
-        self.assertIn(f"kept PASS security: PR #41 {self.OLD} -> {self.MERGE}", out)
-
-    def test_commit_without_check_suite_does_not_keep(self):
-        rc, out = self.run_pass(
-            self.merge_commits(), self.MERGE, [check(2, "lint")], self.diffs["merge"], pushed={self.OLD: None}
+            commits, self.MERGE, [check(2, "lint")], self.diffs["merge"], diffs={side: self.diffs["pass"]}
         )
         self.assertEqual(rc, 1, out)
         self.assertNotIn("kept PASS", out)

@@ -163,54 +163,24 @@ def patch_of(repo, base, head):
         return None
 
 
-def pushed_at(repo, sha, pr, ref):
-    """Server time a commit reached this PR: created_at of its earliest check suite made for this PR (its
-    pull_requests list has the PR, or, when that list is empty as on forks, its head_branch is the PR head ref).
-    None when no such suite. Committer dates and suites from other branches do not show when the PR got it."""
-    try:
-        suites = json.loads(pr_report.gh_api(f"repos/{repo}/commits/{sha}/check-suites")).get("check_suites") or []
-    except (pr_report.GhError, ValueError):
-        return None
-    mine = [
-        s
-        for s in suites
-        if any(p.get("number") == pr for p in s.get("pull_requests") or [])
-        or (not s.get("pull_requests") and s.get("head_branch") == ref)
-    ]
-    times = [t for t in (pr_report.parse_time(s.get("created_at")) for s in mine) if t]
-    return min(times) if times else None
-
-
-def pass_index(commits, at, push_time):
-    """Index of the last commit pushed before `at` (the head a verdict was given on), else None.
-    A commit with no push time counts as pushed after every verdict: then there is no PASS head (no keep)."""
-    found = None
-    for i, c in enumerate(commits or []):
-        when = push_time(c.get("sha"))
-        if not when:
-            return None
-        if at and when < at:
-            found = i
-    return found
-
-
-def base_merge_keep(summary, commits, patch, key_at, push_time):
-    """Clear the stale flag of PASS roles when every commit after the PASS head is a merge, the PR diff key at the
-    PASS head (key_at(sha), fetched live) is the same as now, and every check is green. The PASS head comes from
-    server push times (push_time(sha)), not commit dates. Returns [(role, pass head sha)], else []."""
+def base_merge_keep(summary, commits, patch, key_at):
+    """Clear the stale flag of PASS roles whose comment names the head it reviewed (`Head: <sha>`), when that sha
+    is a PR commit, every commit after it is a merge, the PR diff key at it (key_at(sha), fetched live) is the same
+    as now, and every check is green. No Head line or an unknown sha: no keep. Returns [(role, head sha)], else []."""
     if not patch or not summary["checks"] or any(c["state"] not in PASSING for c in summary["checks"]):
         return []
+    shas = [c.get("sha") for c in commits or []]
     kept = []
     for role in summary["roles"]:
-        if not (role["stale"] and role["verdict"] == "PASS"):
+        sha = role.get("head")
+        if not (role["stale"] and role["verdict"] == "PASS" and sha in shas):
             continue
-        i = pass_index(commits, pr_report.parse_time(role.get("at")), push_time)
-        later = commits[i + 1 :] if i is not None else []
+        later = commits[shas.index(sha) + 1 :]
         if not later or any(len(c.get("parents") or []) != 2 for c in later):
             continue
-        if key_at(commits[i].get("sha")) == patch:
+        if key_at(sha) == patch:
             role["stale"] = False
-            kept.append((role["role"], commits[i].get("sha")))
+            kept.append((role["role"], sha))
     return kept
 
 
@@ -411,9 +381,7 @@ def main(argv=None):
         patch = patch_of(args.repo, data["meta"]["base"]["ref"], head)
         keys = {}
         key_at = lambda sha: keys.setdefault(sha, patch_of(args.repo, data["meta"]["base"]["ref"], sha))  # noqa: E731
-        pushes, ref = {}, data["meta"]["head"].get("ref")
-        push_time = lambda sha: pushes.setdefault(sha, pushed_at(args.repo, sha, args.pr, ref))  # noqa: E731
-        kept = base_merge_keep(summary, data["commits"], patch, key_at, push_time)
+        kept = base_merge_keep(summary, data["commits"], patch, key_at)
     except (pr_report.GhError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
