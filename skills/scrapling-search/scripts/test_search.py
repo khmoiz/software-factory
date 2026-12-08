@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import unittest
+import urllib.parse
 from unittest import mock
 
 HERE = pathlib.Path(__file__).parent
@@ -16,10 +17,18 @@ FIXTURE = (HERE / "fixtures" / "brave.md").read_text()
 BING_PAGE = (HERE / "fixtures" / "bing.md").read_text()
 
 
-def writes(text_by_url):
+PUBLIC = [(2, 1, 6, "", ("93.184.216.34", 0))]
+
+
+def addrs(ip):
+    return [(2, 1, 6, "", (ip, 0))]
+
+
+def writes(text_by_url, log=True):
     """subprocess.run side effect like the real CLI: exit 0, log the status, save the page.
 
-    text_by_url returns the page text (status 200) or an int status (a block page is saved)."""
+    text_by_url returns the page text (status 200) or an int status (a block page is saved).
+    log=False drops the status line from the log."""
     calls = []
 
     def run(cmd, **kw):
@@ -28,7 +37,8 @@ def writes(text_by_url):
         text = text_by_url(url)
         status = text if isinstance(text, int) else 200
         pathlib.Path(out).write_text("captcha https://captcha.example/x" if status != 200 else text)
-        return subprocess.CompletedProcess(cmd, 0, "", f"INFO: Fetched ({status}) <GET {url}>\nINFO: saved")
+        line = f"INFO: Fetched ({status}) <GET {url}>\n" if log else ""
+        return subprocess.CompletedProcess(cmd, 0, "", line + "INFO: saved")
 
     return run, calls
 
@@ -40,6 +50,46 @@ def main_with(argv):
 
 @mock.patch.dict(os.environ, {"SCRAPLING_BIN": "/bin/sc"})
 class Fetch(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch("socket.getaddrinfo", return_value=PUBLIC)  # no network: every host is public
+        self.dns = p.start()
+        self.addCleanup(p.stop)
+
+    def test_no_status_line_fails(self):
+        run, _ = writes(lambda u: "captcha page", log=False)
+        with mock.patch("subprocess.run", run), mock.patch("sys.stdout"), mock.patch("sys.stderr") as err:
+            with self.assertRaises(SystemExit) as e:
+                main_with(["--read", "https://a.example/p"])
+        self.assertNotEqual(e.exception.code, 0)
+        self.assertIn("no status line", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_refuses_local_and_private_hosts(self):
+        cases = {
+            "http://localhost/": PUBLIC,
+            "http://169.254.169.254/": addrs("169.254.169.254"),
+            "http://10.0.0.1/": addrs("10.0.0.1"),
+            "https://public.example/": addrs("127.0.0.1"),
+        }
+        for url, answer in cases.items():
+            self.dns.return_value = answer
+            run, calls = writes(lambda u: "x")
+            with mock.patch("subprocess.run", run), mock.patch("sys.stderr"), self.assertRaises(SystemExit) as e:
+                main_with(["--read", url])
+            self.assertEqual(e.exception.code, 2, url)
+            self.assertFalse(calls, url)
+        self.dns.return_value = addrs("10.0.0.1")  # fetch() itself refuses too, for engine and result URLs
+        with mock.patch("subprocess.run") as run, mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            search.fetch("https://www.bing.com/search?q=x")
+        run.assert_not_called()
+
+    def test_skip_matches_host_only(self):
+        self.assertFalse(search.skip("https://learn.microsoft.com/en-us/agents"))
+        self.assertFalse(search.skip("https://github.com/x/schema.org-tools"))
+        self.assertTrue(search.skip("https://imgs.search.brave.com/a"))
+        self.assertTrue(search.skip("https://www.bing.com/ck/a?x"))
+        self.assertTrue(search.skip("https://go.microsoft.com/fwlink/?linkid=1"))
+        self.assertFalse(search.skip("https://notbing.com/p"))
+
     def test_env_bin_first(self):
         with mock.patch("shutil.which", return_value="/path/sc"):
             self.assertEqual(search.scrapling_bin(), "/bin/sc")
@@ -68,7 +118,9 @@ class Fetch(unittest.TestCase):
         self.assertEqual(urls[0], "https://atlan.com/know/ai-agent/ai-agent-skills/agent-skill-best-practices/")
         self.assertIn("https://github.com/mgechev/skills-best-practices", urls)
         self.assertEqual(len(urls), len(set(urls)))
-        self.assertFalse([u for u in urls if "bing.com" in u or "microsoft.com" in u or not u.startswith("https://")])
+        hosts = {urllib.parse.urlparse(u).hostname for u in urls}
+        self.assertFalse({h for h in hosts if h == "bing.com" or h.endswith(".bing.com") or h == "go.microsoft.com"})
+        self.assertTrue(all(u.startswith("https://") for u in urls))
         with mock.patch("subprocess.run", run):
             self.assertEqual(len(search.search("q", 2)), 2)
 
@@ -81,13 +133,13 @@ class Fetch(unittest.TestCase):
         self.assertNotIn("notbase64", " ".join(search.bing_urls(BING_PAGE)))  # the fixture's bad link
 
     def test_bing_429_falls_back_to_brave(self):
-        run, calls = writes(lambda u: 429 if "bing.com" in u else FIXTURE)
+        run, calls = writes(lambda u: 429 if u.startswith(search.BING + "?") else FIXTURE)
         with mock.patch("subprocess.run", run):
             urls = search.search("q", 8)
         self.assertEqual([c[0][3].split("?")[0] for c in calls], [search.BING, search.ENGINE])
         self.assertIn("https://fabwaseem.com/blog/agent-skills", urls)
         self.assertIn("https://agentskills.io (domain only)", urls)
-        self.assertFalse([u for u in urls if "brave" in u])
+        self.assertFalse([u for u in urls if search.skip(u)])
         self.assertEqual(len(urls), len(set(urls)))
 
     def test_both_fail(self):

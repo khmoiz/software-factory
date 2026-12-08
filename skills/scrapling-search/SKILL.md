@@ -53,4 +53,5 @@ The search prints numbered URLs. The read prints the main text of each page and 
 ## Verification
 
 - `terminal(command="python3 scripts/search.py \"agent skills SKILL.md best practices\" -n 5", timeout=120)` prints 3 or more URLs with a path.
-- `terminal(command="python3 scripts/search.py --read <first URL>", timeout=120)` exits 0. Exit 0 proves that the script read the page.
+- `terminal(command="python3 scripts/search.py --read <first URL>", timeout=120)` exits 0. Exit 0 proves a read with status 200. Then make sure that the text is the page and not a block page.
+- The script refuses `localhost` and hosts with a private, local or reserved address (exit 2).
