@@ -95,7 +95,8 @@ def skip_own_files(lines):
 
 def hits(text, values):
     found = []
-    lines = skip_own_files(text.splitlines())
+    # split on \n only: splitlines() also splits on \f, \v and \x1c-\x1e, so file content could fake a +++ header
+    lines = skip_own_files(text.split("\n"))
     for kind, rx in GENERIC:
         found += [
             (kind, i)

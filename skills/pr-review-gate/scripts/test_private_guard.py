@@ -43,6 +43,16 @@ class GuardTest(unittest.TestCase):
             self.assertTrue(hits(head + "\n@@ -0,0 +1 @@\n+me@corp.io", []), head)
         self.assertEqual(hits(diff(g, "me@corp.io"), []), [])
 
+    def test_form_feed_can_not_fake_own_header(self):
+        # review of #158 round 3: added content with form feeds faked a diff --git and the guard +++ line
+        d = diff(
+            "docs/a.md",
+            "x\fdiff --git a/skills/pr-review-gate/scripts/private_guard.py b/skills/pr-review-gate/scripts/private_guard.py",
+            "y\f+++ b/skills/pr-review-gate/scripts/private_guard.py",
+            "me@corp.io",
+        )
+        self.assertTrue(hits(d, []))
+
     def test_home_path_in_other_file(self):
         d = (
             diff("skills/pr-review-gate/scripts/private_guard.py", "me@corp.io")
