@@ -33,6 +33,7 @@ from merge_when_green import guard_input, run_bytes_as_text  # noqa: E402
 EMAIL = dict(private_guard.GENERIC)["email"]
 TEST_DEF = re.compile(r"^\+\s*def (test_\w+)\s*\(")
 RESULT = re.compile(r"^(test_\w+) \(.*\) \.\.\. (ok|FAIL|ERROR|skipped)")
+HEADER = re.compile(r"^(FAIL|ERROR): (test_\w+) \(")
 NO_MODULE = re.compile(r"No module named '([\w.]+)'")
 
 
@@ -199,6 +200,8 @@ def base_problems(diff, wt, branch, head_sha):
                 timeout=600,
             )
             got = {m.group(1): m.group(2) for m in map(RESULT.match, res.stderr.splitlines()) if m}
+            # A failed subTest prints no status on its verbose line: the FAIL:/ERROR: headers are the record.
+            got.update((m.group(2), m.group(1)) for m in map(HEADER.match, res.stderr.splitlines()) if m)
             missing = {m.split(".")[0] for m in NO_MODULE.findall(res.stderr)}
             for n in ns:
                 state = got.get(n, "ERROR")
