@@ -73,7 +73,7 @@ class ReadyTests(SandboxTestCase):
         res = self.run_ready(FAILS_ON_BASE + f"\nOWNER = '{addr}'\n")
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("NOT READY email: literal address in an added line of test_mod.py", res.stdout)
-        self.assertIn("Fix: use a reserved name", res.stdout)
+        self.assertIn("Fix: use an address at a reserved domain", res.stdout)
 
     def test_body_without_issue_link_names_fix(self):
         res = self.run_ready(FAILS_ON_BASE, body="- Done: f returns 2. Checked: unittest\n")

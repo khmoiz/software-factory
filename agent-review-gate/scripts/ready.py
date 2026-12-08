@@ -70,7 +70,8 @@ def changed_files(diff):
 
 
 def is_test(path):
-    return os.path.basename(path).startswith("test_") and path.endswith(".py")
+    """A test file, or a fixture the tests read: both stay at the PR head in the base copy."""
+    return (os.path.basename(path).startswith("test_") and path.endswith(".py")) or "/fixtures/" in f"/{path}"
 
 
 def body_problems(repo, title, body):
@@ -131,7 +132,7 @@ def email_problems(diff):
         }
     )
     return [
-        f"email: literal address in an added line of {p}. Fix: use a reserved name such as a@b.example or t@x.test."
+        f"email: literal address in an added line of {p}. Fix: use an address at a reserved domain (.test or .example)."
         for p in files
     ]
 
