@@ -148,9 +148,20 @@ class Fetch(unittest.TestCase):
 
     def test_internal_result_urls_are_dropped(self):
         # review of #165: decoded DuckDuckGo links skipped the host check and printed internal URLs
-        for bad in ("http://127.0.0.1/admin", "http://user:pw@169.254.169.254/", "http://[::1]/", "http://10.0.0.1/x"):
+        for bad in (
+            "http://127.0.0.1/admin",
+            "http://user:pw@169.254.169.254/",
+            "http://[::1]/",
+            "http://10.0.0.1/x",
+            "http://0177.0.0.1/",
+            "http://0x7f.1/",
+            "http://2130706433/",
+            "http://127.1/",
+            "http://0177.0.0.1./",
+        ):
             self.assertIsNotNone(search.unsafe(bad), bad)
         self.assertIsNone(search.unsafe("https://platform.claude.com/docs"))
+        self.assertIsNone(search.unsafe("https://8.8.8.8/"))  # a standard public IP stays
 
     def test_ddg_challenge_falls_to_google(self):
         run, calls = writes(by_engine({search.DDG: DDG_CHALLENGE, search.GOOGLE: GOOGLE_RESULTS}))

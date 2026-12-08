@@ -62,6 +62,13 @@ def unsafe(url):
     if p.hostname.lower() == "localhost" or p.hostname.lower().endswith(".localhost"):
         return f"refused local host in {url!r}"
     # shortcut: DNS can change between this check and the fetch (rebinding); upgrade if the skill ever runs unattended on a server.
+    # a host whose last label is a number is an IP form; only the standard form is judged, the rest
+    # (0177.0.0.1, 0x7f.1, 2130706433) mean different hosts to the resolver and to a browser, so refuse them
+    if re.fullmatch(r"0x[0-9a-f]*|[0-9]+", p.hostname.rstrip(".").rsplit(".", 1)[-1], re.I):
+        try:
+            ipaddress.IPv4Address(p.hostname)
+        except ValueError:
+            return f"refused {url!r}: non-standard IP address form"
     try:  # an IP literal needs no DNS
         addrs = [ipaddress.ip_address(p.hostname.strip("[]"))]
     except ValueError:
