@@ -73,8 +73,7 @@ _RULES = [
         "candor",
         "performed candor",
         re.compile(
-            r"\b(let'?s be honest|let'?s be real|here'?s the thing|"
-            r"truth be told|i'?ll be honest)\b",
+            r"\b(let'?s be honest|let'?s be real|here'?s the thing|" r"truth be told|i'?ll be honest)\b",
             re.I,
         ),
     ),
@@ -123,8 +122,7 @@ _RULES = [
         "negparallel",
         "negative-parallel cadence",
         re.compile(
-            r"\b(it'?s not (just|merely|only)\b.*\bit'?s\b"
-            r"|this isn'?t (just )?about\b.*\bit'?s about\b)",
+            r"\b(it'?s not (just|merely|only)\b.*\bit'?s\b" r"|this isn'?t (just )?about\b.*\bit'?s about\b)",
             re.I,
         ),
     ),
@@ -191,8 +189,7 @@ _RULES = [
         "emphasis_crutch",
         "emphasis crutch",
         re.compile(
-            r"\b(let that sink in|make no mistake|this matters because|"
-            r"here'?s why (that|this) matters)\b",
+            r"\b(let that sink in|make no mistake|this matters because|" r"here'?s why (that|this) matters)\b",
             re.I,
         ),
     ),
@@ -255,8 +252,7 @@ _RULES = [
         "copula",
         "copula avoidance / significance inflation",
         re.compile(
-            r"\b(boasts|(serves|stands) as a "
-            r"(testament|reminder|symbol|cornerstone))\b",
+            r"\b(boasts|(serves|stands) as a " r"(testament|reminder|symbol|cornerstone))\b",
             re.I,
         ),
     ),
@@ -264,8 +260,7 @@ _RULES = [
         "hedgestack",
         "stacked hedges",
         re.compile(
-            r"\b(might|may|could)\s+(possibly|potentially|perhaps)\b"
-            r"|\b(possibly|perhaps)\s+(might|could|may)\b",
+            r"\b(might|may|could)\s+(possibly|potentially|perhaps)\b" r"|\b(possibly|perhaps)\s+(might|could|may)\b",
             re.I,
         ),
     ),
@@ -337,8 +332,7 @@ _EMPOWER_MARKETING = re.compile(
     re.I,
 )
 _EMPOWER_RIDER = re.compile(
-    r"\b(leverag(e|es|ing|ed)|robust|unlock(s|ing|ed)?|harness(es|ing)?|"
-    r"elevate(s|d)?|streamlin(e|es|ed|ing))\b",
+    r"\b(leverag(e|es|ing|ed)|robust|unlock(s|ing|ed)?|harness(es|ing)?|" r"elevate(s|d)?|streamlin(e|es|ed|ing))\b",
     re.I,
 )
 

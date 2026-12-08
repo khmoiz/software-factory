@@ -1,0 +1,97 @@
+# Terminal-style logo (block or line-art wordmark)
+
+For a CLI/TUI project logo in the look of modern terminal tools (block letters, gradients, wires). Design it so that the app can print it at start: characters with one RGB colour per cell. A truecolor terminal draws per-cell gradients, a moving shine and colour animation; only blur (glow) and gradients inside one glyph need an image. Never tell the owner a terminal cannot do an effect before you try it as per-cell colour. The README image and social card are renders of the same cells.
+
+## Rounds (how the owner picks)
+
+The owner chooses by elimination over several rounds. Do not ask open questions; show a numbered contact sheet each round.
+
+1. Round 1: ten different styles on one sheet. Plain figlet `slant`/`standard` reads as a default and gets rejected as not modern; lead with block and half-block fonts plus colour effects.
+2. Next rounds: ten variations of what the owner named ("combine 2 and 7", "font from 6 with the loop words"). Keep the liked element unchanged and vary only the rest.
+3. Colour round: six treatments of the one chosen layout, larger. Then finishes (metal, shine, glow) when asked, with one animated sample.
+   The owner keeps adding layers after a pick (a colour per stage, an effect per stage, a new shape for the icons). Treat each as a new round on the picked design; commit nothing and wire nothing into the README until the owner says it is the logo, then rebuild every asset (still, animation, social card, banner file) from the one generator.
+4. Each sheet: 2-column grid of cards, each with a number, a short name and a one-line caption. Reply with a table (number, name, what changes), one recommendation with the reason, and the known weak spots. State that nothing is in the repo yet.
+5. Motifs from the product itself (its wire, stage words, state symbols and palette) beat generic decoration. The owner picked those every round.
+
+## Build
+
+- Fonts: `brew install figlet`, then download `.flf`/`.tlf` files from `https://raw.githubusercontent.com/xero/figlet-fonts/master/<url-encoded name>` into the scratch folder and call `figlet -w 200 -f <path> <word>`. Useful: `ANSI Shadow`, `ANSI Regular`, `Calvin S` (thin line art), `Bloody`, `DOS Rebel`, `pagga.tlf`, `future.tlf`. Print every font once as text and drop the ones where a letter misreads.
+- Compose on a cell canvas: `dict[(x, y)] -> (char, colour or kind)`. Place art, wires, frames and labels by column, then emit one `<span>` per cell. Tag cells by kind (word, frame, stage) so a colour round only swaps the colour function.
+- Compute frame edges from the art width (labels spread along a fixed-width edge). Hand-typed dash counts break the corners when the word width changes.
+- Auto-size each card: font px = min(cap, card inner width / (columns x 0.602)) for Menlo. Assert in the page that no art box has `scrollWidth > clientWidth`.
+- Each round's generator imports the previous one with `exec(src.split("\nMARKER")[0])` and overrides only what changes (`frame_cell`, palette, page function). Split on the marker with a leading newline: the importing file's own exec line contains the marker in a string, and a bare split cuts that line in half. Do not name a new dict after one the imported code uses (`PALETTES` clashed with the colour table).
+- Print two or three canvases as plain text after rendering: geometry errors show faster in text than in the vision check.
+- Bind the output folder to its own name (`DEST = Path(sys.argv[1])`) before you exec earlier generators: an imported round can reset `sys.argv` or `OUT`, and the final files then go silently to scratch. After a final build, check the mtimes of every file in the destination.
+
+## Rendering pitfalls
+
+- Never make the `<pre>` a flex container: every span becomes a flex item and the page grows to tens of thousands of pixels. Centre with a wrapper div.
+- Full-block letters show hairline seams between rows when drawn as glyphs. Draw each `█` as an inline-block cell with a background (`width:calc(1ch + .6px); height:calc(1lh + .6px)`, negative margins of the same size) and set the line height in whole pixels (`int(font px x 1.164)` for Menlo).
+- Use `grid-template-columns: minmax(0,1fr) minmax(0,1fr)`; plain `1fr` lets a wide `<pre>` push the right column off the image.
+- Smooth metal on thin text: stack two `<pre>` layers in one grid cell. The frame and labels use per-cell colours. The word layer uses `background-clip:text; color:transparent` with a multi-stop vertical gradient squeezed onto the word rows (light, body, dark band, reflection, deep) and a diagonal shine gradient on top driven by a CSS variable. Glow = `filter: drop-shadow(...)`, because `text-shadow` does not show on transparent text.
+- Animated shine: set the CSS variable per frame, `locator.screenshot()` each frame, then ffmpeg `palettegen`/`paletteuse` to a GIF. Sweep about 1.2 s, rest about 1.8 s. Vision-check a tile of a sweep frame, a later sweep frame and the rest frame.
+- A blend between two distant hues (amber to blue) goes muddy in RGB. Add a middle stop and say that it is outside the palette.
+
+## Terminal version and animation
+
+- Ship three files from the generator: the plain characters (`banner.txt`), the same with ANSI RGB codes (`banner.ansi`), and the PNG render. The app change belongs to the code worker: hand over these files and the rule, not Rust.
+- Banner rule for the app: the banner shows only when stdout is a terminal; plain/JSON/check output and a pipe get none, because scripts read `--version`. On a terminal: `banner.ansi` only when the theme is truecolor and `NO_COLOR` is unset (the file is 24-bit RGB; 256-colour terminals such as Terminal.app show wrong colours), else `banner.txt`. Detect help/version with the arg parser's own result (clap `try_parse` error kinds), not an argv scan, so `-hV`, `-- --help` and usage errors behave. The key that ends a splash is consumed except a quit key, so the splash cannot change app state. Ask where it shows; the owner may want a split test: put both placements (above `--help`/`--version`, and a 1 s splash on open that any key ends while the key still acts) in one PR, and remove the loser in a later PR.
+- Check the banner as a terminal sees it without tmux: `script -q /dev/null ./target/release/<bin> --version` gives a pty; the same command piped must stay plain.
+- Prove terminal drawing with a `--play` mode in the generator, run inside `tmux -L <name>` and read back with `capture-pane`.
+- Colour with meaning: when the logo names stages, give each stage one colour (symbol in the full colour, word in a lighter tint) and one effect that matches what the stage does (slow breath for planning, fast blink for running, a glyph turn for review, a heartbeat for rework). One light moves round the frame, its trail takes the colour of the stage it is in, and the other stages dim.
+- An animation frame is a function of time that returns `(char, colour)` per cell. Keep glyph swaps to characters of the same width that the font has (`◆`/`◇`); a fallback-font glyph shifts the row.
+- Check an animation with one frame per stage stacked into one image (`ffmpeg ... vstack`), and ask vision which label is lit and where the light is in each. Say that timing was not checked by eye.
+
+## Shapes from box characters
+
+- Build raised shapes (crown points, mounts, tabs) from light box-drawing lines and arcs: gem on row 0, `╭┴╮` on row 1, `╯ ╰` cut into the line on row 2. These join exactly in every terminal font.
+- Diagonal strokes (`╱ ╲`) leave gaps at their ends and miss the line below; do not use them for outlines.
+- In the terminal a gem is one cell (`◆`). Two-row stones made of triangle, quarter-block or half-block characters show a seam, read as stacked blocks, and blow the icon up to three times its size; do not offer them.
+
+## Gem icons in the image versions
+
+- Two stages with the same silhouette (`▷` and `▶`) differ only by colour; the owner asks for one to change. Offer Menlo glyphs with a distinct silhouette as one numbered sheet (`■` square cut, `▲`, `✦` star; `●` clashes with gold corner nodes) by overriding `outline(stage)` and the stage's cell glyph (in every cell dict the generator restores from). Say that the app's pages use the same symbol and must change with it. Before you offer a glyph, grep the app for it: a glyph that already has a meaning there (`▲` = amber/stuck) clashes, so ask which one moves before you build.
+- Keep the symbol the owner has (`▷ ▶ ◆ ◀`) and lay an inline SVG of the same outline over its cell (`.gem{position:relative;color:transparent}`, `svg{position:absolute;overflow:visible}`). Frame, labels and word stay character cells.
+- Size the SVG from the symbol's ink box, measured in the page: canvas `measureText` with the cell's computed font gives `actualBoundingBox*`; SVG size = ink size x the requested scale, centred on the ink centre. Assert the ratio for every icon before saving the PNG, and report the measured px.
+- Facets: a centre table (outline scaled 0.5 about the centroid) plus three facets per edge (corner, edge midpoint, table corner), each shaded by which way it faces with the light at the top left, plus a small white sparkle on the table. A triangle cut like this is a trilliant and reads as a gem; two flat halves read as a play icon.
+- An outlined symbol (`▷`) stays a full stone with a heavier bright rim; a see-through stone stops reading as a gem.
+- Style set to offer: trilliant, brilliant with fire (some facets tinted gold/ice/rose), cabochon (radial gradient, gloss ellipse, rounded joins), gold bezel with prongs, wireframe (facet lines only), glow. At about 20 px the fire and bezel detail mostly disappear; say so.
+- Glow: CSS `filter: drop-shadow(0 0 5px C) drop-shadow(0 0 12px C) drop-shadow(0 0 22px C)` on the `<svg>`, scaled by alpha. An SVG `feGaussianBlur` is in viewBox units and shrinks to a faint halo at icon size.
+
+## Frame line styles
+
+- Map the frame characters per style (`─│╭╮╰╯` to heavy `━┃┏┓┗┛`, double `═║╔╗╚╝`, dashed `╌╎`, dotted `┈┊`) and colour per cell. Polished gold = colour from deep to light gold by `cos` of the position round the loop, brightest at the top left. A jewel line blends between the colours of the stages either side.
+- Ornaments (beads, fleur-de-lis) go by straight run: split each row and column of line cells into runs and space ornaments evenly inside each run, one plain cell kept at each end. A position modulo rule bunches them near gaps.
+- Victorian studies that read as elegant: floral corners `❦`, printer's florals `☙ ❧` where the rule meets a label, double rule with `❖` corners, `⚜` mid-run between labels, and a double rule with lozenge corners plus florals (regal). A tapered heavy-to-fine rule reads modern; a double rule stepping down with `╡ ╞` reads as circuit symbols; stacking every ornament reads cluttered.
+- Before using any ornament, check the terminal font has the glyph (Swift `CTFontGetGlyphsForCharacters` on `Menlo-Regular`, compiled with `swiftc`): a fallback-font glyph has another width and kinks the frame. Menlo has `❦ ❧ ☙ ❖ ⚜ ✧ ✦ ✥ ◈ ❈ ⟨ ⟩ « » ‹ ›` and the line sets; it lacks `⊰ ⊱ ※ ∿ ⟡`.
+- Palette check on every frame round: a red and a green stone side by side on gold reads as Christmas, and florals make it worse. Fix it with the metal, not the ornaments: a silver loop (cos-shaded deep to light silver) with gold only as accents, and cool stones (sapphire, aquamarine, amethyst, rose quartz). Antique (jade, garnet, old gold) goes muddy. Say that changing a stage's colour changes its meaning (rework loses its warning red) and the app's pages would need the same colours.
+- Thicker word or loop: swap to heavy line characters (`─│┌┐└┘├┤┬┴┼` to `━┃┏┓┗┛┣┫┳┻╋`). Do not use bold weight: a terminal's bold font breaks box characters into dashes and does not thicken them. Heavy lines have no rounded corners in any font; say so.
+- Corner nodes (`●` in gold) in place of the corner characters: in a cell grid the side line stops half a cell short of a centred dot, in the terminal too. In the image, close it by stacking in the node cell a clipped half of the side glyph (`clip-path: inset(50% 0 0 0)` for top corners, `inset(0 0 50% 0)` for bottom) and a clipped half of the top/bottom glyph, absolutely positioned under the dot (`z-index`). The terminal banner keeps the gap; say so.
+- Gem glow on the line: colour each line cell by distance to the nearest gem (`d = hypot(dx, 2*dy)`, because cells are twice as tall as wide; `w = exp(-d/3)`), mix silver toward the gem colour by `0.18*w` and add `text-shadow` in the gem colour with alpha about `0.35*w` and `0.18*w`. Image only.
+- The metal must stay the metal. Gem light is a faint tint next to each gem, never a wash: at `0.6*w` mixing and full-strength word lighting the owner said the silver was gone. When asked to make the glow reach another element "in a similar fashion", match the line's subtle amount; do not raise it until vision calls it equal.
+- Gem light on the word: per-cell colours step across a 3-row word, and per-letter drop-shadows leave seams. Use one shared light field: word spans get `background-image: var(--lights); background-attachment: fixed; background-clip: text; color: transparent`, where `--lights` (set in JS from the measured gem rects) is one flat `radial-gradient(ellipse ...)` per gem. Keep the word's own colouring as the base: give each span `background-color: <its original per-cell colour>` (background-clip clips it with the image layers) and put only the radials in `--lights`. Replacing the base with a new smooth silver gradient lost the two-tone word the owner liked, and they asked for it back. Flat ellipses (wide, about one word-height tall) make top gems light the top rows and bottom gems the bottom; round circles let the first-listed gradient paint over the rest. Subtle stops: `C38, C14 40%, C00 65%`. Halo = a blurred copy of the same `<pre>` behind it (`filter: blur(6px); opacity: .2`, non-word spans `visibility:hidden`). The field is page-fixed, so render one card per page and stack the PNGs with PIL for a sheet.
+- When the owner asks for a glow change in percent ("reduce by 20%"), scale the alpha of every drop-shadow layer by that factor and keep the radii.
+- For glow variations, show a numbered intensity scale, not mixed treatments: 0 = no glow anywhere (gem halos off too), top = the strongest render the owner already rejected, even steps between. Drive every knob (line tint, line reach, word-light stops and alphas, halo opacity/saturation/brightness, gem halo on/off) from one JSON env var (`GLOW`) with the current look as defaults, interpolate with `t = (n/N) ** 0.6` (linear steps bunch at the low end), and render one card per level. Say which neighbouring levels look alike. Level 0 should equal the owner's reference look (flat word and loop, only gems glowing); expect the pick near the low end.
+- When the owner answers with a cropped screenshot ("this one"), vision-check the crop against your candidates before re-rendering: a crop of a sheet option is a pick, not a defect report.
+- When the owner picks one card to work on ("do it for #4"), render only that card, large, on its own page; stop re-rendering the whole sheet.
+- A centred middle element needs an odd total width. Make the word odd (one extra space at a natural break) instead of shifting it. A label with an even number of letters sits half a cell off its mount; say so, it cannot be fixed in a grid.
+
+## Small app icon
+
+- Round order: run the `unslop` audit on any rejected icon round first and name the signs (glow, gradient metal, glossy facets, tile, too many hues at 16 px), then draw flat marks.
+- Draw on a 16x16 pixel dict (`(x, y) -> colour`) with helpers for rect, clear and a stepped down-triangle; emit one `<rect>` per pixel (width/height `1.02` to hide seams) in an SVG with `shape-rendering="crispEdges"` and `viewBox="0 0 16 16"`. Keep strokes 2 px, the mark centred (equal side margins), the accent a 2x2 block.
+- Light-mode swatch: swap silver for a dark ink (`#3B4048`) so the mark stays visible on GitHub light pages.
+- At 16 px a gold or blue accent of 1-2 px disappears; say so and let the silver shape carry the mark.
+- Monogram letters on the grid: a lowercase l = stem plus a short foot; a v must close in a point on the baseline (arms step in, last row 2 px). A 2-row 2-px foot under the arms reads as Y, and a solid triangle does not read as a letter. Give the l an ascender above an x-height v: two letters of equal height with slab serifs read as the numeral IV.
+- A style reference ("GTA IV style") means its traits: heavy slab-serif letters, a hard double outline, the cover-art panel. Use a 32 grid so outlines have room (grow the letter set one ring per outline). When the owner asks to mix it with the brand, put the logo's parts back: its loop as the panel border, the word's two-tone silver by row band, the stage marks and gold accent. Outlines in gold or dark letters on a dark tile turn to smudge at 32 px.
+- Stage marks as the loop's corners: use a 40 grid, inset the loop so each corner point is a mark centre, run the loop lines centre to centre, then draw the marks last so every line meets its mark with no gap. Shapes by predicate in an s x s box (diamond `|u-c|+|v-c| <= r`; triangles by distance from the apex side). A two-facet cut (lighter upper-left half, deeper lower-right) is the owner's pick even though it reads muddy below 64 px; offer flat and cut side by side.
+- The 40-grid icon turns to a blob at 16 px: draw the favicon on its own 16 grid (same letters, the stage colours as 2x2 corner dots, no loop lines), export `icon-{512..32}.png` with Playwright `omit_background=True`, and build `favicon.ico` with PIL from the 16 and 32 PNGs. Preview the favicon zoomed with `Image.NEAREST` beside its real size on dark and light.
+
+## Letterform rules
+
+- A box-drawing diagonal (`╲ ╱`) moves one column per row and fills the whole cell height, so a diagonal letter is wider and taller than the box letters and has only a thin weight (no heavy diagonals exist). Do not redraw letters with diagonals unasked.
+- Do not mix diagonals with box stubs in one letter (`┬  ┬` over `╲  ╱`): the stub ends mid-cell and the diagonal starts at the corner, so the letter reads as separate pieces.
+- Do not thicken diagonals with `font-weight:700`: Menlo Bold lacks `╲ ╱`, the fallback font has another width and shifts that row, which breaks the frame's right edge.
+- When figlet letters touch (v-i-e in Calvin S), build the word from per-letter glyph lists joined with one space. Do not zip separate `figlet` calls per letter: the rows have different lengths and the glyphs shear.
+- In the pixel box font the stepped V (`┬  ┬ / └┐┌┘ / └┘`) reads as Y ("LOOPYIEW"), and every box-only 3-row V variant also reads as Y. The one legible option is a full 3-row diagonal V (`╲    ╱ /  ╲  ╱  /   ╲╱  `) with a wider W (`┬ ┬ ┬ / │ │ │ / └─┴─┘`) to balance it. Offer it as a numbered option with its cost (thin V, slightly taller than the box letters, same in the terminal); do not apply it unasked. Load glyph trials through an env JSON override of the glyph table (`GLYPHS`) so one generator renders every variant.
+- The vision checker flags letter shapes the owner did not complain about. Report such a finding as a known weak spot. Do not change a font the owner picked unless the owner asks; a silent redesign gets questioned.
