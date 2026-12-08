@@ -46,7 +46,8 @@ The search prints numbered URLs. The read prints the main text of each page and 
 
 ## Pitfalls
 
-- DuckDuckGo uses the lite page. Each result is a redirect link. The script decodes the target URL from it, with no more requests.
+- DuckDuckGo uses the lite page (`lite.duckduckgo.com/lite/`). Each result is a redirect link. The script decodes the target URL from it, with no more requests. Do not change to `html.duckduckgo.com/html/`: it gives a 202 and a picture challenge to scripts.
+- The engine order is the owner's choice. Keep it when you change an engine.
 - Google gives no result links to a script that gets a JavaScript page. Then the next engine runs.
 - Bing gives each result as a redirect link. The script decodes the target URL from the link, with no more requests.
 - Brave often shows only the domain of a result. The script marks these results `(domain only)`. Read the domain and find the page, or search again with more exact words.

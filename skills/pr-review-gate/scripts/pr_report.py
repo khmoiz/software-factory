@@ -56,6 +56,8 @@ FIXED_RE = re.compile(r"fixed in\s+[0-9a-f]{7,40}", re.IGNORECASE)
 BLOCKER_TAG_RE = re.compile(r"^\s*(?:([A-Za-z][A-Za-z /&-]*?)\s+)?(?:Blocker|B)\s*(\d+)\b", re.IGNORECASE)
 LOCATION_RE = re.compile(r"[\w./-]+\.\w+:\d+")
 OVERRIDE_RE = re.compile(r"^\s*Orchestrator: gate override\s+(.*\S)\s*$")
+INTERVENTION_KINDS = ("fix", "override", "rereview", "body-edit", "hand-merge", "rebase", "close", "other")
+INTERVENTION_RE = re.compile(r"^\s*Orchestrator: intervention\s+([a-z-]+):\s*(.*\S)\s*$")
 HEAD_RE = re.compile(r"^\s*Head:\s*([0-9a-f]{40})\b")  # the head the reviewer names (#116 item 15)
 
 
@@ -303,6 +305,27 @@ def required_rows(plan, roles):
     return rows
 
 
+def count_interventions(comments):
+    """(counts per kind, bad kinds) from trusted comments. One line per comment counts: the first intervention or override line."""
+    counts = {k: 0 for k in INTERVENTION_KINDS}
+    bad = set()
+    for c in comments:
+        if not trusted(c):
+            continue
+        for ln in (c.get("body") or "").splitlines():
+            m = INTERVENTION_RE.match(ln)
+            if m and m.group(1) in INTERVENTION_KINDS:
+                counts[m.group(1)] += 1
+            elif m:
+                bad.add(m.group(1))
+            elif OVERRIDE_RE.match(ln):
+                counts["override"] += 1
+            else:
+                continue
+            break
+    return counts, bad
+
+
 def summarise(meta, comments, files, commits, checks, plan=None, titles=None, now=None, base_merges=frozenset()):
     """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result."""
     checks = [r for r in checks if check_key(r.get("name", "")) not in IGNORED_CHECKS]
@@ -328,6 +351,7 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
     fixes = []  # (index, line) for every worker line with `fixed in`
     orchestrator = []  # (line, link)
     followups = []  # (role, text, link)
+    interventions, bad_kinds = count_interventions(kept)
 
     for idx, c in enumerate(kept):
         lines = (c.get("body") or "").splitlines()
@@ -358,6 +382,12 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
                 login = (c.get("user") or {}).get("login", "")
                 override = {"login": login, "reason": m.group(1), "link": link}
 
+    if bad_kinds:
+        print(
+            f"warning: unknown intervention kind(s) {', '.join(sorted(bad_kinds))} not counted; "
+            f"valid kinds: {', '.join(INTERVENTION_KINDS)}",
+            file=sys.stderr,
+        )
     roles = []
     blockers_out = []
     pushed = last_push(commits, base_merges)
@@ -462,6 +492,7 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
             if not CONVENTIONAL_RE.match(c["commit"]["message"].splitlines()[0])
         ],
         "override": override,
+        "interventions": interventions,
         "orchestrator": orchestrator,
         "checks": check_rows,
         "files": files,
