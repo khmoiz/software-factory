@@ -21,6 +21,7 @@ REVERT_SHA = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
 SUPERSEDES = re.compile(r"^Supersedes: #(\d+) Reason: (conflict|stale|scope|other)$", re.M)
 FIXES = re.compile(r"^Fixes-PR: #(\d+)$", re.M)
 CLOSE_REASON = re.compile(r"^Closed: (.+)$", re.M)
+SQUASH_REVERT = re.compile(r'^Revert ".*\(#(\d+)\)"')
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 KINDS = ("closed", "superseded", "reverted")
 
@@ -64,9 +65,15 @@ def compute(prs, comments, log, now, since_days=None):
         num = pr_of_sha(target)
         if num is not None:
             reverted[num] = True
+    for _sha, subject, _body in log:
+        match = SQUASH_REVERT.match(subject)
+        if match and int(match.group(1)) in by_num:
+            reverted[int(match.group(1))] = True
 
     superseded = {}
     for p in prs:
+        if p.get("authorAssociation") not in TRUSTED:
+            continue
         for num, reason in SUPERSEDES.findall(p.get("body") or ""):
             superseded.setdefault(int(num), reason)
 
@@ -156,6 +163,19 @@ def fetch(repo, clone_root):
             ]
         )
     )
+    assoc_out = _run(
+        [
+            "gh",
+            "api",
+            f"repos/{repo}/pulls?state=all&per_page=100",
+            "--paginate",
+            "--jq",
+            ".[] | [.number, .author_association] | @tsv",
+        ]
+    )
+    assoc = {int(n): a for n, a in (line.split("\t") for line in assoc_out.splitlines() if line)}
+    for p in prs:
+        p["authorAssociation"] = assoc.get(p["number"])
     comments = {}
     for p in prs:
         if p["state"] == "CLOSED" and not p.get("mergedAt"):

@@ -16,12 +16,13 @@ def days_ago(n):
     return (NOW - dt.timedelta(days=n)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def pr(number, state="OPEN", merged=None, created=1, body="", oid=None):
+def pr(number, state="OPEN", merged=None, created=1, body="", oid=None, assoc="MEMBER"):
     return {
         "number": number,
         "title": f"PR {number}",
         "state": state,
         "body": body,
+        "authorAssociation": assoc,
         "createdAt": days_ago(created),
         "mergedAt": days_ago(merged) if merged is not None else None,
         "mergeCommit": {"oid": oid} if oid else None,
@@ -80,6 +81,20 @@ class ComputeTest(unittest.TestCase):
         self.assertEqual(rj.compute(prs, {}, log, NOW)["counts"]["reverted"], 0)
         log = rj.parse_log('eee111\x1fRevert "thing"\x1fThis reverts commit fff0000.\x1e')
         self.assertEqual(rj.compute(prs, {}, log, NOW)["counts"]["reverted"], 1)
+
+    def test_squash_revert_title_maps_to_pr_number(self):
+        prs = [pr(9, merged=10, created=11, oid="fff0000")]
+        log = rj.parse_log('eee1111\x1fRevert "feat: x (#9)"\x1f\x1e')
+        self.assertEqual(rj.compute(prs, {}, log, NOW)["counts"]["reverted"], 1)
+
+    def test_supersedes_from_non_member_is_ignored(self):
+        prs = [
+            pr(3, state="CLOSED", created=10),
+            pr(5, created=2, body="Supersedes: #3 Reason: conflict", assoc="NONE"),
+        ]
+        r = rj.compute(prs, {}, [], NOW)
+        self.assertEqual(r["counts"]["superseded"], 0)
+        self.assertEqual(r["reasons"], {"closed:unknown": 1})
 
 
 if __name__ == "__main__":
