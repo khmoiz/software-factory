@@ -25,7 +25,7 @@ Post ONE comment. Write the body file (under ~/.hermes/cache/scratch, a name wit
 
 {role_name}: PASS | CHANGES
 Head: <full 40-character sha you reviewed: the --head sha preflight gave you>. (always the second line; the gate keeps a PASS across a clean base merge only with this line)
-Cause: <one tag: missed-item, failed-run, wrong-data, process, ui, security, other>. (CHANGES only; pick the one cause of the first rejection.)
+Cause: <one tag: missed-item, wrong-data, failed-run, security, process, scope, test-gap, other>. (CHANGES only, required: the gate refuses a CHANGES verdict without a valid Cause line; pick the one main cause.)
 Checked: <command> gives <result>.            (at most 2 lines; Blocker lines come first when lines run out)
 Blocker: <file:line> <problem>. Fix: <fix>.        (one line per blocker)
 Follow-up: <not blocking>.                         (at most 3 lines)

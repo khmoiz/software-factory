@@ -21,7 +21,9 @@ class CauseModelLineTest(unittest.TestCase):
         # Round 1 of PR 117: the brief had no Cause or Model line, so records got cause 'other' and model null.
         with open(BRIEF) as f:
             text = f.read()
-        self.assertIn("\nCause: <one tag: missed-item, failed-run, wrong-data, process, ui, security, other>.", text)
+        self.assertIn(
+            "\nCause: <one tag: missed-item, wrong-data, failed-run, security, process, scope, test-gap, other>.", text
+        )
         self.assertIn("\nModel: <the model you run on, e.g. claude-haiku-5-5>.", text)
         body = "Software dev: CHANGES\nCause: wrong-data\nModel: claude-haiku-5-5\nB: a.rs:1 bad. Fix: fix it."
         cause, models = gate.verdict_facts([comment(1, body)])

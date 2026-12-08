@@ -150,7 +150,7 @@ class GateMainTests(SandboxTestCase):
         self.assertIn("review gate: pass", out)
 
     def test_one_changes_prints_role_line(self):
-        extra = [comment(900, "Security: CHANGES\nB: src/a.rs:1 bad name.")]
+        extra = [comment(900, "Security: CHANGES\nCause: process\nB: src/a.rs:1 bad name.")]
         rc, out = gate_run(pr41(extra), OK_STATUS)
         self.assertEqual(rc, 1)
         self.assertIn("role Security: CHANGES", out)
@@ -191,7 +191,7 @@ class GateMainTests(SandboxTestCase):
 
     def test_untrusted_fixed_in_does_not_clear_blocker(self):
         extra = [
-            comment(900, "Security: CHANGES\nB: a.rs:1 bad"),
+            comment(900, "Security: CHANGES\nCause: process\nB: a.rs:1 bad"),
             comment(901, "B1 (a.rs:1): fixed in abc1234", login="stranger", association="NONE"),
         ]
         rc, out = gate_run(pr41(extra), OK_STATUS)
@@ -256,7 +256,7 @@ class GateMainTests(SandboxTestCase):
         self.assertEqual(rc, 0)
 
     def test_round_cap_line(self):
-        extra = [comment(900 + i, "Security: CHANGES\nB: a.rs:1 x") for i in range(3)]
+        extra = [comment(900 + i, "Security: CHANGES\nCause: process\nB: a.rs:1 x") for i in range(3)]
         rc, out = gate_run(pr41(extra), OK_STATUS)
         self.assertEqual(rc, 1)
         self.assertIn("role Security: round cap: orchestrator decides", out)
@@ -703,7 +703,7 @@ class RolesOnlyTests(SandboxTestCase):
         self.assertEqual(data["unmet"], [])
 
     def test_roles_only_still_fails_on_changes(self):
-        extra = [comment(900, "Security: CHANGES\nB: a.rs:1 bad")]
+        extra = [comment(900, "Security: CHANGES\nCause: process\nB: a.rs:1 bad")]
         rc, out = gate_run(
             pr41(extra), [], argv=("41", "--repo", "khmoiz/loopview", "--rules", "r.toml", "--roles-only")
         )
