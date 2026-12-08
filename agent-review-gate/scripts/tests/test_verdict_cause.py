@@ -118,6 +118,37 @@ class VerdictCountTests(unittest.TestCase):
         self.assertIn("opus=1", buf.getvalue())
 
 
+class RequiredCauseTests(SandboxTestCase):
+    LIST = "missed-item, wrong-data, failed-run, security, process, scope, test-gap, other"
+
+    def test_changes_with_no_cause_is_refused_and_names_the_list(self):
+        rc, out = gate_run(pr41([comment(900, "Security: CHANGES\nB: src/a.rs:1 bad name.")]), OK_STATUS)
+        self.assertEqual(rc, 1)
+        self.assertIn("role Security: missing (a CHANGES verdict needs", out)
+        self.assertIn(self.LIST, out)
+
+    def test_bad_cause_is_refused(self):
+        rc, out = gate_run(pr41([comment(900, "Security: CHANGES\nCause: ui\nB: src/a.rs:1 bad.")]), OK_STATUS)
+        self.assertIn("role Security: missing", out)
+        self.assertIn(self.LIST, out)
+
+    def test_valid_cause_is_a_normal_changes(self):
+        for tag in ("scope", "test-gap"):
+            extra = comment(900, f"Security: CHANGES\nCause: {tag}\nB: src/a.rs:1 bad.")
+            rc, out = gate_run(pr41([extra]), OK_STATUS)
+            self.assertIn("role Security: CHANGES", out)
+            self.assertEqual(gate.verdict_facts([extra])[0], tag)
+
+    def test_later_pass_clears_the_refusal(self):
+        roles = gate.no_cause_roles([comment(1, "Security: CHANGES"), comment(2, "Security: PASS")])
+        self.assertEqual(roles, frozenset())
+
+    def test_non_member_comment_does_not_change_the_cause_check(self):
+        member = comment(1, "Security: CHANGES\nB: a.rs:1 bad")
+        outsider = comment(2, "Security: CHANGES\nCause: scope", association="NONE")
+        self.assertEqual(gate.no_cause_roles([member, outsider]), frozenset({"security"}))
+
+
 class BackfillFieldsTests(SandboxTestCase):
     def setUp(self):
         super().setUp()

@@ -119,7 +119,8 @@ def first_pass_of(comments):
 
 # (repo, PR) whose merge added the Fixes-PR line; PRs merged before it have no fix line
 FIXES_PR_CUTOFF = ("khmoiz/software-factory", 125)
-CAUSES = ("missed-item", "failed-run", "wrong-data", "process", "ui", "security", "other")
+CAUSES = ("missed-item", "wrong-data", "failed-run", "security", "process", "scope", "test-gap", "other")
+OLD_CAUSES = ("ui",)  # tags of old comments: backfill still records them, the gate no longer accepts them
 CAUSE_RE = re.compile(r"^\s*Cause:\s*(\S+?)[.,;:!]*\s*$", re.MULTILINE)
 MODEL_RE = re.compile(r"^\s*Model:\s*(\S.*?)[.,;:!]*\s*$", re.MULTILINE)
 
@@ -142,10 +143,22 @@ def verdict_facts(comments):
         role, verdict = found
         if verdict == "CHANGES" and cause is None:
             tag = CAUSE_RE.search(body)
-            cause = tag.group(1) if tag and tag.group(1) in CAUSES else "other"
+            cause = tag.group(1) if tag and tag.group(1) in CAUSES + OLD_CAUSES else "other"
         model = MODEL_RE.search(body)
         models[role] = model.group(1) if model else None
     return cause, models
+
+
+def no_cause_roles(comments):
+    """Roles whose latest non-bot verdict is CHANGES with no valid `Cause:` line. The gate counts them as not answered."""
+    latest = {}
+    for c in comments:
+        trusted = pr_report.trusted(c) and not pr_report.is_bot(c)
+        found = pr_report.verdict_line(c.get("body")) if trusted else None
+        if found:
+            tag = CAUSE_RE.search(c.get("body") or "")
+            latest[found[0]] = found[1] == "CHANGES" and not (tag and tag.group(1) in CAUSES)
+    return frozenset(role for role, bad in latest.items() if bad)
 
 
 def pr_diff(repo, base, head):
@@ -307,12 +320,17 @@ def backfill(repo, limit=None):
     return 0
 
 
-def unmet(summary, statuses, require, roles_only=False):
-    """Pure: return one line per unmet condition."""
+def unmet(summary, statuses, require, roles_only=False, no_cause=frozenset()):
+    """Pure: return one line per unmet condition. no_cause: roles from no_cause_roles()."""
     lines = []
     for row in summary["required"]:
         role = row["role"]
         rounds = (pr_report.find_role(summary["roles"], role) or {}).get("round", 0)
+        if row["status"] == "CHANGES" and role.lower() in no_cause:
+            lines.append(
+                f'role {role}: missing (a CHANGES verdict needs a line "Cause: <tag>", tag one of: {", ".join(CAUSES)})'
+            )
+            continue
         if row["status"] == "PASS":
             if (pr_report.find_role(summary["roles"], role) or {}).get("stale"):
                 lines.append(f"role {role}: PASS before last push (fix asked, or level rose)")
@@ -441,7 +459,7 @@ def main(argv=None):
         print(str(exc), file=sys.stderr)
         return 1
 
-    lines = unmet(summary, statuses, require, args.roles_only)
+    lines = unmet(summary, statuses, require, args.roles_only, no_cause_roles(data["comments"]))
     override = summary["override"]
     passed = override is not None or not lines
     record_verdicts(args.repo, args.pr, head, summary, data["comments"], patch, fixes_pr_of(data["meta"].get("body")))
