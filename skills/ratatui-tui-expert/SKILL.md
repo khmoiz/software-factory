@@ -62,5 +62,4 @@ Core UX rules:
 - https://ratatui.rs/examples/widgets/{chart,barchart,canvas,gauge,sparkline}/
 - https://ratatui.rs/concepts/ and https://ratatui.rs/recipes/ (pages named in each reference)
 - https://clig.dev/ , https://no-color.org/
-- Full list with dates: `../tui-research.md`
-- Fable review (compile result, weak round 1 options, round 2 directions): `../review-fable.md`. Compiled sketches: `../sketch-check/src/`. Images: `../shots/`.
+- Fable review (compile result, weak round 1 options, round 2 directions): `references/review-fable.md`.
