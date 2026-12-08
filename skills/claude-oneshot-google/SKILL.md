@@ -25,4 +25,4 @@ Every cell value passes through the model as output tokens. Fine for small sheet
 ## Rules
 
 - Never share, trash or overwrite an existing file without the owner's go-ahead.
-- The CLI sign-in expires about 2026-12-03 to 2026-12-06; the owner runs `claude auth login`.
+- If the sign-in fails, the owner runs `claude auth login`.
