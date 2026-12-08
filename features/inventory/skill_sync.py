@@ -9,18 +9,37 @@ import filecmp
 import pathlib
 import shutil
 import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+class DuplicateSkill(Exception):
+    pass
 
 
 def _skill_dirs(base):
     if not base.is_dir():
         return {}
-    return {p.parent.name: p.parent for p in base.rglob("SKILL.md") if "__pycache__" not in p.parts}
+    out = {}
+    for p in sorted(base.rglob("SKILL.md")):
+        if "__pycache__" in p.parts:
+            continue
+        name = p.parent.name
+        if name in out:
+            raise DuplicateSkill(f"duplicate skill name {name!r}: {out[name]} and {p.parent}")
+        out[name] = p.parent
+    return out
 
 
 def _files(d):
-    return {p.relative_to(d) for p in d.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
+    return {
+        p.relative_to(d) for p in d.rglob("*") if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts
+    }
+
+
+def _links(d):
+    return {p.relative_to(d) for p in d.rglob("*") if p.is_symlink()}
 
 
 def _repo_time(root, path):
@@ -38,6 +57,8 @@ def sync(home, root, dry_run):
     repo = _skill_dirs(root / "skills")
     lines = []
     for name in sorted(set(live) & set(repo)):
+        for rel in sorted(_links(live[name]) | _links(repo[name])):
+            lines.append(f"{name}/{rel.as_posix()}: skipped symlink")
         for rel in sorted(_files(live[name]) | _files(repo[name])):
             lf = live[name] / rel
             rf = repo[name] / rel
@@ -64,11 +85,16 @@ def main(home=None, root=None, argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dry-run", action="store_true", help="print the copies, change nothing")
     args = ap.parse_args(argv)
-    for line in sync(
-        pathlib.Path(home) if home else pathlib.Path.home(),
-        pathlib.Path(root) if root else ROOT,
-        args.dry_run,
-    ):
+    try:
+        lines = sync(
+            pathlib.Path(home) if home else pathlib.Path.home(),
+            pathlib.Path(root) if root else ROOT,
+            args.dry_run,
+        )
+    except DuplicateSkill as e:
+        print(f"skill_sync: {e}", file=sys.stderr)
+        return 1
+    for line in lines:
         print(line)
     return 0
 

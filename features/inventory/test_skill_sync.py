@@ -6,7 +6,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 import skill_sync
 
@@ -84,6 +84,33 @@ class SkillSyncTest(unittest.TestCase):
         self._write(self.live / "SKILL.md", "a", mtime=OLD)
         self._run()
         self.assertTrue((self.repo / "extra.md").exists())
+
+    def test_symlink_not_copied(self):
+        secret = self.tmp / "secret.txt"
+        secret.write_text("token")
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        os.symlink(secret, self.live / "leak.md")
+        out = self._run()
+        self.assertIn("foo/leak.md: skipped symlink", out)
+        self.assertFalse((self.repo / "leak.md").exists())
+        self.assertFalse((self.repo / "leak.md").is_symlink())
+
+    def test_duplicate_skill_name_refused(self):
+        other = self.home / ".hermes/skills/dup/foo"
+        self._write(other / "SKILL.md", "x")
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)
+        err = io.StringIO()
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = skill_sync.main(home=self.home, root=self.root, argv=[])
+        self.assertEqual(rc, 1)
+        self.assertIn(str(self.live), err.getvalue())
+        self.assertIn(str(other), err.getvalue())
+        self.assertEqual(out.getvalue(), "")
 
 
 if __name__ == "__main__":
