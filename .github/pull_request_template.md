@@ -20,6 +20,8 @@ Closes #
 Fixes-PR: #N or none
 <!-- Bug fix only: the merged PR that let this bug through, same repo. Not from a merged PR: write `Fixes-PR: none`. A fix title needs one of the two. -->
 
+<!-- Replaces an older PR: one line `Supersedes: #N Reason: conflict|stale|scope|other`. Delete the line when none. -->
+
 ## Acceptance
 
 <!-- One line per acceptance item of the linked issue, copied word for word. Done: <item>. Checked: <command> gives <result>. Or Skipped: <item>. Reason: <reason>. With Closes, no Skipped: line. -->
