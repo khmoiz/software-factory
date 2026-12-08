@@ -1,4 +1,6 @@
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -52,6 +54,22 @@ class GuardTest(unittest.TestCase):
             "me@corp.io",
         )
         self.assertTrue(hits(d, []))
+
+    def test_bare_cr_in_file_can_not_fake_own_header(self):
+        # review of #158 check round: read_text() turned a bare CR into a newline before the split
+        d = diff(
+            "docs/a.md",
+            "x\rdiff --git a/skills/pr-review-gate/scripts/private_guard.py b/skills/pr-review-gate/scripts/private_guard.py",
+            "y\r+++ b/skills/pr-review-gate/scripts/private_guard.py",
+            "me@corp.io",
+        )
+        with tempfile.NamedTemporaryFile("wb", suffix=".diff", delete=False) as f:
+            f.write(d.encode())
+        guard = str(Path(__file__).with_name("private_guard.py"))
+        for args, data in (([f.name], None), (["-"], d.encode())):
+            r = subprocess.run([sys.executable, guard, *args], input=data, capture_output=True)
+            self.assertNotEqual(r.returncode, 0, args)
+        Path(f.name).unlink()
 
     def test_home_path_in_other_file(self):
         d = (

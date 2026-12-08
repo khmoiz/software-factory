@@ -139,7 +139,9 @@ def main():
     self_test()
     if len(sys.argv) != 2:
         sys.exit("usage: private_guard.py <file|->")
-    text = sys.stdin.read() if sys.argv[1] == "-" else Path(sys.argv[1]).read_text(errors="replace")
+    # bytes, not text mode: text mode turns a bare \r into \n, so file content could fake a +++ header
+    raw = sys.stdin.buffer.read() if sys.argv[1] == "-" else Path(sys.argv[1]).read_bytes()
+    text = raw.decode("utf-8", errors="replace")
     found = hits(text, real_values())
     for kind, line in found:
         print(f"{kind} line {line}")
