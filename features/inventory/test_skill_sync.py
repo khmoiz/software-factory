@@ -168,6 +168,48 @@ class LastSyncedRecordTest(SkillSyncTest):
         self.assertEqual(json.loads(state.read_text()), {"foo/SKILL.md": _sha(self.repo / "SKILL.md")})
 
 
+class SymlinkEscapeTest(SkillSyncTest):
+    """A symlink inside a skill must not let the sync read or write outside the skill roots."""
+
+    def _outside(self, name, text):
+        path = self.tmp / "outside" / name
+        path.parent.mkdir(exist_ok=True)
+        self._write(path, text, mtime=OLD)
+        return path
+
+    def test_symlinked_folder_in_live_writes_nothing_outside(self):
+        victim = self._outside("x.md", "outside")
+        os.symlink(victim.parent, self.live / "linked")
+        self._write(self.repo / "linked" / "x.md", "repo", mtime=OLD)
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD + 5000)  # repo newer: the old rule copies repo over the outside file
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        out = self._run()
+        self.assertIn(f"SKIP {self.live / 'linked' / 'x.md'}: outside the skill root", out)
+        self.assertEqual(victim.read_text(), "outside")
+
+    def test_symlinked_folder_in_repo_writes_nothing_outside(self):
+        victim = self._outside("x.md", "outside")
+        os.symlink(victim.parent, self.repo / "linked")
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)  # live newer: the old rule copies live through the link
+        self._write(self.live / "linked" / "x.md", "live", mtime=OLD + 100)
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        self._run()
+        self.assertEqual(victim.read_text(), "outside")
+
+    def test_destination_symlink_to_outside_is_refused(self):
+        victim = self._outside("victim.md", "outside")
+        self._write(self.live / "x.md", "live", mtime=OLD)
+        os.symlink(victim, self.repo / "x.md")  # destination for the live->repo copy
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)
+        out = self._run()
+        self.assertIn(f"SKIP {self.repo / 'x.md'}: outside the skill root", out)
+        self.assertEqual(victim.read_text(), "outside")
+
+
 def _sha(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 

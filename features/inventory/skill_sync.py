@@ -61,12 +61,23 @@ def _sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _inside(path, base):
+    """True when no folder from base down to path (path included) is a symlink, and it resolves under base."""
+    cur = base
+    for part in path.relative_to(base).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+    return path.resolve().is_relative_to(base.resolve())
+
+
 def sync(home, root, dry_run):
     """Return (printed lines, conflict count)."""
     state = home / RECORD
     known = json.loads(state.read_text()) if state.is_file() else {}
-    live = _skill_dirs(home / ".hermes" / "skills")
-    repo = _skill_dirs(root / "skills")
+    live_base, repo_base = home / ".hermes" / "skills", root / "skills"
+    live = _skill_dirs(live_base)
+    repo = _skill_dirs(repo_base)
     lines, conflicts = [], 0
     for name in sorted(set(live) & set(repo)):
         for rel in sorted(_links(live[name]) | _links(repo[name])):
@@ -75,6 +86,10 @@ def sync(home, root, dry_run):
             key = f"{name}/{rel.as_posix()}"
             lf = live[name] / rel
             rf = repo[name] / rel
+            outside = [p for p, base in ((lf, live_base), (rf, repo_base)) if not _inside(p, base)]
+            if outside:
+                lines.append(f"SKIP {outside[0]}: outside the skill root")
+                continue
             if lf.is_file() and rf.is_file():
                 lh, rh = _sha(lf), _sha(rf)
                 if lh == rh:
