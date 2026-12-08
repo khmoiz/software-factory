@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Post one orchestrator intervention line: intervene.sh <owner/repo> <pr> <kind> <reason>
+set -euo pipefail
+KINDS="fix override rereview body-edit hand-merge rebase close other"
+if [ "$#" -lt 4 ]; then
+  echo "usage: intervene.sh <owner/repo> <pr> <kind> <reason>" >&2
+  exit 2
+fi
+repo=$1 pr=$2 kind=$3
+shift 3
+reason="$*"
+case " $KINDS " in
+  *" $kind "*) ;;
+  *) echo "intervene: bad kind '$kind'; valid kinds: $(echo $KINDS | tr ' ' ',')" >&2; exit 2 ;;
+esac
+[[ "$pr" =~ ^[0-9]+$ ]] || { echo "intervene: pr must be a number" >&2; exit 2; }
+gh pr comment "$pr" --repo "$repo" --body "Orchestrator: intervention $kind: $reason"
