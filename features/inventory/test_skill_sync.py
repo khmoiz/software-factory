@@ -209,6 +209,18 @@ class SymlinkEscapeTest(SkillSyncTest):
         self.assertIn(f"SKIP {self.repo / 'x.md'}: outside the skill root", out)
         self.assertEqual(victim.read_text(), "outside")
 
+    def test_hard_link_to_outside_is_not_written(self):
+        # review of #160: copyfile wrote into the shared inode, so the outside file changed too
+        victim = self._outside("victim.md", "outside")
+        os.link(victim, self.repo / "x.md")
+        self._write(self.live / "x.md", "live")
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        os.utime(self.repo / "x.md", (OLD, OLD))
+        self._commit(OLD)
+        self._run()
+        self.assertEqual(victim.read_text(), "outside")
+
 
 def _sha(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()

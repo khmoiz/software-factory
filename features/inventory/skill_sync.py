@@ -10,6 +10,7 @@ vs repo commit time, once. A file on one side only is copied to the other side.
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -115,7 +116,10 @@ def sync(home, root, dry_run):
             lines.append(f"{key}: {direction}")
             if not dry_run:
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, dst)
+                # temp file + replace: a write into dst would also change every hard link to it, even outside the roots
+                tmp = dst.with_name(f".{dst.name}.sync-tmp")
+                shutil.copyfile(src, tmp)
+                os.replace(tmp, dst)
                 known[key] = _sha(src)
     if not dry_run:
         state.parent.mkdir(parents=True, exist_ok=True)
