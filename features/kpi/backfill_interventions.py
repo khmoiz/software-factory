@@ -13,12 +13,12 @@ DEFAULT = os.path.expanduser("~/hermes-outputs/DECISIONS-AWAY.md")
 OWNER = "khmoiz"
 KNOWN_REPOS = {"software-factory", "loopview", "monk", "job-hunter"}
 PR_RE = re.compile(r"(?:\b([a-z][\w-]*)\s+)?#(\d+)\b")
-# Checked in this order: the first matching kind wins for one line.
+# Checked in this order: the first matching kind wins for one line. A negated word ("not override") does not count.
 KIND_RES = [
-    ("override", re.compile(r"\boverride", re.I)),
-    ("hand-merge", re.compile(r"\bby hand\b|\bhand[- ]merge", re.I)),
-    ("rereview", re.compile(r"\bre-?review", re.I)),
     ("fix", re.compile(r"\borchestrator (fix|fixed)\b|\bfixed by (the )?orchestrator\b", re.I)),
+    ("rereview", re.compile(r"(?<!no )(?<!not )\bre-?review|\bfinal\b[^.|]{0,40}\bcheck\b", re.I)),
+    ("hand-merge", re.compile(r"\bby hand\b|\bhand[- ]merge", re.I)),
+    ("override", re.compile(r"(?<!not )\boverride", re.I)),
 ]
 INTERVENE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "agent-review-gate", "scripts", "intervene.sh"

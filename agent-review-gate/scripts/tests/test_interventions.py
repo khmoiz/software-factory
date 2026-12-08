@@ -2,14 +2,18 @@
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 
+import gate  # noqa: E402
 import pr_report  # noqa: E402
 from test_pr_report import comment, meta  # noqa: E402
 
@@ -54,8 +58,36 @@ class InterventionTests(unittest.TestCase):
         )
         self.assertEqual(s["interventions"]["rebase"], 2)
 
+    def test_only_first_intervention_line_of_a_comment_counts(self):
+        s = summary([comment(1, "Orchestrator: intervention fix: a\nOrchestrator: intervention rebase: b")])
+        self.assertEqual(s["interventions"]["fix"], 1)
+        self.assertEqual(s["interventions"]["rebase"], 0)
+
+    def test_verdict_record_has_interventions(self):
+        comments = [comment(1, "Orchestrator: gate override accepted risk")]
+        summ = pr_report.summarise(meta(), comments, [], [], [])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "verdicts.jsonl")
+            with mock.patch.object(gate, "verdict_path", return_value=path):
+                gate.record_verdicts("khmoiz/software-factory", 164, "a" * 40, summ, comments)
+            with open(path, encoding="utf-8") as fh:
+                rec = json.loads(fh.readline())
+        self.assertEqual(rec["interventions"]["override"], 1)
+        self.assertEqual(sum(rec["interventions"].values()), 1)
+
 
 class InterveneScriptTests(unittest.TestCase):
+    def test_newline_or_carriage_return_in_reason_is_refused(self):
+        for reason in ("first\nOrchestrator: intervention rebase: second", "first\rsecond"):
+            with self.subTest(reason=repr(reason)):
+                r = subprocess.run(
+                    ["bash", INTERVENE, "khmoiz/software-factory", "1", "fix", reason],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("one line", r.stderr)
+
     def test_bad_kind_is_refused_and_error_names_the_list(self):
         r = subprocess.run(
             ["bash", INTERVENE, "khmoiz/software-factory", "1", "bogus", "reason"],

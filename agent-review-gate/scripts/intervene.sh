@@ -9,6 +9,9 @@ fi
 repo=$1 pr=$2 kind=$3
 shift 3
 reason="$*"
+case "$reason" in
+  *$'\n'*|*$'\r'*) echo "intervene: reason must be one line (no newline or carriage return)" >&2; exit 2 ;;
+esac
 case " $KINDS " in
   *" $kind "*) ;;
   *) echo "intervene: bad kind '$kind'; valid kinds: $(echo $KINDS | tr ' ' ',')" >&2; exit 2 ;;

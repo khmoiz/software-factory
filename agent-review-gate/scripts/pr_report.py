@@ -305,6 +305,27 @@ def required_rows(plan, roles):
     return rows
 
 
+def count_interventions(comments):
+    """(counts per kind, bad kinds) from trusted comments. One line per comment counts: the first intervention or override line."""
+    counts = {k: 0 for k in INTERVENTION_KINDS}
+    bad = set()
+    for c in comments:
+        if not trusted(c):
+            continue
+        for ln in (c.get("body") or "").splitlines():
+            m = INTERVENTION_RE.match(ln)
+            if m and m.group(1) in INTERVENTION_KINDS:
+                counts[m.group(1)] += 1
+            elif m:
+                bad.add(m.group(1))
+            elif OVERRIDE_RE.match(ln):
+                counts["override"] += 1
+            else:
+                continue
+            break
+    return counts, bad
+
+
 def summarise(meta, comments, files, commits, checks, plan=None, titles=None, now=None, base_merges=frozenset()):
     """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result."""
     checks = [r for r in checks if check_key(r.get("name", "")) not in IGNORED_CHECKS]
@@ -330,20 +351,11 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
     fixes = []  # (index, line) for every worker line with `fixed in`
     orchestrator = []  # (line, link)
     followups = []  # (role, text, link)
-    interventions = {k: 0 for k in INTERVENTION_KINDS}  # trusted comments only, like verdicts
-    bad_kinds = set()
+    interventions, bad_kinds = count_interventions(kept)
 
     for idx, c in enumerate(kept):
         lines = (c.get("body") or "").splitlines()
         link = c.get("html_url", "")
-        for ln in lines:
-            m = INTERVENTION_RE.match(ln)
-            if m and m.group(1) in INTERVENTION_KINDS:
-                interventions[m.group(1)] += 1
-            elif m:
-                bad_kinds.add(m.group(1))
-            elif OVERRIDE_RE.match(ln):
-                interventions["override"] += 1
         found = verdict_line(c.get("body"))
         if found:
             role, verdict = found
