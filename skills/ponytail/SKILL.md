@@ -22,6 +22,8 @@ For this user: level **full**, always, in every session and on every agent, and 
 
 Read the task and the code it touches. List every place your change must reach: callers, tests, fixtures, config, exports. Check what your change could break for users: data it would destroy or expose, callers that stop working. That is scope. Extra features are not.
 
+For a problem many teams share (PII or secret detection, retries, rate limits), check how the standard tool solves it before you write your own rule, and say in one line how your fix compares. A narrow patch on one symptom fails on the next variant, and this user asks for the class-level fix. Weigh that tool's real failure cases too: the standard approach can be bigger and still wrong for this input. A fix must stay simple to check: a plan with many steps or a vendored list is a cost to name, not a default.
+
 ## The smallest complete change
 
 Take the first option that fully works:
