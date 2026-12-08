@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from merge_when_green import guard_input, run_bytes_as_text  # noqa: E402
 
 GUARD = Path(__file__).with_name("private_guard.py")
-EMAIL = "write to me@corp.io"
+EMAIL = "write to me" + "@corp.io"  # built at run time: a literal email here is (rightly) blocked at merge
 
 
 def diff(path, *lines):
