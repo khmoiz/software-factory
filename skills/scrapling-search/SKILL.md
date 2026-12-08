@@ -1,6 +1,6 @@
 ---
 name: scrapling-search
-description: "Search the web and read pages with no API key."
+description: "Use when searching the web or reading a page. No API key."
 version: 0.1.0
 author: khmoiz, Hermes Agent
 license: MIT
