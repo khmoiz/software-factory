@@ -6,6 +6,7 @@ search.py --read URL [URL ...]    -> main text of each page (Scrapling --ai-targ
 """
 
 import argparse
+import base64
 import os
 import pathlib
 import re
@@ -15,14 +16,13 @@ import sys
 import tempfile
 import urllib.parse
 
-ENGINE = "https://search.brave.com/search"  # DuckDuckGo html returns 202 with no body to scripts
-GO = "https://search.brave.com/go/v1/"
-SKIP = re.compile(r"(brave\.com|bravesoftware|imgs\.search|cdn\.search|w3\.org|schema\.org)")
+BING = "https://www.bing.com/search"
+ENGINE = "https://search.brave.com/search"  # fallback; DuckDuckGo html returns 202 with no body to scripts
+SKIP = re.compile(r"(brave\.com|bravesoftware|imgs\.search|cdn\.search|w3\.org|schema\.org|bing\.com|microsoft\.com)")
 URL = r"https?://[^\s)\"'<>\]]+"
-# Brave result links are /go/v1/<token> redirects; the breadcrumb text before each shows only "https://domain  ›".
-ITEM = re.compile(r"\]\(/go/v1/([^)\s]+)\)|(" + URL + ")")
-NO_LINKS = "Brave gave no result links. Wait 60 s and try again one time. Do not loop."
-RATE = "Brave rate limit (429). Wait 60 s and try again one time. Do not loop."
+CK = re.compile(r"\]\((https://www\.bing\.com/ck/a\?[^)\s]+)\)")
+NO_LINKS = "No result links. Wait 60 s and try again one time. Do not loop."
+RATE = "Rate limit (429). Wait 60 s and try again one time. Do not loop."
 
 
 class FetchError(Exception):
@@ -49,7 +49,7 @@ def fetch(url, targeted=False):
         m = re.search(r"Fetched \((\d+)\)", (r.stdout or "") + (r.stderr or ""))
         status = int(m.group(1)) if m else 0
         if status == 429:
-            raise FetchError(RATE)
+            raise FetchError(f"{RATE} ({url})")
         if status == 403:
             raise FetchError(f"blocked page (403) for {url}. Use the skill blocked-page-recovery.")
         if status >= 400:
@@ -60,38 +60,43 @@ def fetch(url, targeted=False):
         return out.read_text(errors="ignore")
 
 
-def resolve(token, domain):
-    """One GET of the Brave redirect page; its first non-Brave URL is the target."""
-    try:
-        for u in re.findall(URL, fetch(GO + token)):
-            if not SKIP.search(u):
-                return u.rstrip(".,")
-    except FetchError:
-        pass
-    return f"{domain} (domain only)" if domain else None
+def bing_urls(text):
+    """Bing result links are /ck/a?...&u=a1<urlsafe base64 of the target>; decode offline."""
+    for link in CK.findall(text):
+        u = urllib.parse.parse_qs(urllib.parse.urlparse(link).query).get("u", [""])[0]
+        if not u.startswith("a1"):
+            continue
+        try:
+            s = u[2:] + "=" * (-len(u[2:]) % 4)
+            yield base64.b64decode(s, altchars=b"-_", validate=True).decode()
+        except (ValueError, UnicodeDecodeError):
+            continue  # bad base64: skip the link
+
+
+def brave_urls(text):
+    # Brave links results through /go/v1/ redirects; the breadcrumb text often shows only the domain.
+    for u in re.findall(URL, text):
+        u = u.rstrip(".,")
+        yield u + " (domain only)" if urllib.parse.urlparse(u).path in ("", "/") else u
 
 
 def search(query, n):
-    text = fetch(ENGINE + "?" + urllib.parse.urlencode({"q": query}))
-    seen, tokens, domain = [], set(), None
-    for m in ITEM.finditer(text):
-        if len(seen) >= n:
-            break
-        token, u = m.group(1), (m.group(2) or "").rstrip(".,")
-        if u:
-            if SKIP.search(u):
-                continue
-            if urllib.parse.urlparse(u).path in ("", "/"):
-                domain = u  # breadcrumb of the next /go/v1/ result
-                continue
-        elif token in tokens:
+    q = "?" + urllib.parse.urlencode({"q": query})
+    errors = []
+    for engine, parse in ((BING, bing_urls), (ENGINE, brave_urls)):
+        try:
+            text = fetch(engine + q)
+        except FetchError as e:
+            errors.append(str(e))
             continue
-        else:
-            tokens.add(token)
-            u = resolve(token, domain)
-        if u and u not in seen:
-            seen.append(u)
-    return seen
+        seen = []
+        for u in parse(text):
+            if re.match(r"https?://", u) and not SKIP.search(u.split(" ")[0]) and u not in seen:
+                seen.append(u)
+        if seen:
+            return seen[:n]
+        errors.append(f"{NO_LINKS} ({engine})")
+    raise FetchError("Bing and Brave both failed: " + " | ".join(errors))
 
 
 def main():

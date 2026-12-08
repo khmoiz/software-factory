@@ -13,8 +13,7 @@ sys.path.insert(0, str(HERE))
 import search  # noqa: E402
 
 FIXTURE = (HERE / "fixtures" / "brave.md").read_text()
-GO_PAGE = (HERE / "fixtures" / "brave-go.md").read_text()
-TARGET = "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices"
+BING_PAGE = (HERE / "fixtures" / "bing.md").read_text()
 
 
 def writes(text_by_url):
@@ -32,10 +31,6 @@ def writes(text_by_url):
         return subprocess.CompletedProcess(cmd, 0, "", f"INFO: Fetched ({status}) <GET {url}>\nINFO: saved")
 
     return run, calls
-
-
-def serp(url):
-    return GO_PAGE if "/go/v1/" in url else FIXTURE
 
 
 def main_with(argv):
@@ -65,35 +60,45 @@ class Fetch(unittest.TestCase):
             search.fetch("https://a.example/p")
         self.assertNotIn("PYTHONPATH", calls[0][1]["env"])
 
-    def test_search_fixture(self):
-        run, calls = writes(serp)
+    def test_bing_decodes_full_urls(self):
+        run, calls = writes(lambda u: BING_PAGE)
         with mock.patch("subprocess.run", run):
             urls = search.search("q", 8)
-        self.assertEqual(urls[0], TARGET)  # redirect resolved to the full URL, in page order
-        self.assertIn("https://fabwaseem.com/blog/agent-skills", urls)
-        self.assertFalse([u for u in urls if "brave" in u])
+        self.assertEqual(len(calls), 1)  # one request, no redirect GETs
+        self.assertEqual(urls[0], "https://atlan.com/know/ai-agent/ai-agent-skills/agent-skill-best-practices/")
+        self.assertIn("https://github.com/mgechev/skills-best-practices", urls)
         self.assertEqual(len(urls), len(set(urls)))
-        self.assertTrue(all(u.startswith("http") and "(domain only)" not in u for u in urls))
+        self.assertFalse([u for u in urls if "bing.com" in u or "microsoft.com" in u or not u.startswith("https://")])
         with mock.patch("subprocess.run", run):
             self.assertEqual(len(search.search("q", 2)), 2)
 
-    def test_resolves_only_first_n(self):
-        run, calls = writes(serp)
-        with mock.patch("subprocess.run", run):
-            self.assertEqual(search.search("q", 1), [TARGET])
-        self.assertEqual(len(calls), 2)  # the search page and one redirect
+    def test_bing_bad_base64_skipped(self):
+        good = "aHR0cHM6Ly9hLmV4YW1wbGUvcA"  # https://a.example/p
+        page = "".join(
+            f"[x](https://www.bing.com/ck/a?!&&p=0&u=a1{u}&ntb=1)\n" for u in ("%25%25notbase64", "_w", good)
+        )
+        self.assertEqual(list(search.bing_urls(page)), ["https://a.example/p"])
+        self.assertNotIn("notbase64", " ".join(search.bing_urls(BING_PAGE)))  # the fixture's bad link
 
-    def test_redirect_failure_falls_back_to_domain(self):
-        run, _ = writes(lambda u: 403 if "/go/v1/" in u else FIXTURE)
+    def test_bing_429_falls_back_to_brave(self):
+        run, calls = writes(lambda u: 429 if "bing.com" in u else FIXTURE)
         with mock.patch("subprocess.run", run):
-            urls = search.search("q", 2)
-        self.assertEqual(urls, ["https://agentskills.io (domain only)", "https://platform.claude.com (domain only)"])
+            urls = search.search("q", 8)
+        self.assertEqual([c[0][3].split("?")[0] for c in calls], [search.BING, search.ENGINE])
+        self.assertIn("https://fabwaseem.com/blog/agent-skills", urls)
+        self.assertIn("https://agentskills.io (domain only)", urls)
+        self.assertFalse([u for u in urls if "brave" in u])
+        self.assertEqual(len(urls), len(set(urls)))
 
-    def test_captcha_429(self):
+    def test_both_fail(self):
         run, _ = writes(lambda u: 429)
         with mock.patch("subprocess.run", run), mock.patch("sys.stdout") as out, self.assertRaises(SystemExit) as e:
             main_with(["q"])
-        self.assertEqual(e.exception.code, search.RATE)
+        msg = str(e.exception.code)
+        self.assertIn("Bing and Brave", msg)
+        self.assertIn("bing.com", msg)
+        self.assertIn("search.brave.com", msg)
+        self.assertIn(search.RATE, msg)
         self.assertFalse(out.write.call_args_list)
 
     def test_read_rejects_non_http(self):
@@ -108,14 +113,14 @@ class Fetch(unittest.TestCase):
         run, calls = writes(lambda u: FIXTURE)
         with mock.patch("subprocess.run", run):
             search.search("a=b & c", 3)
-        self.assertEqual(calls[0][0][3], search.ENGINE + "?q=a%3Db+%26+c")
+        self.assertEqual(calls[0][0][3], search.BING + "?q=a%3Db+%26+c")
         self.assertNotIn("-p", calls[0][0])
 
     def test_no_links(self):
         run, _ = writes(lambda u: "no links here")
         with mock.patch("subprocess.run", run), self.assertRaises(SystemExit) as e:
             main_with(["q"])
-        self.assertIn("no result links", str(e.exception.code))
+        self.assertIn("No result links", str(e.exception.code))
 
     def test_read_continues_after_failure(self):
         run, _ = writes(lambda u: 403 if "bad" in u else "second page text")
