@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from merge_when_green import guard_input  # noqa: E402
+from merge_when_green import guard_input, run_bytes_as_text  # noqa: E402
 
 GUARD = Path(__file__).with_name("private_guard.py")
 EMAIL = "write to me@corp.io"
@@ -19,6 +19,11 @@ def guard_exit(text):
 
 
 class GuardFeedTest(unittest.TestCase):
+    def test_bare_cr_is_kept(self):
+        # review of #161: text mode turned a bare CR in file content into a newline, which faked a guard header
+        out = run_bytes_as_text([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'a\\rb')"])
+        self.assertEqual(out, "a\rb")
+
     def test_added_email_blocked(self):
         self.assertEqual(guard_exit(guard_input(diff("docs/a.md", "+" + EMAIL))), 1)
 
