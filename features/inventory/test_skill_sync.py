@@ -221,6 +221,27 @@ class SymlinkEscapeTest(SkillSyncTest):
         self._run()
         self.assertEqual(victim.read_text(), "outside")
 
+    def test_planted_temp_symlink_can_not_take_the_write(self):
+        # review of #164: a symlink at the old fixed temp name sent the write outside the roots
+        victim = self._outside("victim.md", "outside")
+        for name in (".x.md.sync-tmp", getattr(skill_sync, "TMP_PREFIX", ".skill-sync-tmp-") + "x"):
+            os.symlink(victim, self.repo / name)
+        self._write(self.repo / "x.md", "old", mtime=OLD)
+        self._write(self.live / "x.md", "live")
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)
+        self._run()
+        self.assertEqual(victim.read_text(), "outside")
+        self.assertEqual((self.repo / "x.md").read_text(), "live")
+
+    def test_leftover_temp_file_is_not_synced(self):
+        self._write(self.live / (getattr(skill_sync, "TMP_PREFIX", ".skill-sync-tmp-") + "abc"), "junk")
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)
+        self.assertNotIn(getattr(skill_sync, "TMP_PREFIX", ".skill-sync-tmp-"), self._run())
+
 
 def _sha(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()

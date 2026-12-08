@@ -12,9 +12,9 @@ import hashlib
 import json
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RECORD = pathlib.Path(".local/state/software-factory/skill_sync.json")
@@ -38,9 +38,14 @@ def _skill_dirs(base):
     return out
 
 
+TMP_PREFIX = ".skill-sync-tmp-"  # a temp file left by a killed run is never synced as a skill file
+
+
 def _files(d):
     return {
-        p.relative_to(d) for p in d.rglob("*") if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts
+        p.relative_to(d)
+        for p in d.rglob("*")
+        if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts and not p.name.startswith(TMP_PREFIX)
     }
 
 
@@ -117,9 +122,15 @@ def sync(home, root, dry_run):
             if not dry_run:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 # temp file + replace: a write into dst would also change every hard link to it, even outside the roots
-                tmp = dst.with_name(f".{dst.name}.sync-tmp")
-                shutil.copyfile(src, tmp)
-                os.replace(tmp, dst)
+                # mkstemp: random name, O_EXCL create, so a planted symlink at the temp name can not take the write
+                fd, tmp = tempfile.mkstemp(dir=dst.parent, prefix=TMP_PREFIX)
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(src.read_bytes())
+                    os.replace(tmp, dst)
+                except BaseException:
+                    pathlib.Path(tmp).unlink(missing_ok=True)
+                    raise
                 known[key] = _sha(src)
     if not dry_run:
         state.parent.mkdir(parents=True, exist_ok=True)
