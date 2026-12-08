@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""Fake gh for tests: no network. Reads files from $FAKE_GH_DIR and logs each call to $FAKE_GH_DIR/calls.log.
+
+pr view/pr diff/issue view print view.json/diff.txt/issue.json. pr comment, pr edit and label create
+succeed, but pr edit fails while the file `no-label` exists, and label create removes that file.
+"""
+import os
+import sys
+
+d = os.environ["FAKE_GH_DIR"]
+key = tuple(sys.argv[1:3])
+with open(os.path.join(d, "calls.log"), "a", encoding="utf-8") as log:
+    log.write(" ".join(sys.argv[1:]) + "\n")
+NAMES = {("pr", "view"): "view.json", ("pr", "diff"): "diff.txt", ("issue", "view"): "issue.json"}
+no_label = os.path.join(d, "no-label")
+if key in NAMES:
+    with open(os.path.join(d, NAMES[key]), encoding="utf-8") as f:
+        sys.stdout.write(f.read())
+elif key == ("label", "create"):
+    if os.path.exists(no_label):
+        os.unlink(no_label)
+elif key == ("pr", "edit"):
+    if os.path.exists(no_label):
+        sys.exit("fake gh: label not found")
+elif key != ("pr", "comment"):
+    sys.exit(f"fake gh: no fixture for {sys.argv[1:3]}")

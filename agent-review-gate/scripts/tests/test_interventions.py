@@ -98,6 +98,22 @@ class InterveneScriptTests(unittest.TestCase):
         for kind in pr_report.INTERVENTION_KINDS:
             self.assertIn(kind, r.stderr)
 
+    def test_label_intervened_is_added_and_created_once_when_missing(self):
+        fake = os.path.join(HERE, "fixtures", "fake_gh")
+        for missing in (False, True):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as d:
+                if missing:
+                    open(os.path.join(d, "no-label"), "w").close()
+                env = dict(os.environ, PATH=fake + os.pathsep + os.environ["PATH"], FAKE_GH_DIR=d)
+                r = subprocess.run(
+                    ["bash", INTERVENE, "o/r", "5", "fix", "reason"], capture_output=True, text=True, env=env
+                )
+                self.assertEqual(r.returncode, 0, r.stderr)
+                with open(os.path.join(d, "calls.log"), encoding="utf-8") as fh:
+                    calls = fh.read().splitlines()
+                self.assertEqual(calls[-1], "pr edit 5 --repo o/r --add-label intervened")
+                self.assertEqual(sum(c.startswith("label create intervened") for c in calls), int(missing))
+
 
 if __name__ == "__main__":
     unittest.main()

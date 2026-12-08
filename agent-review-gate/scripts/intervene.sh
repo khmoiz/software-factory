@@ -18,3 +18,8 @@ case " $KINDS " in
 esac
 [[ "$pr" =~ ^[0-9]+$ ]] || { echo "intervene: pr must be a number" >&2; exit 2; }
 gh pr comment "$pr" --repo "$repo" --body "Orchestrator: intervention $kind: $reason"
+# The label lets a PR list filter on interventions. Create it only when the first add fails (missing label).
+gh pr edit "$pr" --repo "$repo" --add-label intervened 2>/dev/null || {
+  gh label create intervened --repo "$repo" --color D93F0B --description "An orchestrator intervention line is on this PR"
+  gh pr edit "$pr" --repo "$repo" --add-label intervened
+}
