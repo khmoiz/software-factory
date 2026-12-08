@@ -16,8 +16,13 @@ import tempfile
 import urllib.parse
 
 ENGINE = "https://search.brave.com/search"  # DuckDuckGo html returns 202 with no body to scripts
+GO = "https://search.brave.com/go/v1/"
 SKIP = re.compile(r"(brave\.com|bravesoftware|imgs\.search|cdn\.search|w3\.org|schema\.org)")
+URL = r"https?://[^\s)\"'<>\]]+"
+# Brave result links are /go/v1/<token> redirects; the breadcrumb text before each shows only "https://domain  ›".
+ITEM = re.compile(r"\]\(/go/v1/([^)\s]+)\)|(" + URL + ")")
 NO_LINKS = "Brave gave no result links. Wait 60 s and try again one time. Do not loop."
+RATE = "Brave rate limit (429). Wait 60 s and try again one time. Do not loop."
 
 
 class FetchError(Exception):
@@ -40,21 +45,53 @@ def fetch(url, targeted=False):
             r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=90)
         except subprocess.TimeoutExpired:
             raise FetchError(f"timeout after 90 s for {url}")
+        # Scrapling exits 0 on 403/429 and saves the block page, so read the logged status.
+        m = re.search(r"Fetched \((\d+)\)", (r.stdout or "") + (r.stderr or ""))
+        status = int(m.group(1)) if m else 0
+        if status == 429:
+            raise FetchError(RATE)
+        if status == 403:
+            raise FetchError(f"blocked page (403) for {url}. Use the skill blocked-page-recovery.")
+        if status >= 400:
+            raise FetchError(f"HTTP {status} for {url}")
         if r.returncode or not out.exists():
             last = (r.stderr.strip().splitlines() or [""])[-1]
-            raise FetchError(f"fetch failed for {url}: {last} (for 403 or 429, the page is blocked)")
+            raise FetchError(f"fetch failed for {url}: {last}")
         return out.read_text(errors="ignore")
 
 
+def resolve(token, domain):
+    """One GET of the Brave redirect page; its first non-Brave URL is the target."""
+    try:
+        for u in re.findall(URL, fetch(GO + token)):
+            if not SKIP.search(u):
+                return u.rstrip(".,")
+    except FetchError:
+        pass
+    return f"{domain} (domain only)" if domain else None
+
+
 def search(query, n):
-    # Brave result anchors are /go/v1/ redirects; the page text has full URLs or bare domains.
     text = fetch(ENGINE + "?" + urllib.parse.urlencode({"q": query}))
-    seen = []
-    for u in re.findall(r"https?://[^\s)\"'<>\]]+", text):
-        u = u.rstrip(".,")
-        if not SKIP.search(u) and u not in seen:
+    seen, tokens, domain = [], set(), None
+    for m in ITEM.finditer(text):
+        if len(seen) >= n:
+            break
+        token, u = m.group(1), (m.group(2) or "").rstrip(".,")
+        if u:
+            if SKIP.search(u):
+                continue
+            if urllib.parse.urlparse(u).path in ("", "/"):
+                domain = u  # breadcrumb of the next /go/v1/ result
+                continue
+        elif token in tokens:
+            continue
+        else:
+            tokens.add(token)
+            u = resolve(token, domain)
+        if u and u not in seen:
             seen.append(u)
-    return seen[:n]
+    return seen
 
 
 def main():
@@ -64,6 +101,10 @@ def main():
     ap.add_argument("--read", nargs="+", metavar="URL")
     a = ap.parse_args()
     if a.read:
+        for u in a.read:
+            p = urllib.parse.urlparse(u)
+            if p.scheme not in ("http", "https") or not p.netloc:
+                ap.error(f"--read accepts only http:// and https:// URLs, not {u!r}")
         failed = False
         for u in a.read:
             try:

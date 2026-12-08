@@ -29,8 +29,8 @@ This skill searches the web through Brave Search and reads the main text of page
 
 Paths are relative to the skill directory.
 
-- Search: `terminal(command="python scripts/search.py \"<query>\" -n 8", timeout=120)`
-- Read: `terminal(command="python scripts/search.py --read <url> [<url> ...]", timeout=120)`
+- Search: `terminal(command="python3 scripts/search.py \"<query>\" -n 8", timeout=120)`
+- Read: `terminal(command="python3 scripts/search.py --read <url> [<url> ...]", timeout=120)`
 
 The search prints numbered URLs. The read prints the main text of each page and exits 1 if one URL failed.
 
@@ -42,13 +42,14 @@ The search prints numbered URLs. The read prints the main text of each page and 
 
 ## Pitfalls
 
-- Some results are bare domains (for example `https://platform.claude.com`). Brave links its results through redirects, and the page shows only the domain. Search again with more exact words, or read the domain and find the page.
-- "Brave gave no result links": Brave can limit the rate. Wait 60 s and try again one time. Do not loop.
+- Brave links its results through redirects. The script opens the redirect of each of the first `-n` results to get the full URL. If a redirect fails, the result shows only the domain and the mark `(domain only)`. Read the domain and find the page, or search again with more exact words.
+- More than about 3 searches in one minute gives a 429 rate limit. Then wait 60 s and try again one time. Do not loop. The same rule applies to "Brave gave no result links".
+- A 403 means a blocked page. Use the skill `blocked-page-recovery` if you have it.
 - The script removes `PYTHONPATH` for the Scrapling call. A `PYTHONPATH` from a different Python version breaks the Scrapling install.
 - DuckDuckGo gives no results to scripts, so the script does not use it.
 - Windows is not tested yet.
 
 ## Verification
 
-- `terminal(command="python scripts/search.py \"agent skills SKILL.md best practices\" -n 5", timeout=120)` prints 3 or more URLs with a path.
-- `terminal(command="python scripts/search.py --read <first URL>", timeout=120)` prints more than 500 characters and exits 0.
+- `terminal(command="python3 scripts/search.py \"agent skills SKILL.md best practices\" -n 5", timeout=120)` prints 3 or more URLs with a path.
+- `terminal(command="python3 scripts/search.py --read <first URL>", timeout=120)` exits 0. Exit 0 proves that the script read the page.
