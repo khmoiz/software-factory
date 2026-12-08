@@ -13,6 +13,9 @@ Source: https://github.com/danyuchn/asd-ste100-skill (commit a4905d9, MIT). Only
 - Use this skill for text that an agent or the owner reads as an instruction or a report: prompts, task bodies, agent files, handover notes, messages between sessions, error text, status reports.
 - Do not use this skill on copied content: job posting descriptions, scraped page text, application questions, quotes from source documents, and Sheet fields. Copy that content exactly.
 - Mechanical check: `python3 <this skill directory>/scripts/ste-lint.py <file>`.
+- Labels and codes in text for the owner are full words (owner rule): `Blocker:`, `Follow-up:`, `Not checked:`, never one-letter codes like `B:`/`F:`/`X:`. Define any other short code once, or write the word.
+- ste-lint does not end a sentence at a unit abbreviation with a period (`40 ms.`, `2 s.`), so it joins two short sentences and reports one over the word cap. End such a sentence on a word (`40 ms of the time.`) or spell the unit out (`once in 5 seconds.`). If the lint still counts too many words after that, the sentence really is long: split it.
+- The lint result must gate the post in code, never in the agent's head: chain it (`ste-lint F && gh ... --body-file F`; the script exits 1 on hard findings) or use `pr-review-gate/scripts/checked_post.sh F gh ...`. A lint run in one tool call and a post in a parallel call does not stop anything: text with hard findings went public that way twice. Write the file in one command, post it in the next.
 
 ASD-STE100 is a controlled-language standard built by the aerospace and defense industry (ASD, the AeroSpace and Defense Industries Association of Europe) to stop maintenance technicians from misreading English instructions. The standard removes the two biggest sources of misreading: words with more than one meaning, and sentences with more than one possible structure.
 

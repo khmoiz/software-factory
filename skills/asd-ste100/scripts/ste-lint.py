@@ -81,6 +81,7 @@ SYNONYM_GROUPS = [
     ("get", "retrieve", "fetch", "obtain"),
     ("change", "modify", "alter"),
 ]
+RECEIPT_RE = re.compile(r"\bChecked:")  # acceptance receipt keyword: "Checked:" is required, not a synonym
 
 MAX_WORDS = 25  # descriptions cap; instructions cap is 20 but undetectable without context
 
@@ -1465,11 +1466,12 @@ def lint(text, filename="<stdin>"):
                                  "col": source_column + m.start() + 1,
                                  "rule": rule_id, "level": level,
                                  "match": m.group(0), "message": msg})
+        scan = RECEIPT_RE.sub(lambda m: " " * len(m.group(0)), line)  # receipt keyword is not a synonym
         for gi, group in enumerate(SYNONYM_GROUPS):
             for base in group:
                 if (gi, base) in seen_synonyms:
                     continue
-                m = _word_re(base).search(line)
+                m = _word_re(base).search(scan)
                 if m:
                     seen_synonyms[(gi, base)] = (
                         lineno, source_column + m.start() + 1, m.group(0)
@@ -2183,6 +2185,9 @@ def selftest():
     # single consistent term: no flag
     findings, _ = lint("Check the config. Check the output.")
     assert not any(f["rule"] == "synonym-rotation" for f in findings)
+    # the receipt keyword Checked: is not a synonym of verify
+    findings, _ = lint("Done: first item. Checked: python3 -m unittest gives 3 OK.\nThen verify the output.")
+    assert not any(f["rule"] == "synonym-rotation" for f in findings), findings
     # character references and link targets are markup, not prose
     findings, _ = lint("Press Ctrl&nbsp;C to stop &rarr; &#8594; &#x2192; now. "
                        "See [the docs](https://x.io/a;b) or <https://x.io/a;b>.")
