@@ -75,6 +75,19 @@ class ReadyTests(SandboxTestCase):
         self.assertIn("NOT READY email: literal address in an added line of test_mod.py", res.stdout)
         self.assertIn("Fix: use an address at a reserved domain", res.stdout)
 
+    def test_private_data_in_added_line_names_guard_and_fix(self):
+        sid = "local-" + "a" * 32  # a Hermes session id shape, built at run time: no literal in this file
+        res = self.run_ready(FAILS_ON_BASE + f"\nSESSION = '{sid}'\n")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("NOT READY private guard: hermes-session-id line", res.stdout)
+        self.assertIn("Fix: replace the real value with synthetic data; merge_when_green blocks it.", res.stdout)
+
+    def test_subtest_that_fails_on_base_reads_as_fail_not_error(self):
+        sub = "\n    def test_sub(self):\n        for x in (1,):\n            with self.subTest(x=x):\n                self.assertEqual(mod.f(), 2)\n"
+        res = self.run_ready(FAILS_ON_BASE + sub)
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertNotIn("test_sub", res.stdout)
+
     def test_body_without_issue_link_names_fix(self):
         res = self.run_ready(FAILS_ON_BASE, body="- Done: f returns 2. Checked: unittest\n")
         self.assertEqual(res.returncode, 1, res.stdout)
