@@ -12,7 +12,11 @@ metadata:
 
 # Scrapling Search
 
-This skill searches the web through Bing (and Brave if Bing fails) and reads the main text of pages with the Scrapling CLI. It does not use a browser, and it does not get through login walls.
+This skill searches the web and reads the main text of pages with the Scrapling CLI. It does not use a browser, and it does not get through login walls.
+
+## Engine Order
+
+The search tries four engines, one request each, in this order: DuckDuckGo, Google, Bing, Brave. If an engine gives an error, no status line, or no result URL, the script tries the next one. If all four fail, the message names each engine and its reason.
 
 ## When to Use
 
@@ -42,12 +46,13 @@ The search prints numbered URLs. The read prints the main text of each page and 
 
 ## Pitfalls
 
-- Bing gives each result as a redirect link. The script decodes the target URL from the link, with no more requests. One search is one request.
-- If Bing fails (status 400 or more, or no URL), the script tries Brave one time. Brave often shows only the domain of a result. The script marks these results `(domain only)`. Read the domain and find the page, or search again with more exact words.
-- Many searches in one minute give a 429 rate limit (Brave: more than about 3). If the two engines fail, the message names the two. Then wait 60 s and try again one time. Do not loop.
+- DuckDuckGo uses the lite page. Each result is a redirect link. The script decodes the target URL from it, with no more requests.
+- Google gives no result links to a script that gets a JavaScript page. Then the next engine runs.
+- Bing gives each result as a redirect link. The script decodes the target URL from the link, with no more requests.
+- Brave often shows only the domain of a result. The script marks these results `(domain only)`. Read the domain and find the page, or search again with more exact words.
+- Many searches in one minute give a 429 rate limit. If all four engines fail, the message names each one. Then wait 60 s and try again one time. Do not loop.
 - A 403 means a blocked page. Use the skill `blocked-page-recovery` if you have it.
 - The script removes `PYTHONPATH` for the Scrapling call. A `PYTHONPATH` from a different Python version breaks the Scrapling install.
-- DuckDuckGo gives no results to scripts, so the script does not use it.
 - Windows is not tested yet.
 
 ## Verification

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Web search and page read with the Scrapling CLI (no API key).
 
-search.py "query" [-n 8]          -> numbered result URLs from Bing (Brave Search if Bing fails)
+search.py "query" [-n 8]          -> numbered result URLs: DuckDuckGo, then Google, Bing, Brave
 search.py --read URL [URL ...]    -> main text of each page (Scrapling --ai-targeted), to stdout
 """
 
@@ -18,13 +18,24 @@ import sys
 import tempfile
 import urllib.parse
 
+DDG = "https://lite.duckduckgo.com/lite/"  # lite, not html: html gives 202 and a challenge to scripts
+GOOGLE = "https://www.google.com/search"
 BING = "https://www.bing.com/search"
-ENGINE = "https://search.brave.com/search"  # fallback; DuckDuckGo html returns 202 with no body to scripts
-SKIP_DOMAINS = ("bing.com", "brave.com", "w3.org", "schema.org")  # the engines' own links and page chrome
+ENGINE = "https://search.brave.com/search"  # Brave, the last engine
+SKIP_DOMAINS = (
+    "bing.com",
+    "brave.com",
+    "duckduckgo.com",
+    "google.com",
+    "w3.org",
+    "schema.org",
+)  # engines' own links and page chrome
 SKIP_HOSTS = ("go.microsoft.com",)
 SKIP_PREFIX = ("https://support.microsoft.com/topic/how-bing-delivers-search-results",)  # Bing page chrome
 URL = r"https?://[^\s)\"'<>\]]+"
 CK = re.compile(r"\]\((https://www\.bing\.com/ck/a\?[^)\s]+)\)")
+DDG_LINK = re.compile(r"uddg=([^&\s)\"']+)")  # DuckDuckGo lite: //duckduckgo.com/l/?uddg=<target>
+GOOGLE_LINK = re.compile(r"/url\?q=([^&\s)\"']+)")  # Google: /url?q=<target>; the JS page has none
 NO_LINKS = "No result links. Wait 60 s and try again one time. Do not loop."
 RATE = "Rate limit (429). Wait 60 s and try again one time. Do not loop."
 
@@ -110,6 +121,16 @@ def fetch(url, targeted=False):
         return out.read_text(errors="ignore")
 
 
+def ddg_urls(text):
+    for u in DDG_LINK.findall(text):
+        yield urllib.parse.unquote(u)
+
+
+def google_urls(text):
+    for u in GOOGLE_LINK.findall(text):
+        yield urllib.parse.unquote(u)
+
+
 def bing_urls(text):
     """Bing result links are /ck/a?...&u=a1<urlsafe base64 of the target>; decode offline."""
     for link in CK.findall(text):
@@ -133,11 +154,16 @@ def brave_urls(text):
 def search(query, n):
     q = "?" + urllib.parse.urlencode({"q": query})
     errors = []
-    for engine, parse in ((BING, bing_urls), (ENGINE, brave_urls)):
+    for name, engine, parse in (
+        ("duckduckgo.com", DDG, ddg_urls),
+        ("google.com", GOOGLE, google_urls),
+        ("bing.com", BING, bing_urls),
+        ("search.brave.com", ENGINE, brave_urls),
+    ):
         try:
             text = fetch(engine + q)
         except FetchError as e:
-            errors.append(str(e))
+            errors.append(f"{name}: {e}")
             continue
         seen = []
         for u in parse(text):
@@ -145,8 +171,8 @@ def search(query, n):
                 seen.append(u)
         if seen:
             return seen[:n]
-        errors.append(f"{NO_LINKS} ({engine})")
-    raise FetchError("Bing and Brave both failed: " + " | ".join(errors))
+        errors.append(f"{name}: {NO_LINKS}")
+    raise FetchError("All 4 engines failed: " + " | ".join(errors))
 
 
 def main():

@@ -15,6 +15,10 @@ import search  # noqa: E402
 
 FIXTURE = (HERE / "fixtures" / "brave.md").read_text()
 BING_PAGE = (HERE / "fixtures" / "bing.md").read_text()
+DDG_LITE = (HERE / "fixtures" / "ddg_lite.md").read_text()
+DDG_CHALLENGE = (HERE / "fixtures" / "ddg_challenge.md").read_text()
+GOOGLE_JS = (HERE / "fixtures" / "google_js.md").read_text()
+GOOGLE_RESULTS = (HERE / "fixtures" / "google.md").read_text()
 
 
 PUBLIC = [(2, 1, 6, "", ("93.184.216.34", 0))]
@@ -22,6 +26,15 @@ PUBLIC = [(2, 1, 6, "", ("93.184.216.34", 0))]
 
 def addrs(ip):
     return [(2, 1, 6, "", (ip, 0))]
+
+
+def by_engine(pages):
+    """Route by engine URL prefix: a page text (status 200), or 429 for any engine not in pages."""
+    return lambda u: next((v for k, v in pages.items() if u.startswith(k)), 429)
+
+
+def hosts(calls):
+    return [c[0][3].split("?")[0] for c in calls]
 
 
 def writes(text_by_url, log=True):
@@ -111,18 +124,41 @@ class Fetch(unittest.TestCase):
         self.assertNotIn("PYTHONPATH", calls[0][1]["env"])
 
     def test_bing_decodes_full_urls(self):
-        run, calls = writes(lambda u: BING_PAGE)
+        run, calls = writes(by_engine({search.BING: BING_PAGE}))
         with mock.patch("subprocess.run", run):
             urls = search.search("q", 8)
-        self.assertEqual(len(calls), 1)  # one request, no redirect GETs
+        self.assertEqual(len(calls), 3)  # DuckDuckGo and Google fail first, one request each
         self.assertEqual(urls[0], "https://atlan.com/know/ai-agent/ai-agent-skills/agent-skill-best-practices/")
         self.assertIn("https://github.com/mgechev/skills-best-practices", urls)
         self.assertEqual(len(urls), len(set(urls)))
-        hosts = {urllib.parse.urlparse(u).hostname for u in urls}
-        self.assertFalse({h for h in hosts if h == "bing.com" or h.endswith(".bing.com") or h == "go.microsoft.com"})
+        hosts_ = {urllib.parse.urlparse(u).hostname for u in urls}
+        self.assertFalse({h for h in hosts_ if h == "bing.com" or h.endswith(".bing.com") or h == "go.microsoft.com"})
         self.assertTrue(all(u.startswith("https://") for u in urls))
         with mock.patch("subprocess.run", run):
             self.assertEqual(len(search.search("q", 2)), 2)
+
+    def test_ddg_lite_decodes_full_urls(self):
+        run, calls = writes(by_engine({search.DDG: DDG_LITE}))
+        with mock.patch("subprocess.run", run):
+            urls = search.search("SKILL.md authoring best practices", 8)
+        self.assertEqual(hosts(calls), [search.DDG])  # first engine answers: no other request
+        self.assertEqual(urls[0], "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices")
+        self.assertEqual(len(urls), 4)
+        self.assertTrue(all(u.startswith("https://") for u in urls))
+
+    def test_ddg_challenge_falls_to_google(self):
+        run, calls = writes(by_engine({search.DDG: DDG_CHALLENGE, search.GOOGLE: GOOGLE_RESULTS}))
+        with mock.patch("subprocess.run", run):
+            urls = search.search("q", 8)
+        self.assertEqual(hosts(calls), [search.DDG, search.GOOGLE])
+        self.assertEqual(urls, ["https://docs.example.org/agent-skills", "https://notes.example.net/skills?a=1"])
+
+    def test_google_js_page_falls_to_bing(self):
+        run, calls = writes(by_engine({search.GOOGLE: GOOGLE_JS, search.BING: BING_PAGE}))
+        with mock.patch("subprocess.run", run):
+            urls = search.search("q", 8)
+        self.assertEqual(hosts(calls), [search.DDG, search.GOOGLE, search.BING])
+        self.assertEqual(urls[0], "https://atlan.com/know/ai-agent/ai-agent-skills/agent-skill-best-practices/")
 
     def test_bing_bad_base64_skipped(self):
         good = "aHR0cHM6Ly9hLmV4YW1wbGUvcA"  # https://a.example/p
@@ -132,24 +168,24 @@ class Fetch(unittest.TestCase):
         self.assertEqual(list(search.bing_urls(page)), ["https://a.example/p"])
         self.assertNotIn("notbase64", " ".join(search.bing_urls(BING_PAGE)))  # the fixture's bad link
 
-    def test_bing_429_falls_back_to_brave(self):
-        run, calls = writes(lambda u: 429 if u.startswith(search.BING + "?") else FIXTURE)
+    def test_brave_last_resort(self):
+        run, calls = writes(by_engine({search.ENGINE: FIXTURE}))
         with mock.patch("subprocess.run", run):
             urls = search.search("q", 8)
-        self.assertEqual([c[0][3].split("?")[0] for c in calls], [search.BING, search.ENGINE])
+        self.assertEqual(hosts(calls), [search.DDG, search.GOOGLE, search.BING, search.ENGINE])
         self.assertIn("https://fabwaseem.com/blog/agent-skills", urls)
         self.assertIn("https://agentskills.io (domain only)", urls)
         self.assertFalse([u for u in urls if search.skip(u)])
         self.assertEqual(len(urls), len(set(urls)))
 
-    def test_both_fail(self):
+    def test_all_fail(self):
         run, _ = writes(lambda u: 429)
         with mock.patch("subprocess.run", run), mock.patch("sys.stdout") as out, self.assertRaises(SystemExit) as e:
             main_with(["q"])
         msg = str(e.exception.code)
-        self.assertIn("Bing and Brave", msg)
-        self.assertIn("bing.com", msg)
-        self.assertIn("search.brave.com", msg)
+        self.assertIn("All 4 engines failed", msg)
+        for name in ("duckduckgo.com", "google.com", "bing.com", "search.brave.com"):
+            self.assertIn(name, msg)
         self.assertIn(search.RATE, msg)
         self.assertFalse(out.write.call_args_list)
 
@@ -165,7 +201,7 @@ class Fetch(unittest.TestCase):
         run, calls = writes(lambda u: FIXTURE)
         with mock.patch("subprocess.run", run):
             search.search("a=b & c", 3)
-        self.assertEqual(calls[0][0][3], search.BING + "?q=a%3Db+%26+c")
+        self.assertEqual(calls[0][0][3], search.DDG + "?q=a%3Db+%26+c")
         self.assertNotIn("-p", calls[0][0])
 
     def test_no_links(self):
