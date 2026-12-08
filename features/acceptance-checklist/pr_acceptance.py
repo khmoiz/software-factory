@@ -23,6 +23,7 @@ ITEM = re.compile(r"^\s*-\s*\[([ xX])\]\s+(.*\S)\s*$")
 LINE = re.compile(r"^\s*(?:[-*]\s+)?(Done|Skipped):\s*(.*)$")
 FIXES = re.compile(r"Fixes-PR: #(\d+)")
 FIX_TITLE = re.compile(r"fix(\([^)]*\))?:")
+SUPERSEDES = re.compile(r"Supersedes: #(\d+) Reason: (conflict|stale|scope|other)")
 
 
 def norm(text):
@@ -119,6 +120,18 @@ def fixes_problems(pr_body, repo, state_of, title=""):
     return problems
 
 
+def supersedes_problems(pr_body):
+    """Problem messages for `Supersedes:` lines: each must read `Supersedes: #N Reason: <reason>` on one line."""
+    problems = []
+    for line in (raw.strip() for raw in strip_comments(pr_body).splitlines()):
+        if line.startswith("Supersedes:") and SUPERSEDES.fullmatch(line) is None:
+            problems.append(
+                "Supersedes line must read `Supersedes: #<number> Reason: conflict|stale|scope|other` "
+                f"(one line); found `{line}`."
+            )
+    return problems
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("pr_body")
@@ -129,7 +142,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     with open(args.pr_body, encoding="utf-8") as fh:
         pr_body = fh.read()
-    fix_problems = fixes_problems(pr_body, args.repo, pr_state, args.title)
+    fix_problems = fixes_problems(pr_body, args.repo, pr_state, args.title) + supersedes_problems(pr_body)
     for problem in fix_problems:
         print(f"FAIL {problem}")
     links = list(LINK.finditer(strip_comments(pr_body)))
