@@ -146,6 +146,12 @@ class Fetch(unittest.TestCase):
         self.assertEqual(len(urls), 4)
         self.assertTrue(all(u.startswith("https://") for u in urls))
 
+    def test_internal_result_urls_are_dropped(self):
+        # review of #165: decoded DuckDuckGo links skipped the host check and printed internal URLs
+        for bad in ("http://127.0.0.1/admin", "http://user:pw@169.254.169.254/", "http://[::1]/", "http://10.0.0.1/x"):
+            self.assertIsNotNone(search.unsafe(bad), bad)
+        self.assertIsNone(search.unsafe("https://platform.claude.com/docs"))
+
     def test_ddg_challenge_falls_to_google(self):
         run, calls = writes(by_engine({search.DDG: DDG_CHALLENGE, search.GOOGLE: GOOGLE_RESULTS}))
         with mock.patch("subprocess.run", run):

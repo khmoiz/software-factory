@@ -62,8 +62,16 @@ def unsafe(url):
     if p.hostname.lower() == "localhost" or p.hostname.lower().endswith(".localhost"):
         return f"refused local host in {url!r}"
     # shortcut: DNS can change between this check and the fetch (rebinding); upgrade if the skill ever runs unattended on a server.
+    try:  # an IP literal needs no DNS
+        addrs = [ipaddress.ip_address(p.hostname.strip("[]"))]
+    except ValueError:
+        addrs = None
     try:
-        infos = socket.getaddrinfo(p.hostname, p.port or None)
+        infos = (
+            [(None, None, None, None, (str(a),)) for a in addrs]
+            if addrs
+            else socket.getaddrinfo(p.hostname, p.port or None)
+        )
     except (socket.gaierror, UnicodeError, ValueError):
         return f"can not resolve the host of {url!r}"
     for info in infos:
@@ -167,7 +175,8 @@ def search(query, n):
             continue
         seen = []
         for u in parse(text):
-            if re.match(r"https?://", u) and not skip(u) and u not in seen:
+            # results are untrusted: the same host check as a fetch, so no local or private URL is printed
+            if re.match(r"https?://", u) and not skip(u) and u not in seen and not unsafe(u):
                 seen.append(u)
         if seen:
             return seen[:n]
