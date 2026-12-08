@@ -73,7 +73,10 @@ def real_values():
     return [(k, v) for k, v in vals if v and len(v) >= 4]
 
 
-SELF_FILES = ("/private_guard.py", "/test_private_guard.py")  # own fixtures; exact names, no inline opt-out marker
+SELF_FILES = {
+    "skills/pr-review-gate/scripts/private_guard.py",
+    "skills/pr-review-gate/scripts/test_private_guard.py",
+}  # exact repo paths only; no inline opt-out marker
 
 
 def skip_own_files(lines):
@@ -81,7 +84,7 @@ def skip_own_files(lines):
     out, skip = [], False
     for line in lines:
         if line.startswith("diff --git "):
-            skip = ("/" + line.split(" b/")[-1]).endswith(SELF_FILES)
+            skip = line.rsplit(" b/", 1)[-1] in SELF_FILES
         out.append("" if skip else line)
     return out
 

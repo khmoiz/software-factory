@@ -25,6 +25,11 @@ class GuardTest(unittest.TestCase):
         d = diff("skills/pr-review-gate/scripts/private_guard.py", *src.splitlines())
         self.assertEqual(hits(d, [("user-name", "someone")]), [])
 
+    def test_same_name_elsewhere_not_skipped(self):
+        self.assertTrue(hits(diff("docs/private_guard.py", "me@corp.io"), []))
+        self.assertTrue(hits(diff("x/skills/pr-review-gate/scripts/test_private_guard.py", "me@corp.io"), []))
+        self.assertEqual(hits(diff("skills/pr-review-gate/scripts/test_private_guard.py", "me@corp.io"), []), [])
+
     def test_home_path_in_other_file(self):
         d = (
             diff("skills/pr-review-gate/scripts/private_guard.py", "me@corp.io")
