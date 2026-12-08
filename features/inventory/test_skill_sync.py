@@ -1,12 +1,14 @@
 """Tests for skill_sync.py: the newer side wins per file, equal files stay, nothing is deleted."""
 
+import hashlib
 import io
+import json
 import os
 import pathlib
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 import skill_sync
 
@@ -84,6 +86,132 @@ class SkillSyncTest(unittest.TestCase):
         self._write(self.live / "SKILL.md", "a", mtime=OLD)
         self._run()
         self.assertTrue((self.repo / "extra.md").exists())
+
+    def test_symlink_not_copied(self):
+        secret = self.tmp / "secret.txt"
+        secret.write_text("token")
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        os.symlink(secret, self.live / "leak.md")
+        out = self._run()
+        self.assertIn("foo/leak.md: skipped symlink", out)
+        self.assertFalse((self.repo / "leak.md").exists())
+        self.assertFalse((self.repo / "leak.md").is_symlink())
+
+    def test_duplicate_skill_name_refused(self):
+        other = self.home / ".hermes/skills/dup/foo"
+        self._write(other / "SKILL.md", "x")
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)
+        err = io.StringIO()
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = skill_sync.main(home=self.home, root=self.root, argv=[])
+        self.assertEqual(rc, 1)
+        self.assertIn(str(self.live), err.getvalue())
+        self.assertIn(str(other), err.getvalue())
+        self.assertEqual(out.getvalue(), "")
+
+
+class LastSyncedRecordTest(SkillSyncTest):
+    """The record, not mtime, decides once a file has been synced."""
+
+    def _record(self, files):
+        state = self.home / ".local/state/software-factory/skill_sync.json"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps({k: hashlib.sha256(v.encode()).hexdigest() for k, v in files.items()}))
+
+    def test_live_only_change_goes_to_repo_even_if_repo_commit_is_newer(self):
+        self._write(self.repo / "SKILL.md", "base", mtime=OLD)
+        self._commit(OLD + 5000)  # squash-merge time is later than the live edit
+        self._record({"foo/SKILL.md": "base"})
+        self._write(self.live / "SKILL.md", "edit", mtime=OLD)
+        self.assertEqual(self._run(), "foo/SKILL.md: live->repo\n")
+        self.assertEqual((self.repo / "SKILL.md").read_text(), "edit")
+
+    def test_repo_only_change_goes_to_live_even_if_live_mtime_is_newer(self):
+        self._write(self.live / "SKILL.md", "base", mtime=OLD)
+        self._write(self.repo / "SKILL.md", "base", mtime=OLD)
+        self._commit(OLD)
+        self._record({"foo/SKILL.md": "base"})
+        self._write(self.repo / "SKILL.md", "merged", mtime=OLD)
+        self._commit(OLD + 5000)
+        self._write(self.live / "SKILL.md", "base", mtime=OLD + 9000)
+        self.assertEqual(self._run(), "foo/SKILL.md: repo->live\n")
+        self.assertEqual((self.live / "SKILL.md").read_text(), "merged")
+
+    def test_both_changed_is_conflict_no_write(self):
+        self._record({"foo/SKILL.md": "base"})
+        self._write(self.live / "SKILL.md", "live edit", mtime=OLD + 9000)
+        self._write(self.repo / "SKILL.md", "repo edit", mtime=OLD)
+        self._commit(OLD)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = skill_sync.main(home=self.home, root=self.root, argv=[])
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            out.getvalue(),
+            "CONFLICT foo/SKILL.md: both changed since the last sync; merge by hand\n",
+        )
+        self.assertEqual((self.live / "SKILL.md").read_text(), "live edit")
+        self.assertEqual((self.repo / "SKILL.md").read_text(), "repo edit")
+
+    def test_first_run_without_record_uses_time_rule_and_writes_record(self):
+        self._write(self.repo / "SKILL.md", "old", mtime=OLD)
+        self._commit(OLD)
+        self._write(self.live / "SKILL.md", "new", mtime=OLD + 100)
+        state = self.home / ".local/state/software-factory/skill_sync.json"
+        self.assertFalse(state.exists())
+        self.assertEqual(self._run(), "foo/SKILL.md: live->repo\n")
+        self.assertEqual(json.loads(state.read_text()), {"foo/SKILL.md": _sha(self.repo / "SKILL.md")})
+
+
+class SymlinkEscapeTest(SkillSyncTest):
+    """A symlink inside a skill must not let the sync read or write outside the skill roots."""
+
+    def _outside(self, name, text):
+        path = self.tmp / "outside" / name
+        path.parent.mkdir(exist_ok=True)
+        self._write(path, text, mtime=OLD)
+        return path
+
+    def test_symlinked_folder_in_live_writes_nothing_outside(self):
+        victim = self._outside("x.md", "outside")
+        os.symlink(victim.parent, self.live / "linked")
+        self._write(self.repo / "linked" / "x.md", "repo", mtime=OLD)
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD + 5000)  # repo newer: the old rule copies repo over the outside file
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        out = self._run()
+        self.assertIn(f"SKIP {self.live / 'linked' / 'x.md'}: outside the skill root", out)
+        self.assertEqual(victim.read_text(), "outside")
+
+    def test_symlinked_folder_in_repo_writes_nothing_outside(self):
+        victim = self._outside("x.md", "outside")
+        os.symlink(victim.parent, self.repo / "linked")
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)  # live newer: the old rule copies live through the link
+        self._write(self.live / "linked" / "x.md", "live", mtime=OLD + 100)
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        self._run()
+        self.assertEqual(victim.read_text(), "outside")
+
+    def test_destination_symlink_to_outside_is_refused(self):
+        victim = self._outside("victim.md", "outside")
+        self._write(self.live / "x.md", "live", mtime=OLD)
+        os.symlink(victim, self.repo / "x.md")  # destination for the live->repo copy
+        self._write(self.repo / "SKILL.md", "a", mtime=OLD)
+        self._write(self.live / "SKILL.md", "a", mtime=OLD)
+        self._commit(OLD)
+        out = self._run()
+        self.assertIn(f"SKIP {self.repo / 'x.md'}: outside the skill root", out)
+        self.assertEqual(victim.read_text(), "outside")
+
+
+def _sha(path):
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
 if __name__ == "__main__":
