@@ -1,17 +1,22 @@
-"""Sync skills that exist in both places: per file, the newer side wins. Never deletes.
+"""Sync skills that exist in both places. Never deletes.
 
-Live: ~/.hermes/skills/**/<name>/ (file mtime). Repo: skills/<name>/ (last commit time of the file).
-A file on one side only is copied to the other side. Equal files are untouched.
+Live: ~/.hermes/skills/**/<name>/. Repo: skills/<name>/.
+Per file, the last-synced record (~/.local/state/software-factory/skill_sync.json, sha256 per
+<skill>/<file>) decides: only live changed -> live->repo; only repo changed -> repo->live;
+both changed and different -> CONFLICT, nothing copied. No record for a file -> newer mtime
+vs repo commit time, once. A file on one side only is copied to the other side.
 """
 
 import argparse
-import filecmp
+import hashlib
+import json
 import pathlib
 import shutil
 import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+RECORD = pathlib.Path(".local/state/software-factory/skill_sync.json")
 
 
 class DuplicateSkill(Exception):
@@ -52,33 +57,55 @@ def _repo_time(root, path):
     return int(out or 0)
 
 
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def sync(home, root, dry_run):
+    """Return (printed lines, conflict count)."""
+    state = home / RECORD
+    known = json.loads(state.read_text()) if state.is_file() else {}
     live = _skill_dirs(home / ".hermes" / "skills")
     repo = _skill_dirs(root / "skills")
-    lines = []
+    lines, conflicts = [], 0
     for name in sorted(set(live) & set(repo)):
         for rel in sorted(_links(live[name]) | _links(repo[name])):
             lines.append(f"{name}/{rel.as_posix()}: skipped symlink")
         for rel in sorted(_files(live[name]) | _files(repo[name])):
+            key = f"{name}/{rel.as_posix()}"
             lf = live[name] / rel
             rf = repo[name] / rel
             if lf.is_file() and rf.is_file():
-                if filecmp.cmp(lf, rf, shallow=False):
+                lh, rh = _sha(lf), _sha(rf)
+                if lh == rh:
+                    known[key] = lh
                     continue
-                if _repo_time(root, rf) == int(lf.stat().st_mtime):
-                    lines.append(f"{name}/{rel.as_posix()}: tie, untouched")
+                base = known.get(key)
+                if base is None:
+                    if _repo_time(root, rf) == int(lf.stat().st_mtime):
+                        lines.append(f"{key}: tie, untouched")
+                        continue
+                    direction = "repo->live" if _repo_time(root, rf) > lf.stat().st_mtime else "live->repo"
+                elif lh != base and rh != base:
+                    lines.append(f"CONFLICT {key}: both changed since the last sync; merge by hand")
+                    conflicts += 1
                     continue
-                direction = "repo->live" if _repo_time(root, rf) > lf.stat().st_mtime else "live->repo"
+                else:
+                    direction = "live->repo" if lh != base else "repo->live"
             elif rf.is_file():
                 direction = "repo->live"
             else:
                 direction = "live->repo"
             src, dst = (rf, lf) if direction == "repo->live" else (lf, rf)
-            lines.append(f"{name}/{rel.as_posix()}: {direction}")
+            lines.append(f"{key}: {direction}")
             if not dry_run:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
-    return lines
+                known[key] = _sha(src)
+    if not dry_run:
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps(known, indent=2, sort_keys=True) + "\n")
+    return lines, conflicts
 
 
 def main(home=None, root=None, argv=None):
@@ -86,7 +113,7 @@ def main(home=None, root=None, argv=None):
     ap.add_argument("--dry-run", action="store_true", help="print the copies, change nothing")
     args = ap.parse_args(argv)
     try:
-        lines = sync(
+        lines, conflicts = sync(
             pathlib.Path(home) if home else pathlib.Path.home(),
             pathlib.Path(root) if root else ROOT,
             args.dry_run,
@@ -96,7 +123,7 @@ def main(home=None, root=None, argv=None):
         return 1
     for line in lines:
         print(line)
-    return 0
+    return 1 if conflicts else 0
 
 
 if __name__ == "__main__":
