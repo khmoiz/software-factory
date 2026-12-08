@@ -63,6 +63,18 @@ def required_state(repo, pr):
     return "pass" if all(got.get(n) in GOOD for n in need) else "wait"
 
 
+def run_bytes_as_text(cmd):
+    """Run cmd and decode its stdout with no newline translation: text mode turns a bare CR into a newline,
+    so file content could fake a diff header and hide a line from private_guard."""
+    return subprocess.run(cmd, capture_output=True).stdout.decode("utf-8", errors="replace")
+
+
+def guard_input(diff):
+    """Keep diff headers and added lines so private_guard can skip its own files; blank everything else."""
+    keep = ("diff --git ", "+++ ", "@@", "+")
+    return "\n".join(line if line.startswith(keep) else "" for line in diff.split("\n"))
+
+
 def latest_decisions(text):
     """Decision blocks from PR comments, keeping only the latest per slug (a ruling restated later replaces it)."""
     pairs, last = {}, None
@@ -116,11 +128,10 @@ def main():
             break  # later PRs wait on this one
         cwd = os.path.expanduser(clones.get(repo, f"~/Desktop/personal_coding/{repo.split('/')[1]}"))
         # Real local data (session ids, titles, folders, user, host, emails) must never reach GitHub history.
-        diff = subprocess.run(["gh", "pr", "diff", str(pr), "-R", repo], capture_output=True, text=True).stdout
-        added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
+        diff = run_bytes_as_text(["gh", "pr", "diff", str(pr), "-R", repo])
         pg = subprocess.run(
             ["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "private_guard.py"), "-"],
-            input=added,
+            input=guard_input(diff),
             capture_output=True,
             text=True,
         )
