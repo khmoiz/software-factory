@@ -153,7 +153,8 @@ def no_cause_roles(comments):
     """Roles whose latest non-bot verdict is CHANGES with no valid `Cause:` line. The gate counts them as not answered."""
     latest = {}
     for c in comments:
-        found = None if pr_report.is_bot(c) else pr_report.verdict_line(c.get("body"))
+        trusted = pr_report.trusted(c) and not pr_report.is_bot(c)
+        found = pr_report.verdict_line(c.get("body")) if trusted else None
         if found:
             tag = CAUSE_RE.search(c.get("body") or "")
             latest[found[0]] = found[1] == "CHANGES" and not (tag and tag.group(1) in CAUSES)

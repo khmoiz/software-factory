@@ -182,7 +182,7 @@ class GateMainTests(SandboxTestCase):
 
     def test_untrusted_pass_does_not_clear_owner_changes(self):
         extra = [
-            comment(900, "Security: CHANGES\nB: a.rs:1 bad"),
+            comment(900, "Security: CHANGES\nCause: process\nB: a.rs:1 bad"),
             comment(901, "Security: PASS", login="stranger", association="NONE"),
         ]
         rc, out = gate_run(pr41(extra), OK_STATUS)

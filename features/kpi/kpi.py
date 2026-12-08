@@ -5,7 +5,7 @@ Usage:
   kpi.py [--json] [--repo OWNER/NAME]... [--verdicts PATH] [--clone-root DIR]
 
 Default repos: every repo in the verdict file. Per PR, the last record in the file counts.
-A record with no `interventions` field counts as unknown, not 0.
+A record with no `interventions` field takes the count from the PR comments. With no comments read, it is unknown, not 0.
 """
 
 import argparse
@@ -47,7 +47,7 @@ def valid_catch(pr):
     touches the blocker or adds a test. Upgrade when reviewers or workers tag the fix commit with the verdict.
     """
     commits = [c.get("committedDate") for c in pr.get("commits") or [] if c.get("committedDate")]
-    comments = pr.get("comments") or []
+    comments = [c for c in pr.get("comments") or [] if pr_report.trusted(c) and not pr_report.is_bot(c)]
     overrides = [
         c["createdAt"]
         for c in comments
@@ -55,8 +55,6 @@ def valid_catch(pr):
     ]
     total = valid = 0
     for c in comments:
-        if (c.get("author") or {}).get("login", "").endswith("[bot]"):
-            continue
         found = pr_report.verdict_line(c.get("body"))
         if found and found[1] == "CHANGES":
             total += 1
@@ -74,7 +72,14 @@ def row(records, prs, rej):
         t, v = valid_catch(p)
         changes, valid = changes + t, valid + v
     rounds = [max(r["round"].values()) for r in records if r.get("round")]
-    known = [sum(r["interventions"].values()) for r in records if isinstance(r.get("interventions"), dict)]
+    by_num = {p["number"]: p for p in prs}
+    known = []
+    for r in records:
+        counts = r.get("interventions")
+        if not isinstance(counts, dict) and "comments" in by_num.get(r["pr"], {}):
+            counts = pr_report.count_interventions(by_num[r["pr"]]["comments"])[0]
+        if isinstance(counts, dict):
+            known.append(sum(counts.values()))
     judged = [r for r in records if r.get("first_pass") is not None]
     causes = {}
     for r in judged:
@@ -148,7 +153,7 @@ REVIEW_QUERY = """query($owner: String!, $name: String!, $endCursor: String) {
     pullRequests(first: 50, after: $endCursor) {
       pageInfo { hasNextPage endCursor }
       nodes { number
-        comments(first: 100) { nodes { body createdAt author { login } } }
+        comments(first: 100) { nodes { body createdAt authorAssociation author { login } } }
         commits(last: 100) { nodes { commit { committedDate } } } }
     }
   }
@@ -179,7 +184,16 @@ def fetch_review(repo):
     for line in out.stdout.splitlines():
         p = json.loads(line)
         review[p["number"]] = {
-            "comments": p["comments"]["nodes"],
+            # REST comment shape, so pr_report.trusted, is_bot and count_interventions read it
+            "comments": [
+                {
+                    "body": c["body"],
+                    "createdAt": c["createdAt"],
+                    "author_association": c.get("authorAssociation"),
+                    "user": {"login": (c.get("author") or {}).get("login", "")},
+                }
+                for c in p["comments"]["nodes"]
+            ],
             "commits": [n["commit"] for n in p["commits"]["nodes"]],
         }
     return review

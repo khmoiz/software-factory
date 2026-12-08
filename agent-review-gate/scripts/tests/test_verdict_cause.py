@@ -143,6 +143,11 @@ class RequiredCauseTests(SandboxTestCase):
         roles = gate.no_cause_roles([comment(1, "Security: CHANGES"), comment(2, "Security: PASS")])
         self.assertEqual(roles, frozenset())
 
+    def test_non_member_comment_does_not_change_the_cause_check(self):
+        member = comment(1, "Security: CHANGES\nB: a.rs:1 bad")
+        outsider = comment(2, "Security: CHANGES\nCause: scope", association="NONE")
+        self.assertEqual(gate.no_cause_roles([member, outsider]), frozenset({"security"}))
+
 
 class BackfillFieldsTests(SandboxTestCase):
     def setUp(self):
