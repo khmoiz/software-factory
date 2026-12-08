@@ -73,18 +73,22 @@ def real_values():
     return [(k, v) for k, v in vals if v and len(v) >= 4]
 
 
-SELF_FILES = {
-    "skills/pr-review-gate/scripts/private_guard.py",
-    "skills/pr-review-gate/scripts/test_private_guard.py",
-}  # exact repo paths only; no inline opt-out marker
+SELF_LINES = {
+    "+++ b/skills/pr-review-gate/scripts/private_guard.py",
+    "+++ b/skills/pr-review-gate/scripts/test_private_guard.py",
+}  # whole +++ line equality only; no inline opt-out marker
 
 
 def skip_own_files(lines):
     """Blank the diff sections of the guard's own files, keeping line numbers."""
-    out, skip = [], False
+    out, skip, header = [], False, False
     for line in lines:
         if line.startswith("diff --git "):
-            skip = line.rsplit(" b/", 1)[-1] in SELF_FILES
+            skip, header = False, True
+        elif line.startswith("@@"):
+            header = False  # a "+++" line in a hunk is content, not a path
+        elif header and line.startswith("+++ "):
+            skip = line in SELF_LINES
         out.append("" if skip else line)
     return out
 

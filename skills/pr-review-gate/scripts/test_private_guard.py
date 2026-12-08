@@ -30,6 +30,19 @@ class GuardTest(unittest.TestCase):
         self.assertTrue(hits(diff("x/skills/pr-review-gate/scripts/test_private_guard.py", "me@corp.io"), []))
         self.assertEqual(hits(diff("skills/pr-review-gate/scripts/test_private_guard.py", "me@corp.io"), []), [])
 
+    def test_plus_line_decides_path(self):
+        g = "skills/pr-review-gate/scripts/private_guard.py"
+        cases = [
+            f"diff --git a/x b/{g} b/x b/{g}\n+++ b/x b/{g}",  # folder named "x b"
+            f"diff --git a/old.py b/{g}\n+++ b/{g} ",  # rename, +++ line differs
+            f'diff --git a/{g} b/{g}\n+++ "b/{g}"',  # quoted path
+            f"diff --git a/{g} b/{g}\n+++ /dev/null",  # deletion
+            f"diff --git a/x.md b/x.md\n+++ b/x.md\n@@ -0,0 +1,2 @@\n+++ b/{g}",  # +++ inside a hunk
+        ]
+        for head in cases:
+            self.assertTrue(hits(head + "\n@@ -0,0 +1 @@\n+me@corp.io", []), head)
+        self.assertEqual(hits(diff(g, "me@corp.io"), []), [])
+
     def test_home_path_in_other_file(self):
         d = (
             diff("skills/pr-review-gate/scripts/private_guard.py", "me@corp.io")
