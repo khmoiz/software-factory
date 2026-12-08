@@ -29,6 +29,11 @@
       "description": "git patch-id --stable of the PR diff against the base. null when not known (old records, backfill).",
       "type": ["string", "null"]
     },
+    "interventions": {
+      "description": "Count per intervention kind from trusted comments, first intervention or override line of each comment. Old `Orchestrator: gate override` lines count as override. Absent on old records and backfill.",
+      "type": "object",
+      "additionalProperties": {"type": "integer", "minimum": 0}
+    },
     "pr": {"type": "integer", "minimum": 1},
     "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "round": {

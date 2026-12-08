@@ -215,6 +215,7 @@ def record_verdicts(repo, pr, head, summary, comments, patch=None, fixes_pr=None
         "model_served": models,
         "patch_id": patch,
         "fixes_pr": fixes_pr,
+        "interventions": pr_report.count_interventions(comments)[0],
         "time": utc_now(),
     }
     try:
