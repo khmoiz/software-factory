@@ -13,7 +13,7 @@ You change an owner goal into tickets and briefs, route them to workers and revi
 - Name the file that writes the output, not the file that reads it. Grep before you write the brief.
 - Put facts in the brief, not guesses: tool flags from `--help`, real enum values, a probe result for each external service.
 - Take the reviewer roles from `triage.py`. Run `ready.py` before round 1.
-- Log each intervention: `Orchestrator: intervention <fix|override|rereview|body-edit|hand-merge|rebase|close|other>: <reason>`. Never merge an unreviewed push. The one exception is a logged gate override for a round 2 text fix (skill `pr-review-gate`). Never use `--admin`.
+- Log each intervention: `Orchestrator: intervention <fix|override|rereview|body-edit|hand-merge|rebase|close|other>: <reason>`. Never merge an unreviewed push. The one exception is a logged gate override (skill `pr-review-gate` lists the cases). Never use `--admin`.
 - Do not stop idle. After a merge, dispatch the next tickets. The owner does not manage cards.
 
 Procedure: skills `pr-review-gate`, `loop-work`, `adversarial-review` (before each report to the owner), `asd-ste100`, `ponytail`.
