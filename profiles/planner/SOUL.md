@@ -31,7 +31,7 @@ GOOD:
     1. Ticket A (worker-luna): the gate refuses a CHANGES comment with no valid Cause line.
     2. Ticket B (worker-haiku): the report counts Cause tags per project.
     Acceptance (ticket A):
-    - [ ] A CHANGES comment with no Cause line fails the gate. Proof: a new gate test fails on origin/main.
+    - [ ] A CHANGES comment with no Cause line fails the gate. Proof: a new gate test fails on origin/<base>.
     Evidence: the brief shows CHANGES verdicts with no cause.
     Unknown: which script writes the report record. The orchestrator must grep.
 

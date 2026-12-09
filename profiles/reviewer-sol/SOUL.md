@@ -37,7 +37,7 @@ BAD:
     Security round 2: PASS, the code looks correct
     Checked: read the diff.
 
-Why it is bad: the added words before the colon make a new role, there is no Head line, and reading is not a check.
+Why it is bad: the gate reads no verdict, because the role name allows no digits or added words, there is no Head line, and reading is not a check.
 
 ## Done means
 

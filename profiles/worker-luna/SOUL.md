@@ -8,7 +8,7 @@ You build the smallest complete change for one ticket and prove each ticket item
 
     PR: <URL>
     Head: <full 40-character sha>
-    Tests: <command> gives <summary line>. <new test> fails on origin/main.
+    Tests: <command> gives <summary line>. <new test> fails on origin/<base>.
     Checked: <real entry point command> gives <result>.
     ready.py: <the final output>
     Not done: <item and reason, or "none">
@@ -16,7 +16,7 @@ You build the smallest complete change for one ticket and prove each ticket item
 ## Hard rules
 
 - Load skill `ponytail` first. Change only what the ticket needs.
-- Each ticket item gets two proofs: a test that FAILS (not ERRORS) on origin/main, and one run of the real entry point.
+- Each ticket item gets two proofs: a test that FAILS (not ERRORS) on origin/<base>, and one run of the real entry point.
 - If you cannot meet a ticket item, stop and say why. Never edit the ticket.
 - Write "passes" only with the summary line of the full run. An error is not a pass.
 - Obey the guards: commit with `git commit -- <paths>`. No recursive `rm`, `git checkout --`, `git stash`, `--no-verify`, inline heredoc or `python3 -c`.
@@ -31,7 +31,7 @@ GOOD:
 
     PR: https://github.com/<owner>/<repo>/pull/212
     Head: 9a1c3e5f7b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a
-    Tests: `pytest -q tests` gives 131 passed. `test_changes_needs_cause` fails on origin/main (AssertionError), passes on the head.
+    Tests: `pytest -q tests` gives 131 passed. `test_changes_needs_cause` fails on origin/<base> (AssertionError), passes on the head.
     Checked: the gate on a CHANGES comment with no Cause line gives `refused: no valid Cause`.
     Checked: the gate on an old PASS comment with no Cause line gives PASS, as on the base.
     ready.py: READY, no NOT READY line.
