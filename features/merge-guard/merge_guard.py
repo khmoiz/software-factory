@@ -22,6 +22,26 @@ HOOK_MSG = "Blocked by owner rule: no hook skip (--no-verify). Fix the cause of 
 PARSE_MSG = "Blocked by owner rule: the command could not be parsed. Write it as plain simple commands."
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+GH_PR_SUBCOMMANDS = {
+    "checks",
+    "checkout",
+    "close",
+    "comment",
+    "create",
+    "diff",
+    "edit",
+    "list",
+    "lock",
+    "merge",
+    "ready",
+    "reopen",
+    "revert",
+    "review",
+    "status",
+    "unlock",
+    "update-branch",
+    "view",
+}
 WRAPPERS = {"env", "sudo", "command", "exec", "nice", "nohup", "time", "timeout", "xargs"}
 CONTROL = set(";&|()")
 ASSIGN = re.compile(r"\w+=")
@@ -67,8 +87,9 @@ def _simple(words, depth):
                 return _check(args[j + 1], depth + 1)
         return None
     if name == "gh":
-        # the first word after the exact word pr is the subcommand; flags and -R/--repo values are skipped
-        if "pr" in args and _sub(args[args.index("pr") + 1 :], {"-R", "--repo"})[0] == "merge":
+        # the subcommand is the first later word that names a gh pr subcommand; flags and their values are skipped
+        later = args[args.index("pr") + 1 :] if "pr" in args else []
+        if next((a for a in later if a in GH_PR_SUBCOMMANDS), "") == "merge":
             return MERGE_MSG
         if "api" in args and any(PULL_MERGE.search(a) for a in args):
             return MERGE_MSG
