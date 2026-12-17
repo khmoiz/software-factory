@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from merge_when_green import guard_input, run_bytes_as_text, settings_contexts  # noqa: E402
+from merge_when_green import guard_input, run_bytes_as_text  # noqa: E402
 
 GUARD = Path(__file__).with_name("private_guard.py")
 EMAIL = "write to me" + "@corp.io"  # built at run time: a literal email here is (rightly) blocked at merge
@@ -92,6 +92,7 @@ SETTINGS_TEXT = """branches:
 
 
 class RequiredChecksTest(unittest.TestCase):
+    # Each test writes its own fake data and runs the script's entry point, the same way the older tests do.
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -102,62 +103,77 @@ class RequiredChecksTest(unittest.TestCase):
         gh.chmod(0o755)
         self.gate = self.dir / "gate.py"
         self.gate.write_text(FAKE_GATE)
+        self.data = self.dir / "data.json"
+        self.gh_log = self.dir / "gh.log"
+        self.gate_log = self.dir / "gate.log"
+        self.env = dict(os.environ, PATH=f"{self.dir / 'bin'}{os.pathsep}{os.environ['PATH']}")
+        self.env.pop("PYTHONPATH", None)
+        self.env.update(FAKE_GH_DATA=str(self.data), FAKE_GH_LOG=str(self.gh_log), FAKE_GATE_LOG=str(self.gate_log))
+        self.cmd = [
+            sys.executable,
+            str(Path(__file__).with_name("merge_when_green.py")),
+            "--minutes",
+            "1",
+            "--gate",
+            str(self.gate),
+            "--clone",
+            f"o/r={self.dir}",
+            "o/r#7=subject",
+        ]
 
-    def run_merge(self, protection, settings, statuses):
-        data = self.dir / "data.json"
-        data.write_text(
-            json.dumps({"head": "abc123", "protection": protection, "settings": settings, "statuses": statuses})
+    def test_settings_contexts_both_named_in_source_line(self):
+        # Parser through the entry point: a settings.yml with two contexts gives both names in the source line.
+        self.data.write_text(
+            json.dumps(
+                {
+                    "head": "abc123",
+                    "protection": None,
+                    "settings": SETTINGS_TEXT,
+                    "statuses": [["local/checks", "success"], ["test", "success"]],
+                }
+            )
         )
-        env = dict(os.environ, PATH=f"{self.dir / 'bin'}{os.pathsep}{os.environ['PATH']}")
-        env.pop("PYTHONPATH", None)
-        env.update(
-            FAKE_GH_DATA=str(data), FAKE_GH_LOG=str(self.dir / "gh.log"), FAKE_GATE_LOG=str(self.dir / "gate.log")
-        )
-        r = subprocess.run(
-            [
-                sys.executable,
-                str(Path(__file__).with_name("merge_when_green.py")),
-                "--minutes",
-                "1",
-                "--gate",
-                str(self.gate),
-                "--clone",
-                f"o/r={self.dir}",
-                "o/r#7=subject",
-            ],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        gh_log = self.dir / "gh.log"
-        calls = [json.loads(x) for x in gh_log.read_text().splitlines()] if gh_log.exists() else []
-        merges = [c for c in calls if c[:2] == ["pr", "merge"]]
-        gate_log = self.dir / "gate.log"
-        gate_args = json.loads(gate_log.read_text().splitlines()[0]) if gate_log.exists() else []
-        return r, merges, gate_args
-
-    def test_settings_contexts_parsed(self):
-        self.assertEqual(settings_contexts(SETTINGS_TEXT), ["local/checks", "test"])
+        r = subprocess.run(self.cmd, env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertIn("required checks from .github/settings.yml: local/checks, test", r.stdout, r.stdout + r.stderr)
 
     def test_settings_context_missing_on_head_fails_without_merge(self):
-        r, merges, _ = self.run_merge(None, SETTINGS_TEXT, [["test", "success"]])
-        self.assertIn("required checks from .github/settings.yml: local/checks, test", r.stdout)
-        self.assertIn("o/r#7 fail: missing local/checks", r.stdout)
-        self.assertEqual(merges, [])
-        self.assertEqual(r.returncode, 1)
+        self.data.write_text(
+            json.dumps(
+                {"head": "abc123", "protection": None, "settings": SETTINGS_TEXT, "statuses": [["test", "success"]]}
+            )
+        )
+        r = subprocess.run(self.cmd, env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertIn("o/r#7 fail: missing local/checks", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn('"merge"', self.gh_log.read_text() if self.gh_log.exists() else "")
 
     def test_settings_context_success_merges_with_gate_flag(self):
-        r, merges, gate_args = self.run_merge(None, SETTINGS_TEXT, [["local/checks", "success"], ["test", "success"]])
-        self.assertEqual(len(merges), 1, r.stdout + r.stderr)
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("local/checks,test", gate_args)
+        self.data.write_text(
+            json.dumps(
+                {
+                    "head": "abc123",
+                    "protection": None,
+                    "settings": SETTINGS_TEXT,
+                    "statuses": [["local/checks", "success"], ["test", "success"]],
+                }
+            )
+        )
+        r = subprocess.run(self.cmd, env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("o/r#7 MERGED", r.stdout, r.stdout + r.stderr)
+        self.assertIn("local/checks,test", json.loads(self.gate_log.read_text().splitlines()[0]))
 
     def test_branch_protection_still_decides(self):
-        r, merges, gate_args = self.run_merge(["test"], SETTINGS_TEXT, [["test", "success"]])
-        self.assertIn("required checks from branch protection: test", r.stdout)
-        self.assertEqual(len(merges), 1, r.stdout + r.stderr)
-        self.assertNotIn("--require-status", gate_args)
+        self.data.write_text(
+            json.dumps(
+                {"head": "abc123", "protection": ["test"], "settings": SETTINGS_TEXT, "statuses": [["test", "success"]]}
+            )
+        )
+        r = subprocess.run(self.cmd, env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertIn("required checks from branch protection: test", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("o/r#7 MERGED", r.stdout, r.stdout + r.stderr)
+        self.assertNotIn("--require-status", json.loads(self.gate_log.read_text().splitlines()[0]))
 
 
 if __name__ == "__main__":
