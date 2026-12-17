@@ -589,5 +589,39 @@ class FormatTest(PreflightTest):
         self.assertTrue(lines[-1].startswith("result:"), out)
 
 
+class SharedBaseCheckTest(unittest.TestCase):
+    def test_preflight_and_refresh_runner_share_one_base_check(self):
+        for path in (SCRIPTS, os.path.join(SCRIPTS, "..", "..", "baseline", "hooks")):
+            sys.path.insert(0, os.path.abspath(path))
+        import base_index
+        import preflight
+        import run_checks
+
+        self.assertIs(preflight.base_index_age_ok, base_index.base_index_age_ok)
+        self.assertIs(run_checks.base_index_age_ok, base_index.base_index_age_ok)
+
+    def test_both_preflight_copies_share_the_check_and_stay_identical(self):
+        import importlib.util
+
+        sys.path.insert(0, os.path.abspath(os.path.join(SCRIPTS, "..", "..", "baseline", "hooks")))
+        import base_index
+
+        repo = os.path.abspath(os.path.join(SCRIPTS, "..", ".."))
+        agent = os.path.join(SCRIPTS, "preflight.py")
+        skill = os.path.join(repo, "skills", "pr-review-gate", "scripts", "preflight.py")
+        for path in (agent, skill):
+            with open(path, encoding="utf-8") as fh:
+                self.assertNotIn("def base_index_age_ok", fh.read(), f"{path} has its own copy of the check")
+        with open(agent, "rb") as a, open(skill, "rb") as b:
+            self.assertEqual(a.read(), b.read(), "the two preflight.py copies must stay byte-identical")
+        skill_base = os.path.join(repo, "skills", "pr-review-gate", "scripts", "base_index.py")
+        with open(os.path.join(repo, "baseline", "hooks", "base_index.py"), "rb") as a, open(skill_base, "rb") as b:
+            self.assertEqual(a.read(), b.read(), "the skill's base_index.py must stay byte-identical to baseline/hooks")
+        spec = importlib.util.spec_from_file_location("skill_preflight", skill)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertIs(module.base_index_age_ok, base_index.base_index_age_ok)
+
+
 if __name__ == "__main__":
     unittest.main()

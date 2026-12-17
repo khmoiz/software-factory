@@ -78,4 +78,4 @@ The owner's repos are on the free plan. Private repos on the free plan have no b
 - Unit tests: `python3 -m unittest discover baseline/hooks/tests`. They mock graphify, base and git. No real tool runs.
 - Writing check: `python3 baseline/hooks/ste-lint.py baseline/hooks/README.md`
 
-base installs its own post-merge and post-checkout hooks (`base-ast-regen`) in `.git/hooks`. `install.py --force` replaces them, and the `base-ast-sync-*` entries run the same command, so nothing is lost.
+base installs its own post-merge and post-checkout hooks (`base-ast-regen`) in `.git/hooks`. `install.py --force` replaces them, and the `base-ast-sync-*` entries run the same command, so nothing is lost. After a `base-ast-sync-*` job, the refresh reads the index with `base_index.py`, the check `preflight.py` also uses. No index, or an index older than HEAD, logs `FAIL` with the reason. The refresh still never fails git.
