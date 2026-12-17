@@ -27,6 +27,13 @@ jobs:
           python3 -m unittest discover features/verify-skill
           python3 -m unittest discover features/kpi
           python3 -m unittest discover features/merge-guard
+          python3 -m unittest discover features/acceptance-checklist
+          python3 -m unittest discover features/inventory
+          python3 -m unittest discover features/no-inline-scripts
+          python3 -m unittest discover features/pin-release
+          python3 -m unittest discover features/replay-set
+          python3 -m unittest discover skills/pr-review-gate/scripts
+          python3 -m unittest discover skills/scrapling-search/scripts
       - name: Lint
         run: |
           ruff check .
