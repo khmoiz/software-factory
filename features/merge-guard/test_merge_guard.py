@@ -12,11 +12,16 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "agent-review-gate", "scripts", "tests"))
 
-SCRIPT = os.environ.get("MERGE_GUARD_HOOK") or os.path.join(HERE, "merge_guard.py")
-_spec = importlib.util.spec_from_file_location("merge_guard", SCRIPT)
-assert _spec is not None and _spec.loader is not None
-guard = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(guard)
+if os.environ.get("MERGE_GUARD_HOOK"):
+    SCRIPT = os.environ["MERGE_GUARD_HOOK"]
+    _spec = importlib.util.spec_from_file_location("merge_guard", SCRIPT)
+    assert _spec is not None and _spec.loader is not None
+    guard = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(guard)
+else:
+    SCRIPT = os.path.join(HERE, "merge_guard.py")
+    sys.path.insert(0, HERE)
+    import merge_guard as guard
 
 from sandbox import SandboxTestCase  # noqa: E402
 
