@@ -614,6 +614,9 @@ class SharedBaseCheckTest(unittest.TestCase):
                 self.assertNotIn("def base_index_age_ok", fh.read(), f"{path} has its own copy of the check")
         with open(agent, "rb") as a, open(skill, "rb") as b:
             self.assertEqual(a.read(), b.read(), "the two preflight.py copies must stay byte-identical")
+        skill_base = os.path.join(repo, "skills", "pr-review-gate", "scripts", "base_index.py")
+        with open(os.path.join(repo, "baseline", "hooks", "base_index.py"), "rb") as a, open(skill_base, "rb") as b:
+            self.assertEqual(a.read(), b.read(), "the skill's base_index.py must stay byte-identical to baseline/hooks")
         spec = importlib.util.spec_from_file_location("skill_preflight", skill)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

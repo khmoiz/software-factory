@@ -104,18 +104,20 @@ class RefreshBaseIndexTest(unittest.TestCase):
             CONFIG + '\n[[checks]]\nname = "after"\nrun = ["true"]\npaths = ["**"]\nstage = "post-commit"\n'
         )
         real_run = subprocess.run
+        for failure in (OSError("git gone"), subprocess.TimeoutExpired(["git", "log"], 30)):
+            with self.subTest(failure=type(failure).__name__):
 
-        def no_git_log(argv, *args, **kwargs):
-            if argv[:1] == ["git"] and "log" in argv:
-                raise OSError("git gone")
-            return real_run(argv, *args, **kwargs)
+                def no_git_log(argv, *args, _failure=failure, **kwargs):
+                    if argv[:1] == ["git"] and "log" in argv:
+                        raise _failure
+                    return real_run(argv, *args, **kwargs)
 
-        with mock.patch.object(rc.subprocess, "run", side_effect=no_git_log):
-            code, out = self.refresh(writes_index=True)
-        self.assertEqual(code, 0)
-        self.assertIn("FAIL base-ast-sync-commit", out)
-        self.assertIn("git log failed", out)
-        self.assertIn("PASS after", out)
+                with mock.patch.object(rc.subprocess, "run", side_effect=no_git_log):
+                    code, out = self.refresh(writes_index=True)
+                self.assertEqual(code, 0)
+                self.assertIn("FAIL base-ast-sync-commit", out)
+                self.assertIn("git log failed", out)
+                self.assertIn("PASS after", out)
 
 
 class SharedCheckTest(unittest.TestCase):

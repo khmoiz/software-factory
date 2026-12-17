@@ -41,20 +41,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import brief_map  # noqa: E402  (reuse graph_state and run_rc)
 
-# The base index check is shared with the refresh runner. baseline/hooks sits at the repo root: two folders up
-# from agent-review-gate/scripts, three from skills/pr-review-gate/scripts. Both copies must stay byte-identical.
-HOOKS = next(
-    (
-        d
-        for d in (
-            os.path.join(HERE, "..", "..", "baseline", "hooks"),
-            os.path.join(HERE, "..", "..", "..", "baseline", "hooks"),
-        )
-        if os.path.isdir(d)
-    ),
-    "",
-)
-sys.path.insert(0, HOOKS)
+# The base index check: base_index.py beside this file (the skill copy ships it), else the repo's baseline/hooks.
+for _dir in (
+    HERE,
+    os.path.join(HERE, "..", "..", "baseline", "hooks"),
+    os.path.join(HERE, "..", "..", "..", "baseline", "hooks"),
+):
+    if os.path.isfile(os.path.join(_dir, "base_index.py")):
+        sys.path.insert(0, _dir)
+        break
+else:
+    raise ImportError("base_index.py not found beside preflight.py or in the repo's baseline/hooks")
 from base_index import base_index_age_ok  # noqa: E402
 
 BRIEF_MAP = os.path.join(HERE, "brief_map.py")
