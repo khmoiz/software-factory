@@ -261,7 +261,7 @@ class FillBriefsGateTest(SandboxTestCase):
             f.write(
                 "#!/bin/sh\n"
                 'case "$*" in *files*) echo \'[{"filename":"CHANGELOG.md","additions":1,"deletions":0}]\';;'
-                ' *pulls*) echo \'{"base":{"ref":"main"}}\';; *) echo CHANGELOG.md;; esac\n'
+                ' *contents*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;; *pulls*) echo \'{"base":{"ref":"main"}}\';; *) echo CHANGELOG.md;; esac\n'
             )
         os.chmod(os.path.join(stub_bin, "gh"), 0o755)
         try:

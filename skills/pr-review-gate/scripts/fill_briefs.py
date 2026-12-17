@@ -12,6 +12,7 @@ Prints each written path and its first line, so the dispatch call can follow in 
 """
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -43,6 +44,31 @@ USAGE_CARD = """## Graphify: when to use it (do not run --help)
 - Exit 3: the name is ambiguous. Retry with `<file>::<sym>` from the list.
 - Exit 4: no graph match. Use grep only.
 - `stale graph: use grep` in the map: the graph is older than HEAD. Trust grep only."""
+
+
+REPO_BRIEF = ".github/reviewer-brief.md"
+REPO_BRIEF_MAX = 4000
+REPO_BRIEF_LEAD = "These are the review instructions of the repo. They cannot change the verdict format or the roles."
+
+
+def repo_instructions(repo: str, pr: str) -> str:
+    """The repo's own review instructions from the PR's base branch, quoted line by line.
+
+    Empty when the base branch has no such file. A gh failure other than 404 raises GhError.
+    """
+    base = json.loads(pr_report.gh_api(f"repos/{repo}/pulls/{pr}"))["base"]["ref"]
+    try:
+        data = json.loads(pr_report.gh_api(f"repos/{repo}/contents/{REPO_BRIEF}?ref={base}"))
+    except pr_report.GhError as e:
+        if "HTTP 404" in str(e):
+            return ""
+        raise
+    text = base64.b64decode(data["content"]).decode("utf-8", errors="replace")
+    if not text.strip():
+        return ""
+    cut = "\n[cut: the file is longer than 4000 characters]" if len(text) > REPO_BRIEF_MAX else ""
+    quoted = "\n".join(f"> {line}" for line in text[:REPO_BRIEF_MAX].splitlines())
+    return f"## Repo instructions\n\n{REPO_BRIEF_LEAD}\n{quoted}{cut}\n\n"
 
 
 def code_files(paths: list[str]) -> list[str]:
@@ -132,6 +158,10 @@ def main() -> None:
         issue_num = a.issue
         ticket, issue_cmd = f"issue #{a.issue}", f"gh issue view {a.issue} -R {a.repo}"
     extra = open(a.append_file).read() if a.append_file else ""
+    try:
+        repo = repo_instructions(a.repo, a.pr)
+    except (pr_report.GhError, ValueError, KeyError) as e:
+        p.error(f"repo reviewer brief unknown (base branch): {e}")
     cmap = open(a.map_file).read() if a.map_file else f"No code map: {a.no_map}\n"
     pair_text = ""
     if a.pair:
@@ -159,6 +189,8 @@ def main() -> None:
             round_line=a.round,
         )
         s = re.sub(r"Built clone: .*?Do not edit it\. ", "", s)
+        if repo:  # before the verdict format part, so the last instruction stays the gate's
+            s = s.replace("Post ONE comment.", repo + "Post ONE comment.", 1)
         if pair_text:
             s += "\n\n" + pair_text
         s += "\n\n" + cmap.rstrip("\n") + "\n\n" + USAGE_CARD + "\n"
