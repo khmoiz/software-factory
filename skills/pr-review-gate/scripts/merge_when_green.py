@@ -18,6 +18,7 @@ status contexts that did report, all green, while the merge stays BLOCKED.
 
 import argparse
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -30,7 +31,6 @@ import time
 BAD = {"failure", "error", "timed_out", "action_required"}
 GOOD = {"success", "skipped", "neutral"}
 SETTINGS = ".github/settings.yml"
-KEYS = ("required_status_checks", "contexts")
 
 
 def gh(*args):
@@ -39,52 +39,40 @@ def gh(*args):
 
 
 def settings_contexts(text):
-    """(names, ok): the block-list `contexts:` under required_status_checks in a settings.yml (stdlib line parser).
+    """(names, ok): the `contexts:` names under every required_status_checks key of a settings.yml, read with PyYAML.
 
-    Fails closed: when a non-comment line names either key, every such line must be an exact form below and a
-    required_status_checks block must give names or `contexts: []`. Anything else gives ok False, never an empty list.
-    shortcut: block lists and `contexts: []` only, no flow lists, quoted keys, anchors or nested mappings, upgrade to a YAML parser if settings.yml needs them.
+    Fails closed: no PyYAML, a text that yaml.safe_load refuses (bad YAML, two documents, a tag), a required_status_checks
+    that is not a mapping, or a contexts that is not a list of strings gives ok False. No such key gives ([], True).
+    shortcut: one safe_load walk of every mapping and list, no GitHub-specific rules: upgrade if settings.yml needs one.
     """
-    lines = [x for x in text.splitlines() if x.strip() and not x.strip().startswith("#")]
-    if not any(w in x for x in lines for w in KEYS):
-        return [], True
-    if any("\t" in x[: len(x) - len(x.lstrip())] for x in lines):
+    try:
+        import yaml  # PyYAML: pinned in ci.yml, installed locally for this script
+    except ImportError:
         return [], False
-    names, blocks, rsc, rsc_n, ctx, ctx_n, owned = [], 0, None, 0, None, 0, False  # rsc/ctx: indent of the open key
-    for x in lines:
-        s = x.strip()
-        ind = len(x) - len(x.lstrip())
-        if ctx is not None:
-            if s.startswith("-") and ind >= ctx:
-                v = s[2:].strip()
-                if not s.startswith("- ") or not v or v[0] in "[{|>&*!" or ": " in v:  # a mapping item is not a name
-                    return [], False
-                if owned:
-                    names.append(v.strip("\"'"))
-                ctx_n += 1
-                continue
-            if not ctx_n or ind > ctx:
-                return [], False
-            ctx = None
-        if rsc is not None and ind <= rsc:
-            if not rsc_n:
-                return [], False
-            rsc = None
-        if not any(w in s for w in KEYS):
-            if rsc is not None and s.startswith("-"):  # a list item in the block that is not a contexts item
-                return [], False
+    try:
+        data = yaml.safe_load(text)
+    except Exception:  # any load error is a failure: never a file read as having no checks
+        return [], False
+    names, seen, stack = [], set(), [data]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, (dict, list)) or id(node) in seen:  # seen: a YAML alias can make a cycle
             continue
-        if s == "required_status_checks:" and rsc is None:
-            rsc, rsc_n, blocks = ind, 0, blocks + 1
-        elif s == "contexts: []":
-            rsc_n += rsc is not None
-        elif s == "contexts:":
-            ctx, ctx_n, owned = ind, 0, rsc is not None
-            rsc_n += owned
-        else:  # any other line that names a key (quoted, flow, nested, with a value) is not read
-            return [], False
-    if not blocks or (ctx is not None and not ctx_n) or (rsc is not None and not rsc_n):
-        return [], False
+        seen.add(id(node))
+        if isinstance(node, list):
+            stack.extend(node)
+            continue
+        for k, v in node.items():
+            if k == "required_status_checks":
+                if not isinstance(v, dict):
+                    return [], False
+                ctx = v.get("contexts", [])
+                if not isinstance(ctx, list) or not all(isinstance(n, str) for n in ctx):
+                    return [], False
+                for n in ctx:
+                    if n not in names:
+                        names.append(n)
+            stack.append(v)
     return names, True
 
 
@@ -114,6 +102,8 @@ def required_names(repo, base):
         return [], "none", "cannot read .github/settings.yml"
     names, ok = settings_contexts(base64.b64decode(enc).decode("utf-8", errors="replace"))
     if not ok:
+        if importlib.util.find_spec("yaml") is None:
+            return [], "none", "PyYAML is not installed"
         return [], "none", "cannot parse .github/settings.yml"
     if names:
         return names, SETTINGS, ""

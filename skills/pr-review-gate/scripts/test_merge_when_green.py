@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import subprocess
@@ -5,9 +6,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from merge_when_green import guard_input, run_bytes_as_text, settings_contexts  # noqa: E402
+from merge_when_green import guard_input, required_names, run_bytes_as_text, settings_contexts  # noqa: E402
 
 GUARD = Path(__file__).with_name("private_guard.py")
 EMAIL = "write to me" + "@corp.io"  # built at run time: a literal email here is (rightly) blocked at merge
@@ -240,11 +242,11 @@ class RequiredChecksTest(unittest.TestCase):
         self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_flow_list_fails_without_merge(self):
+    def test_flow_list_gives_its_names(self):
         text = 'branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts: ["test"]\n'
         r = self.run_with(settings=text)
-        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
-        self.assertNoMerge(r)
+        self.assertIn("o/r#7 required checks from .github/settings.yml: test", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_tab_indented_block_list_fails_without_merge(self):
         text = 'branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts:\n\t\t- "test"\n'
@@ -252,11 +254,11 @@ class RequiredChecksTest(unittest.TestCase):
         self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
         self.assertNoMerge(r)
 
-    def test_required_status_checks_without_contexts_fails_without_merge(self):
+    def test_required_status_checks_without_contexts_is_no_requirement(self):
         text = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        strict: true\n"
-        r = self.run_with(settings=text)
-        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
-        self.assertNoMerge(r)
+        r = self.run_with(settings=text, statuses=[])
+        self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_empty_contexts_list_is_no_requirement(self):
         text = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts: []\n"
@@ -269,28 +271,17 @@ class RequiredChecksTest(unittest.TestCase):
         self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_quoted_key_fails_without_merge(self):
-        text = 'branches:\n  "required_status_checks":\n    contexts:\n      - "test"\n'
-        r = self.run_with(settings=text)
-        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
+    def test_escaped_key_is_read_and_its_name_missing_blocks(self):
+        text = 'branches:\n  - name: main\n    protection:\n      "required_status_\\x63hecks":\n        "\\x63ontexts":\n          - "ci"\n'
+        r = self.run_with(settings=text, statuses=[])
+        self.assertIn("o/r#7 fail: missing ci", r.stdout, r.stdout + r.stderr)
         self.assertNoMerge(r)
 
-    def test_flow_mapping_one_line_fails_without_merge(self):
-        r = self.run_with(settings="branches:\n  {required_status_checks: {contexts: [test]}}\n")
-        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
-        self.assertNoMerge(r)
-
-    def test_empty_contexts_then_item_fails_without_merge(self):
-        text = 'branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts: []\n          - "test"\n'
+    def test_alias_that_carries_the_block_gives_its_names(self):
+        text = "defaults: &blk {required_status_checks: {contexts: [test]}}\nbranches:\n  - name: main\n    protection: *blk\n"
         r = self.run_with(settings=text)
-        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
-        self.assertNoMerge(r)
-
-    def test_required_status_checks_in_nested_list_item_fails_without_merge(self):
-        text = 'branches:\n  - required_status_checks:\n      contexts:\n        - "test"\n'
-        r = self.run_with(settings=text)
-        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
-        self.assertNoMerge(r)
+        self.assertIn("o/r#7 required checks from .github/settings.yml: test", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_repo_settings_file_gives_its_names(self):
         text = (Path(__file__).resolve().parents[3] / ".github" / "settings.yml").read_text()
@@ -305,35 +296,36 @@ class RequiredChecksTest(unittest.TestCase):
         self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_attack_inputs_never_read_as_no_requirement(self):
-        head = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n"
-        bad = {
-            "quoted key": 'branches:\n  "required_status_checks":\n    contexts:\n      - "test"\n',
-            "flow mapping": "branches:\n  {required_status_checks: {contexts: [test]}}\n",
-            "contexts [] then item": head + '        contexts: []\n          - "test"\n',
-            "key after dash": "branches:\n  - required_status_checks:\n      contexts:\n        - test\n",
-            "rsc value on key line": "branches:\n  required_status_checks: {contexts: [test]}\n",
-            "contexts flow list": head + '        contexts: ["test"]\n',
-            "contexts block scalar": head + "        contexts: |\n          test\n",
-            "contexts anchor": head + "        contexts: &c\n          - test\n",
-            "dash without space": head + '        contexts:\n        -"test"\n',
-            "comment after key": head + '        contexts:  # note\n          - "test"\n',
-            "contexts too shallow": head + '      contexts:\n  - "test"\n',
-            "checks list under block": head + '        checks:\n          - "test"\n',
-            "item alias": head + "        contexts:\n          - *a\n",
-            "multi-line flow": head + '        contexts: [\n          "test"]\n',
-            "contexts under branch item": "branches:\n  - contexts:\n      - test\n",
-            "block with strict only": head + "        strict: true\n",
-            "mapping item": head + "        contexts:\n          - context: test\n",
-            "lone dash": head + '        contexts:\n          -\n            "test"\n',
-            "word in a value": "branches:\n  - name: required_status_checks\n",
-        }
-        for name, text in bad.items():
-            with self.subTest(name):
-                self.assertEqual(settings_contexts(text), ([], False))
-        self.assertEqual(settings_contexts(head + '        contexts:\n          - "test"\n'), (["test"], True))
-        self.assertEqual(settings_contexts(head + "        contexts: []\n"), ([], True))
+    def test_flow_list_and_flow_mapping_give_their_names(self):
+        self.assertEqual(settings_contexts('required_status_checks:\n  contexts: ["test"]\n'), (["test"], True))
+        self.assertEqual(settings_contexts("{required_status_checks: {contexts: [test]}}\n"), (["test"], True))
+
+    def test_two_documents_and_tab_indent_fail(self):
+        self.assertEqual(settings_contexts("required_status_checks:\n  contexts: [a]\n---\nx: 1\n"), ([], False))
+        self.assertEqual(settings_contexts("required_status_checks:\n\tcontexts:\n\t\t- test\n"), ([], False))
+
+    def test_contexts_string_fails(self):
+        self.assertEqual(settings_contexts('required_status_checks:\n  contexts: "test"\n'), ([], False))
+
+    def test_no_key_or_empty_file_is_no_requirement(self):
         self.assertEqual(settings_contexts("branches:\n  - name: main\n"), ([], True))
+        self.assertEqual(settings_contexts(""), ([], True))
+        self.assertEqual(settings_contexts("repository:\n  contexts:\n    - x\n"), ([], True))
+
+    def test_names_keep_order_and_drop_repeats(self):
+        self.assertEqual(settings_contexts("required_status_checks:\n  contexts: [b, a, b]\n"), (["b", "a"], True))
+
+    def test_missing_pyyaml_fails_and_names_the_cause(self):
+        with patch.dict(sys.modules, {"yaml": None}):
+            self.assertEqual(settings_contexts("required_status_checks:\n  contexts: [a]\n"), ([], False))
+
+            def fake(*args):
+                if "/protection" in args[1]:
+                    return 1, "gh: Not Found (HTTP 404)"
+                return 0, base64.b64encode(SETTINGS_TEXT.encode()).decode()
+
+            with patch("merge_when_green.gh", side_effect=fake):
+                self.assertEqual(required_names("o/r", "main"), ([], "none", "PyYAML is not installed"))
 
 
 if __name__ == "__main__":
