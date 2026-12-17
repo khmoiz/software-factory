@@ -67,8 +67,8 @@ def _simple(words, depth):
                 return _check(args[j + 1], depth + 1)
         return None
     if name == "gh":
-        # exact words: global flags (gh --hostname h pr merge) and flags between (gh pr -R r merge) do not hide it
-        if "pr" in args and "merge" in args[args.index("pr") + 1 :]:
+        # the first word after the exact word pr is the subcommand; flags and -R/--repo values are skipped
+        if "pr" in args and _sub(args[args.index("pr") + 1 :], {"-R", "--repo"})[0] == "merge":
             return MERGE_MSG
         if "api" in args and any(PULL_MERGE.search(a) for a in args):
             return MERGE_MSG
