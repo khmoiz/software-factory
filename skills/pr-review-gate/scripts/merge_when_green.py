@@ -17,8 +17,11 @@ status contexts that did report, all green, while the merge stays BLOCKED.
 """
 
 import argparse
+import base64
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -27,6 +30,7 @@ import time
 # so a cancelled run means superseded, not failed. A required check left only cancelled stays `wait` (not in GOOD).
 BAD = {"failure", "error", "timed_out", "action_required"}
 GOOD = {"success", "skipped", "neutral"}
+SETTINGS = ".github/settings.yml"
 
 
 def gh(*args):
@@ -34,14 +38,95 @@ def gh(*args):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
+def settings_contexts(text):
+    """(names, ok): the `contexts:` names under every required_status_checks key of a settings.yml, read with PyYAML.
+
+    Fails closed: no PyYAML, a text that yaml.safe_load refuses (bad YAML, two documents, a tag), or a
+    required_status_checks that is not null or a mapping of only `strict` and a `contexts` list of strings (a `checks`
+    form, or no `contexts`, gives ok False). No such key, or a null value, gives ([], True).
+    shortcut: one safe_load walk of every mapping and list, no GitHub-specific rules: upgrade if settings.yml needs one.
+    """
+    try:
+        import yaml  # PyYAML: pinned in ci.yml, installed locally for this script
+    except ImportError:
+        return [], False
+
+    class NoDuplicateKeys(yaml.SafeLoader):
+        # shortcut: refuses a repeated key in any mapping, as js-yaml (the Settings app) does; PyYAML keeps the last one.
+        def construct_mapping(self, node, deep=False):
+            keys = [k.value for k, _ in node.value if k.tag != "tag:yaml.org,2002:merge"]
+            if len(keys) != len(set(keys)):
+                raise yaml.constructor.ConstructorError(None, None, "duplicate key", node.start_mark)
+            return super().construct_mapping(node, deep)
+
+    try:
+        data = yaml.load(text, Loader=NoDuplicateKeys)  # a SafeLoader subclass: no python/object tags are built
+    except Exception:  # any load error is a failure: never a file read as having no checks
+        return [], False
+    names, seen, stack = [], set(), [data]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, (dict, list)) or id(node) in seen:  # seen: a YAML alias can make a cycle
+            continue
+        seen.add(id(node))
+        if isinstance(node, list):
+            stack.extend(node)
+            continue
+        for k, v in node.items():
+            if k == "required_status_checks" and v is not None:  # null: this block requires nothing
+                if not isinstance(v, dict) or not set(v) <= {"strict", "contexts"} or "contexts" not in v:
+                    return [], False
+                ctx = v["contexts"]
+                if not isinstance(ctx, list) or not all(isinstance(n, str) for n in ctx):
+                    return [], False
+                for n in ctx:
+                    if n not in names:
+                        names.append(n)
+            stack.append(v)
+    return names, True
+
+
+def http_status(text):
+    """The HTTP status that gh prints for a failed API call (`HTTP 404`); 0 when there is none (network error)."""
+    m = re.search(r"HTTP (\d{3})", text)
+    return int(m.group(1)) if m else 0
+
+
+def required_names(repo, base):
+    """(names, source, error): base branch protection's required contexts, else those in .github/settings.yml on base.
+
+    A 404 (not protected) or 403 (plan gives no protection) falls through to settings.yml, where a 404 means no file.
+    Any other failure is an error, so the merge stops. A readable settings.yml with no contexts gives source `none`.
+    shortcut: settings.yml is read when protection is absent (404, or 403 on a free plan), upgrade if the two diverge."""
+    rc, prot = gh("api", f"repos/{repo}/branches/{base}/protection", "--jq", ".required_status_checks.contexts[]")
+    if rc == 0:
+        names = [n for n in prot.splitlines() if n]
+        if names:
+            return names, "branch protection", ""
+    elif http_status(prot) not in (403, 404):
+        return [], "none", "cannot read branch protection"
+    rc, enc = gh("api", f"repos/{repo}/contents/.github/settings.yml?ref={base}", "--jq", ".content")
+    if rc:
+        if http_status(enc) == 404:
+            return [], "none", ""
+        return [], "none", "cannot read .github/settings.yml"
+    names, ok = settings_contexts(base64.b64decode(enc).decode("utf-8", errors="replace"))
+    if not ok:
+        if importlib.util.find_spec("yaml") is None:
+            return [], "none", "PyYAML is not installed"
+        return [], "none", "cannot parse .github/settings.yml"
+    if names:
+        return names, SETTINGS, ""
+    return [], "none", ""
+
+
 def required_state(repo, pr):
-    """'pass', 'wait' or 'fail: <names>' against the base branch protection's required names."""
+    """(state, source, names): state is 'pass', 'wait' or 'fail: <cause>' against the required names."""
     _, meta = gh("pr", "view", str(pr), "-R", repo, "--json", "headRefOid,baseRefName")
     meta = json.loads(meta)
-    _, need = gh(
-        "api", f"repos/{repo}/branches/{meta['baseRefName']}/protection", "--jq", ".required_status_checks.contexts[]"
-    )
-    need = {n for n in need.splitlines() if n}
+    need, source, err = required_names(repo, meta["baseRefName"])
+    if err:
+        return f"fail: {err}", source, need  # an unreadable requirement never means "no checks required"
     head = meta["headRefOid"]
     _, runs = gh(
         "api",
@@ -59,8 +144,12 @@ def required_state(repo, pr):
     # and a red Windows build once merged unnoticed. A re-run that passed replaces the older failure above.
     bad = sorted(n for n in got if got[n] in BAD)
     if bad:
-        return "fail: " + ", ".join(bad)
-    return "pass" if all(got.get(n) in GOOD for n in need) else "wait"
+        return "fail: " + ", ".join(bad), source, need
+    if source == SETTINGS:  # a settings context that never reported is a failure, not a wait
+        missing = [n for n in need if n not in got]
+        if missing:
+            return "fail: missing " + ", ".join(missing), source, need
+    return ("pass" if all(got.get(n) in GOOD for n in need) else "wait"), source, need
 
 
 def run_bytes_as_text(cmd):
@@ -118,11 +207,11 @@ def main():
             print(f"{repo}#{pr} update-branch: {gh('pr', 'update-branch', str(pr), '-R', repo)[1]}", flush=True)
             time.sleep(60)
             continue
-        state = required_state(repo, pr)
+        state, source, need = required_state(repo, pr)
         if state == "wait":
             time.sleep(30)
             continue
-        todo.pop(0)
+        print(f"{repo}#{pr} required checks from {source}: {', '.join(need) or 'none'}", flush=True)
         if state != "pass":
             print(f"{repo}#{pr} {state}", flush=True)
             break  # later PRs wait on this one
@@ -138,8 +227,19 @@ def main():
         if pg.returncode:
             print(f"{repo}#{pr} private data: {pg.stdout.strip().splitlines()[:5]}", flush=True)
             break
+        extra = ["--require-status", ",".join(need)] if source == SETTINGS else []  # the gate takes a comma list
         g = subprocess.run(
-            ["python3", a.gate, str(pr), "--repo", repo, "--rules", ".github/review-rules.toml", "--roles-only"],
+            [
+                "python3",
+                a.gate,
+                str(pr),
+                "--repo",
+                repo,
+                "--rules",
+                ".github/review-rules.toml",
+                "--roles-only",
+                *extra,
+            ],
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -170,6 +270,7 @@ def main():
         print(f"{repo}#{pr} {st}" + ("" if st == "MERGED" else f": {out.splitlines()[-1:]}"), flush=True)
         if st != "MERGED":
             break
+        todo.pop(0)
     for repo, pr, _ in todo:
         print(f"{repo}#{pr} not merged (timeout or an earlier PR stopped the chain)")
     sys.exit(1 if todo else 0)
