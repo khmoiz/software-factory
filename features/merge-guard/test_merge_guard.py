@@ -33,6 +33,17 @@ TABLE = [
     ("gh -R o/r pr merge 5", B),
     ("timeout 30 gh pr merge 5", B),
     ("gh pr view 5", P),
+    ("gh pr checks 5", P),
+    ("gh --hostname github.com pr merge 5", B),
+    ("gh pr -R o/r merge 5", B),
+    ("gh pr \\\nmerge 5", B),  # line continuation between the words
+    ("git commit \\\n--no-verify -m x", B),  # line continuation before the flag
+    ("git --git-dir .git push --no-verify", B),
+    ("git push -u origin b", P),
+    ("git log -n 5", P),
+    ("git commit -m x -- path", P),
+    ("git commit --amend -m x", P),
+    ("git commit -a -m x", P),
     ('gh pr comment 5 --body "use gh pr merge later"', P),
     # gh api on a pulls/<n>/merge path
     ("gh api -X PUT repos/o/r/pulls/5/merge", B),
@@ -89,6 +100,11 @@ class MergeGuardTests(SandboxTestCase):
         proc = subprocess.run([sys.executable, SCRIPT], input=payload, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("Fix the cause of the failed hook", json.loads(proc.stdout)["message"])
+
+    def test_hook_refuses_non_object_tool_input(self):
+        payload = json.dumps({"tool_input": "gh pr merge 5"})
+        proc = subprocess.run([sys.executable, SCRIPT], input=payload, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
 
     def test_hook_allows_plain_command(self):
         payload = json.dumps({"tool_input": {"command": "gh pr view 5"}})

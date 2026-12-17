@@ -67,13 +67,13 @@ def _simple(words, depth):
                 return _check(args[j + 1], depth + 1)
         return None
     if name == "gh":
-        sub, rest = _sub(args, {"-R", "--repo"})
-        if sub == "pr" and rest[:1] == ["merge"]:
+        # exact words: global flags (gh --hostname h pr merge) and flags between (gh pr -R r merge) do not hide it
+        if "pr" in args and "merge" in args[args.index("pr") + 1 :]:
             return MERGE_MSG
-        if sub == "api" and any(PULL_MERGE.search(a) for a in rest):
+        if "api" in args and any(PULL_MERGE.search(a) for a in args):
             return MERGE_MSG
     if name == "git":
-        sub, rest = _sub(args, {"-c", "-C"})
+        sub, rest = _sub(args, {"-c", "-C", "--git-dir", "--work-tree", "--namespace"})
         if sub == "commit" and any(a == "--no-verify" or (SHORT_CLUSTER.match(a) and "n" in a) for a in rest):
             return HOOK_MSG
         if sub == "push" and "--no-verify" in rest:
@@ -108,11 +108,12 @@ def _check(command, depth):
 
 def check(payload):
     """The block message for a hook payload, or None when the command passes."""
-    args = payload.get("tool_input")
+    args = payload.get("tool_input", {})
     if not isinstance(args, dict):
-        args = {}
-    # an unquoted newline ends a command, like ';'
-    return _check(str(args.get("command") or "").replace("\n", ";"), 0)
+        return PARSE_MSG  # fail closed: a tool_input the guard cannot read
+    # a backslash-newline joins two lines; then each other newline ends a command, like ';'
+    command = str(args.get("command") or "").replace("\\\n", "").replace("\n", ";")
+    return _check(command, 0)
 
 
 # the four refuse forms and the two merge scripts, checked on each run
