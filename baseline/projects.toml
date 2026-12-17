@@ -30,3 +30,10 @@ languages = ["rust"]
 private = false
 baseline = "none yet"
 board = ""
+
+[[project]]
+repo = "khmoiz/ai-lms"
+languages = ["python"]
+private = true
+baseline = "v0.16.0"
+board = ""
