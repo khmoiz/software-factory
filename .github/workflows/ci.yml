@@ -26,6 +26,7 @@ jobs:
           python3 -m unittest discover baseline/hooks/tests
           python3 -m unittest discover features/verify-skill
           python3 -m unittest discover features/kpi
+          python3 -m unittest discover features/merge-guard
       - name: Lint
         run: |
           ruff check .

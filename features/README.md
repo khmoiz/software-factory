@@ -8,3 +8,4 @@ Each folder records one change to the agent runtime that the factory relies on. 
 - `acceptance-checklist`: a PR body needs one `Done:` or `Skipped:` line per acceptance item of its linked issue. A `Closes` PR fails on any `Skipped:` line.
 - `child-no-execute-code`: subagents get no `execute_code`, so no child sends an approval prompt to the owner.
 - `child-no-owner-prompt`: a subagent command that needs approval gets a deny by default, so no child sends an approval prompt to the owner.
+- `merge-guard`: a shell hook refuses a merge outside the merge scripts (`gh pr merge`, a `pulls/<n>/merge` API call) and a hook skip (`--no-verify`).
