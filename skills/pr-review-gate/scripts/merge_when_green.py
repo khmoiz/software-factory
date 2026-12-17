@@ -41,22 +41,23 @@ def gh(*args):
 def settings_contexts(text):
     """(names, ok): the block-list `contexts:` under required_status_checks in a settings.yml (stdlib line parser).
 
-    Fails closed: a key it does not read exactly (flow list, value on the key line, tab indent, no items, or a
-    required_status_checks with no contexts) gives ok False, never an empty list.
-    shortcut: block lists and `contexts: []` only, no flow lists or anchors, upgrade to a YAML parser if settings.yml needs them."""
+    Fails closed: when a non-comment line names either key, every such line must be an exact form below and a
+    required_status_checks block must give names or `contexts: []`. Anything else gives ok False, never an empty list.
+    shortcut: block lists and `contexts: []` only, no flow lists, quoted keys, anchors or nested mappings, upgrade to a YAML parser if settings.yml needs them.
+    """
     lines = [x for x in text.splitlines() if x.strip() and not x.strip().startswith("#")]
-    if not any(x.strip().partition(":")[0] in KEYS for x in lines):
+    if not any(w in x for x in lines for w in KEYS):
         return [], True
     if any("\t" in x[: len(x) - len(x.lstrip())] for x in lines):
         return [], False
-    names, rsc, rsc_n, ctx, ctx_n, owned = [], None, 0, None, 0, False  # rsc/ctx: indent of the open key
+    names, blocks, rsc, rsc_n, ctx, ctx_n, owned = [], 0, None, 0, None, 0, False  # rsc/ctx: indent of the open key
     for x in lines:
         s = x.strip()
         ind = len(x) - len(x.lstrip())
         if ctx is not None:
-            if s.startswith("- ") and ind >= ctx:
+            if s.startswith("-") and ind >= ctx:
                 v = s[2:].strip()
-                if not v or v[0] in "[{|>&*!":
+                if not s.startswith("- ") or not v or v[0] in "[{|>&*!" or ": " in v:  # a mapping item is not a name
                     return [], False
                 if owned:
                     names.append(v.strip("\"'"))
@@ -69,20 +70,20 @@ def settings_contexts(text):
             if not rsc_n:
                 return [], False
             rsc = None
-        key = s.partition(":")[0]
-        if key == "required_status_checks":
-            if s != "required_status_checks:" or rsc is not None:
+        if not any(w in s for w in KEYS):
+            if rsc is not None and s.startswith("-"):  # a list item in the block that is not a contexts item
                 return [], False
-            rsc, rsc_n = ind, 0
-        elif key == "contexts":
-            if s == "contexts: []":
-                rsc_n += rsc is not None
-            elif s == "contexts:":
-                ctx, ctx_n, owned = ind, 0, rsc is not None
-                rsc_n += owned
-            else:
-                return [], False
-    if (ctx is not None and not ctx_n) or (rsc is not None and not rsc_n):
+            continue
+        if s == "required_status_checks:" and rsc is None:
+            rsc, rsc_n, blocks = ind, 0, blocks + 1
+        elif s == "contexts: []":
+            rsc_n += rsc is not None
+        elif s == "contexts:":
+            ctx, ctx_n, owned = ind, 0, rsc is not None
+            rsc_n += owned
+        else:  # any other line that names a key (quoted, flow, nested, with a value) is not read
+            return [], False
+    if not blocks or (ctx is not None and not ctx_n) or (rsc is not None and not rsc_n):
         return [], False
     return names, True
 
