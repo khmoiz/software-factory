@@ -25,7 +25,7 @@ class GuardTest(unittest.TestCase):
     def test_own_fixtures_skipped(self):
         src = Path(__file__).with_name("private_guard.py").read_text()
         d = diff("skills/pr-review-gate/scripts/private_guard.py", *src.splitlines())
-        self.assertEqual(hits(d, [("user-name", "someone")]), ["scratch"])
+        self.assertEqual(hits(d, [("user-name", "someone")]), [])
 
     def test_same_name_elsewhere_not_skipped(self):
         self.assertTrue(hits(diff("docs/private_guard.py", "me@corp.io"), []))
