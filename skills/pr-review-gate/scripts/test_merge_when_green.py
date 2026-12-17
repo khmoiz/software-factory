@@ -254,11 +254,32 @@ class RequiredChecksTest(unittest.TestCase):
         self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
         self.assertNoMerge(r)
 
-    def test_required_status_checks_without_contexts_is_no_requirement(self):
+    def test_required_status_checks_without_contexts_fails_without_merge(self):
         text = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        strict: true\n"
-        r = self.run_with(settings=text, statuses=[])
-        self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.run_with(settings=text)
+        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
+        self.assertNoMerge(r)
+
+    def test_checks_form_fails_without_merge(self):
+        text = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        strict: true\n        checks:\n          - context: ci\n"
+        r = self.run_with(settings=text, statuses=[["ci", "success"]])
+        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
+        self.assertNoMerge(r)
+
+    def test_required_status_checks_shapes(self):
+        cases = {
+            "checks without contexts": ("required_status_checks:\n  checks: [{context: ci}]\n", ([], False)),
+            "checks beside contexts": (
+                "required_status_checks:\n  contexts: [a]\n  checks: [{context: ci}]\n",
+                ([], False),
+            ),
+            "null": ("required_status_checks: null\n", ([], True)),
+            "strict and contexts": ("required_status_checks:\n  strict: true\n  contexts: [a]\n", (["a"], True)),
+            "only strict": ("required_status_checks:\n  strict: true\n", ([], False)),
+        }
+        for name, (text, want) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(settings_contexts(text), want)
 
     def test_empty_contexts_list_is_no_requirement(self):
         text = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts: []\n"

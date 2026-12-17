@@ -41,8 +41,9 @@ def gh(*args):
 def settings_contexts(text):
     """(names, ok): the `contexts:` names under every required_status_checks key of a settings.yml, read with PyYAML.
 
-    Fails closed: no PyYAML, a text that yaml.safe_load refuses (bad YAML, two documents, a tag), a required_status_checks
-    that is not a mapping, or a contexts that is not a list of strings gives ok False. No such key gives ([], True).
+    Fails closed: no PyYAML, a text that yaml.safe_load refuses (bad YAML, two documents, a tag), or a
+    required_status_checks that is not null or a mapping of only `strict` and a `contexts` list of strings (a `checks`
+    form, or no `contexts`, gives ok False). No such key, or a null value, gives ([], True).
     shortcut: one safe_load walk of every mapping and list, no GitHub-specific rules: upgrade if settings.yml needs one.
     """
     try:
@@ -63,10 +64,10 @@ def settings_contexts(text):
             stack.extend(node)
             continue
         for k, v in node.items():
-            if k == "required_status_checks":
-                if not isinstance(v, dict):
+            if k == "required_status_checks" and v is not None:  # null: this block requires nothing
+                if not isinstance(v, dict) or not set(v) <= {"strict", "contexts"} or "contexts" not in v:
                     return [], False
-                ctx = v.get("contexts", [])
+                ctx = v["contexts"]
                 if not isinstance(ctx, list) or not all(isinstance(n, str) for n in ctx):
                     return [], False
                 for n in ctx:
