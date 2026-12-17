@@ -157,17 +157,16 @@ class SmallDiffTests(SandboxTestCase):
         self.assertFalse(result["small_diff"])
         self.assertEqual(result["reviewers"], S4_FULL)
 
-    def test_small_change_to_local_checks_needs_full_set(self):
+    def test_local_checks_is_never_small_and_other_file_stays_small(self):
+        # The rule (2 lines of local-checks.toml) and its control (2 lines of another file).
         result = triage.triage([".github/local-checks.toml"], SMALL_RULES, lines=2)
         full = triage.triage([".github/local-checks.toml"], SMALL_RULES, lines=None)
         self.assertFalse(result["small_diff"])
         self.assertEqual(result["reviewers"], full["reviewers"])
         self.assertEqual(result["models"], full["models"])
-
-    def test_small_change_to_other_file_stays_small(self):
-        result = triage.triage(["scripts/tool.py"], SMALL_RULES, lines=2)
-        self.assertTrue(result["small_diff"])
-        self.assertEqual(result["reviewers"], ["security", "alignment"])
+        control = triage.triage(["scripts/tool.py"], SMALL_RULES, lines=2)
+        self.assertTrue(control["small_diff"])
+        self.assertEqual(control["reviewers"], ["security", "alignment"])
 
     def test_release_base_is_never_small(self):
         result = triage.triage([".github/workflows/ci.yml"], SMALL_RULES, base="release/v0.4", lines=2)
