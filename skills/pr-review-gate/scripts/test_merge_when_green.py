@@ -44,6 +44,13 @@ a = sys.argv[1:]
 with open(os.environ["FAKE_GH_LOG"], "a") as f:
     f.write(json.dumps(a) + "\\n")
 j = " ".join(a)
+
+
+def fail(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(1)
+
+
 if a[:2] == ["pr", "view"]:
     if "headRefOid" in j:
         print(json.dumps({"headRefOid": d["head"], "baseRefName": "main"}))
@@ -58,11 +65,16 @@ elif a[:2] == ["pr", "diff"]:
 elif a[:2] == ["pr", "merge"]:
     print("merged")
 elif a[0] == "api" and "/protection" in a[1]:
+    if d.get("protection_err"):
+        fail(d["protection_err"])
     if d["protection"] is None:
-        print("gh: Branch not protected (HTTP 404)", file=sys.stderr)
-        sys.exit(1)
+        fail("gh: Branch not protected (HTTP 404)")
     print("\\n".join(d["protection"]))
 elif a[0] == "api" and "/contents/.github/settings.yml" in a[1]:
+    if d.get("settings_err"):
+        fail(d["settings_err"])
+    if d["settings"] is None:
+        fail("gh: Not Found (HTTP 404)")
     print(base64.b64encode(d["settings"].encode()).decode())
 elif a[0] == "api" and a[1].endswith("/status"):
     for name, state in d["statuses"]:
@@ -174,6 +186,59 @@ class RequiredChecksTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("o/r#7 MERGED", r.stdout, r.stdout + r.stderr)
         self.assertNotIn("--require-status", json.loads(self.gate_log.read_text().splitlines()[0]))
+
+    def run_with(self, **data):
+        base = {
+            "head": "abc123",
+            "protection": None,
+            "settings": SETTINGS_TEXT,
+            "statuses": [["local/checks", "success"], ["test", "success"]],
+        }
+        base.update(data)
+        self.data.write_text(json.dumps(base))
+        return subprocess.run(self.cmd, env=self.env, capture_output=True, text=True, timeout=120)
+
+    def assertNoMerge(self, r):
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("MERGED", r.stdout, r.stdout + r.stderr)
+        self.assertNotIn('"merge"', self.gh_log.read_text() if self.gh_log.exists() else "")
+
+    def test_protection_404_and_settings_403_fails_without_merge(self):
+        r = self.run_with(settings_err="gh: Forbidden (HTTP 403)")
+        self.assertIn("o/r#7 fail: cannot read .github/settings.yml", r.stdout, r.stdout + r.stderr)
+        self.assertNoMerge(r)
+
+    def test_protection_error_fails_without_merge(self):
+        for err in ("gh: Server Error (HTTP 500)", "Get https://api.github.com/repos: dial tcp: i/o timeout"):
+            with self.subTest(err=err):
+                r = self.run_with(protection_err=err)
+                self.assertIn("o/r#7 fail: cannot read branch protection", r.stdout, r.stdout + r.stderr)
+                self.assertNoMerge(r)
+
+    def test_protection_404_and_settings_404_merges_on_roles(self):
+        r = self.run_with(settings=None, statuses=[])
+        self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("o/r#7 MERGED", r.stdout, r.stdout + r.stderr)
+        self.assertNotIn("--require-status", json.loads(self.gate_log.read_text().splitlines()[0]))
+
+    def test_contexts_outside_required_status_checks_are_not_required(self):
+        # a contexts: list under another key is not a required check: source none, merge on roles
+        text = "\n".join(
+            [
+                "repository:",
+                "  contexts:",
+                '    - "local/checks"',
+                "branches:",
+                "  - name: main",
+                "    protection:",
+                "      required_status_checks:",
+                "        strict: true",
+            ]
+        )
+        r = self.run_with(settings=text, statuses=[])
+        self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

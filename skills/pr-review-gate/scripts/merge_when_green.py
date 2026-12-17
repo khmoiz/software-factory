@@ -20,6 +20,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -37,40 +38,67 @@ def gh(*args):
 
 
 def settings_contexts(text):
-    """The `contexts:` list of the first required_status_checks block in a settings.yml (stdlib line parser)."""
-    out, on = [], False
+    """The `contexts:` list under a required_status_checks: key in a settings.yml (stdlib line parser)."""
+    out, block, ctx = (
+        [],
+        None,
+        None,
+    )  # block: indent of the open required_status_checks key; ctx: indent of its contexts key
     for line in text.splitlines():
         s = line.strip()
-        if not on:
-            on = s == "contexts:"
-        elif s.startswith("- "):
+        if not s or s.startswith("#"):
+            continue
+        ind = len(line) - len(line.lstrip())
+        if block is not None and ind <= block:
+            block = ctx = None
+        if ctx is not None and ind <= ctx and not s.startswith("- "):
+            ctx = None
+        if s == "required_status_checks:":
+            block = ind
+        elif block is not None and s == "contexts:":
+            ctx = ind
+        elif ctx is not None and s.startswith("- "):
             out.append(s[2:].strip().strip('"'))
-        elif s and not s.startswith("#"):
-            break
     return out
 
 
-def required_names(repo, base):
-    """(names, source): base branch protection's required contexts, else those in .github/settings.yml on base.
+def http_status(text):
+    """The HTTP status that gh prints for a failed API call (`HTTP 404`); 0 when there is none (network error)."""
+    m = re.search(r"HTTP (\d{3})", text)
+    return int(m.group(1)) if m else 0
 
-    shortcut: settings.yml is read when protection is absent or unreadable (403 on a free plan), upgrade if the two diverge."""
+
+def required_names(repo, base):
+    """(names, source, error): base branch protection's required contexts, else those in .github/settings.yml on base.
+
+    A 404 (not protected) or 403 (plan gives no protection) falls through to settings.yml, where a 404 means no file.
+    Any other failure is an error, so the merge stops. A readable settings.yml with no contexts gives source `none`.
+    shortcut: settings.yml is read when protection is absent (404, or 403 on a free plan), upgrade if the two diverge."""
     rc, prot = gh("api", f"repos/{repo}/branches/{base}/protection", "--jq", ".required_status_checks.contexts[]")
-    names = [n for n in prot.splitlines() if n] if rc == 0 else []
-    if names:
-        return names, "branch protection"
-    rc, enc = gh("api", f"repos/{repo}/contents/.github/settings.yml?ref={base}", "--jq", ".content")
     if rc == 0:
-        names = settings_contexts(base64.b64decode(enc).decode("utf-8", errors="replace"))
+        names = [n for n in prot.splitlines() if n]
         if names:
-            return names, SETTINGS
-    return [], "none"
+            return names, "branch protection", ""
+    elif http_status(prot) not in (403, 404):
+        return [], "none", "cannot read branch protection"
+    rc, enc = gh("api", f"repos/{repo}/contents/.github/settings.yml?ref={base}", "--jq", ".content")
+    if rc:
+        if http_status(enc) == 404:
+            return [], "none", ""
+        return [], "none", "cannot read .github/settings.yml"
+    names = settings_contexts(base64.b64decode(enc).decode("utf-8", errors="replace"))
+    if names:
+        return names, SETTINGS, ""
+    return [], "none", ""
 
 
 def required_state(repo, pr):
-    """(state, source, names): state is 'pass', 'wait' or 'fail: <names>' against the required names."""
+    """(state, source, names): state is 'pass', 'wait' or 'fail: <cause>' against the required names."""
     _, meta = gh("pr", "view", str(pr), "-R", repo, "--json", "headRefOid,baseRefName")
     meta = json.loads(meta)
-    need, source = required_names(repo, meta["baseRefName"])
+    need, source, err = required_names(repo, meta["baseRefName"])
+    if err:
+        return f"fail: {err}", source, need  # an unreadable requirement never means "no checks required"
     head = meta["headRefOid"]
     _, runs = gh(
         "api",
