@@ -589,5 +589,17 @@ class FormatTest(PreflightTest):
         self.assertTrue(lines[-1].startswith("result:"), out)
 
 
+class SharedBaseCheckTest(unittest.TestCase):
+    def test_preflight_and_refresh_runner_share_one_base_check(self):
+        for path in (SCRIPTS, os.path.join(SCRIPTS, "..", "..", "baseline", "hooks")):
+            sys.path.insert(0, os.path.abspath(path))
+        import base_index
+        import preflight
+        import run_checks
+
+        self.assertIs(preflight.base_index_age_ok, base_index.base_index_age_ok)
+        self.assertIs(run_checks.base_index_age_ok, base_index.base_index_age_ok)
+
+
 if __name__ == "__main__":
     unittest.main()
