@@ -358,6 +358,48 @@ def unmet(summary, statuses, require, roles_only=False, no_cause=frozenset()):
     return lines
 
 
+SUBJECT_TICKET_RE = re.compile(r"\(#(\d+)\)")
+LOCK_FILES = ("*.lock", "package-lock.json", "go.sum")
+
+
+def size_unmet(data, rules):
+    """Pure: one line per size limit the PR breaks. Limits come from the rules file `[size]` table."""
+    size = (rules or {}).get("size", {})
+    max_lines, max_commits = size.get("code_lines", 400), size.get("commits", 30)
+    content = [triage.glob_re(g) for g in size.get("content", [])]
+    lock = [triage.glob_re(g) for g in LOCK_FILES]
+
+    def is_content(f):
+        return any(rx.fullmatch(f["filename"]) for rx in content)
+
+    def is_lock(f):
+        return any(rx.fullmatch(f["filename"].rsplit("/", 1)[-1]) for rx in lock)
+
+    code = [f for f in data["files"] if not is_content(f) and not is_lock(f)]
+    lines = []
+    changed = sum(f.get("additions", 0) + f.get("deletions", 0) for f in code)
+    if changed > max_lines:
+        lines.append(f"size: {changed} changed lines of code, limit {max_lines}: split the ticket into smaller PRs")
+    commits = data["commits"]
+    if len(commits) > max_commits:
+        lines.append(f"size: {len(commits)} commits, limit {max_commits}: squash the commits or split the ticket")
+    merges = [c for c in commits if len(c.get("parents") or []) > 1 and c.get("sha") not in data["base_merges"]]
+    if merges:
+        lines.append(f"size: {len(merges)} merge commit(s) of another branch: rebase onto the base, drop the merge")
+    tickets = set(pr_report.ticket_numbers((data["meta"] or {}).get("body")))
+    for c in commits:
+        subject = ((c.get("commit") or {}).get("message") or "").split("\n", 1)[0]
+        tickets.update(int(n) for n in SUBJECT_TICKET_RE.findall(subject))
+    if len(tickets) > 1:
+        names = ", ".join(f"#{n}" for n in sorted(tickets))
+        lines.append(f"size: {len(tickets)} tickets ({names}), limit 1: split the PR, one ticket each")
+    if content and code and any(is_content(f) for f in data["files"]):
+        lines.append(
+            "size: the PR changes both code and content, limit one kind: split it into a code PR and a content PR"
+        )
+    return lines
+
+
 MISSING_RE = re.compile(r"role (.+): missing \(")
 
 
@@ -460,8 +502,10 @@ def main(argv=None):
         return 1
 
     lines = unmet(summary, statuses, require, args.roles_only, no_cause_roles(data["comments"]))
+    size = size_unmet(data, rules)
     override = summary["override"]
-    passed = override is not None or not lines
+    passed = (override is not None or not lines) and not size
+    lines += size
     record_verdicts(args.repo, args.pr, head, summary, data["comments"], patch, fixes_pr_of(data["meta"].get("body")))
     notes = [f"ignored {i['kind']} from {i['login']} ({i['association']})" for i in summary["ignored"]]
     notes += [f"kept PASS {role}: PR #{args.pr} {at} -> {head} patch-id {patch}" for role, at in kept]
