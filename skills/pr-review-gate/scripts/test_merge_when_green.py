@@ -233,10 +233,39 @@ class RequiredChecksTest(unittest.TestCase):
                 "  - name: main",
                 "    protection:",
                 "      required_status_checks:",
-                "        strict: true",
+                "        contexts: []",
             ]
         )
         r = self.run_with(settings=text, statuses=[])
+        self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_flow_list_fails_without_merge(self):
+        text = 'branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts: ["test"]\n'
+        r = self.run_with(settings=text)
+        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
+        self.assertNoMerge(r)
+
+    def test_tab_indented_block_list_fails_without_merge(self):
+        text = 'branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts:\n\t\t- "test"\n'
+        r = self.run_with(settings=text)
+        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
+        self.assertNoMerge(r)
+
+    def test_required_status_checks_without_contexts_fails_without_merge(self):
+        text = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        strict: true\n"
+        r = self.run_with(settings=text)
+        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
+        self.assertNoMerge(r)
+
+    def test_empty_contexts_list_is_no_requirement(self):
+        text = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts: []\n"
+        r = self.run_with(settings=text, statuses=[])
+        self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_file_without_either_key_is_no_requirement(self):
+        r = self.run_with(settings="branches:\n  - name: main\n", statuses=[])
         self.assertIn("o/r#7 required checks from none: none", r.stdout, r.stdout + r.stderr)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

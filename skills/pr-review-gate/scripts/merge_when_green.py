@@ -30,6 +30,7 @@ import time
 BAD = {"failure", "error", "timed_out", "action_required"}
 GOOD = {"success", "skipped", "neutral"}
 SETTINGS = ".github/settings.yml"
+KEYS = ("required_status_checks", "contexts")
 
 
 def gh(*args):
@@ -38,28 +39,52 @@ def gh(*args):
 
 
 def settings_contexts(text):
-    """The `contexts:` list under a required_status_checks: key in a settings.yml (stdlib line parser)."""
-    out, block, ctx = (
-        [],
-        None,
-        None,
-    )  # block: indent of the open required_status_checks key; ctx: indent of its contexts key
-    for line in text.splitlines():
-        s = line.strip()
-        if not s or s.startswith("#"):
-            continue
-        ind = len(line) - len(line.lstrip())
-        if block is not None and ind <= block:
-            block = ctx = None
-        if ctx is not None and ind <= ctx and not s.startswith("- "):
+    """(names, ok): the block-list `contexts:` under required_status_checks in a settings.yml (stdlib line parser).
+
+    Fails closed: a key it does not read exactly (flow list, value on the key line, tab indent, no items, or a
+    required_status_checks with no contexts) gives ok False, never an empty list.
+    shortcut: block lists and `contexts: []` only, no flow lists or anchors, upgrade to a YAML parser if settings.yml needs them."""
+    lines = [x for x in text.splitlines() if x.strip() and not x.strip().startswith("#")]
+    if not any(x.strip().partition(":")[0] in KEYS for x in lines):
+        return [], True
+    if any("\t" in x[: len(x) - len(x.lstrip())] for x in lines):
+        return [], False
+    names, rsc, rsc_n, ctx, ctx_n, owned = [], None, 0, None, 0, False  # rsc/ctx: indent of the open key
+    for x in lines:
+        s = x.strip()
+        ind = len(x) - len(x.lstrip())
+        if ctx is not None:
+            if s.startswith("- ") and ind >= ctx:
+                v = s[2:].strip()
+                if not v or v[0] in "[{|>&*!":
+                    return [], False
+                if owned:
+                    names.append(v.strip("\"'"))
+                ctx_n += 1
+                continue
+            if not ctx_n or ind > ctx:
+                return [], False
             ctx = None
-        if s == "required_status_checks:":
-            block = ind
-        elif block is not None and s == "contexts:":
-            ctx = ind
-        elif ctx is not None and s.startswith("- "):
-            out.append(s[2:].strip().strip('"'))
-    return out
+        if rsc is not None and ind <= rsc:
+            if not rsc_n:
+                return [], False
+            rsc = None
+        key = s.partition(":")[0]
+        if key == "required_status_checks":
+            if s != "required_status_checks:" or rsc is not None:
+                return [], False
+            rsc, rsc_n = ind, 0
+        elif key == "contexts":
+            if s == "contexts: []":
+                rsc_n += rsc is not None
+            elif s == "contexts:":
+                ctx, ctx_n, owned = ind, 0, rsc is not None
+                rsc_n += owned
+            else:
+                return [], False
+    if (ctx is not None and not ctx_n) or (rsc is not None and not rsc_n):
+        return [], False
+    return names, True
 
 
 def http_status(text):
@@ -86,7 +111,9 @@ def required_names(repo, base):
         if http_status(enc) == 404:
             return [], "none", ""
         return [], "none", "cannot read .github/settings.yml"
-    names = settings_contexts(base64.b64decode(enc).decode("utf-8", errors="replace"))
+    names, ok = settings_contexts(base64.b64decode(enc).decode("utf-8", errors="replace"))
+    if not ok:
+        return [], "none", "cannot parse .github/settings.yml"
     if names:
         return names, SETTINGS, ""
     return [], "none", ""
