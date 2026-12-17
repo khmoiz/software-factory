@@ -99,6 +99,24 @@ class RefreshBaseIndexTest(unittest.TestCase):
         self.assertIn("PASS base-ast-sync-commit", out)
         self.assertIn("base ast list", self.calls())
 
+    def test_git_log_oserror_fails_the_check_and_the_loop_runs_the_next_job(self):
+        Path(self.repo, ".github", "local-checks.toml").write_text(
+            CONFIG + '\n[[checks]]\nname = "after"\nrun = ["true"]\npaths = ["**"]\nstage = "post-commit"\n'
+        )
+        real_run = subprocess.run
+
+        def no_git_log(argv, *args, **kwargs):
+            if argv[:1] == ["git"] and "log" in argv:
+                raise OSError("git gone")
+            return real_run(argv, *args, **kwargs)
+
+        with mock.patch.object(rc.subprocess, "run", side_effect=no_git_log):
+            code, out = self.refresh(writes_index=True)
+        self.assertEqual(code, 0)
+        self.assertIn("FAIL base-ast-sync-commit", out)
+        self.assertIn("git log failed", out)
+        self.assertIn("PASS after", out)
+
 
 class SharedCheckTest(unittest.TestCase):
     def test_runner_uses_the_shared_function(self):

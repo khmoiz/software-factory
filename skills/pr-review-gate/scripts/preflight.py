@@ -22,7 +22,6 @@ Python stdlib only. Tests: agent-review-gate/scripts/tests/test_preflight.py.
 """
 
 import argparse
-import datetime
 import json
 import os
 import re
@@ -41,6 +40,22 @@ except ImportError:  # Python < 3.11: the toolchain step reports 'not checked'
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import brief_map  # noqa: E402  (reuse graph_state and run_rc)
+
+# The base index check is shared with the refresh runner. baseline/hooks sits at the repo root: two folders up
+# from agent-review-gate/scripts, three from skills/pr-review-gate/scripts. Both copies must stay byte-identical.
+HOOKS = next(
+    (
+        d
+        for d in (
+            os.path.join(HERE, "..", "..", "baseline", "hooks"),
+            os.path.join(HERE, "..", "..", "..", "baseline", "hooks"),
+        )
+        if os.path.isdir(d)
+    ),
+    "",
+)
+sys.path.insert(0, HOOKS)
+from base_index import base_index_age_ok  # noqa: E402
 
 BRIEF_MAP = os.path.join(HERE, "brief_map.py")
 DISK_GUARD = os.path.join(HERE, "disk_guard.sh")
@@ -104,25 +119,6 @@ def wait_for_refresh(target):
         if left <= 0:
             return pid
         time.sleep(min(2, left))
-
-
-def base_index_age_ok(target, head_time):
-    """(ok, note). Reads `base ast list`: the row for this repo path must be synced at or after HEAD's commit time."""
-    rc, out, _ = run_out(["base", "ast", "list"], target)
-    if rc != 0:
-        return None, "base ast list failed"
-    real = os.path.realpath(target)
-    for ln in out.splitlines():
-        cells = [c.strip() for c in ln.split("|")]
-        if len(cells) < 5 or not cells[3].startswith(real):
-            continue
-        try:
-            synced = datetime.datetime.fromisoformat(cells[4])
-        except ValueError:
-            return None, "unreadable sync time"
-        fresh = synced.timestamp() >= head_time
-        return fresh, "index synced" if fresh else "index older than HEAD"
-    return None, "no base index for this repo"
 
 
 def run_out(cmd, cwd, env=None):

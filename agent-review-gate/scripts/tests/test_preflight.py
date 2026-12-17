@@ -600,6 +600,25 @@ class SharedBaseCheckTest(unittest.TestCase):
         self.assertIs(preflight.base_index_age_ok, base_index.base_index_age_ok)
         self.assertIs(run_checks.base_index_age_ok, base_index.base_index_age_ok)
 
+    def test_both_preflight_copies_share_the_check_and_stay_identical(self):
+        import importlib.util
+
+        sys.path.insert(0, os.path.abspath(os.path.join(SCRIPTS, "..", "..", "baseline", "hooks")))
+        import base_index
+
+        repo = os.path.abspath(os.path.join(SCRIPTS, "..", ".."))
+        agent = os.path.join(SCRIPTS, "preflight.py")
+        skill = os.path.join(repo, "skills", "pr-review-gate", "scripts", "preflight.py")
+        for path in (agent, skill):
+            with open(path, encoding="utf-8") as fh:
+                self.assertNotIn("def base_index_age_ok", fh.read(), f"{path} has its own copy of the check")
+        with open(agent, "rb") as a, open(skill, "rb") as b:
+            self.assertEqual(a.read(), b.read(), "the two preflight.py copies must stay byte-identical")
+        spec = importlib.util.spec_from_file_location("skill_preflight", skill)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertIs(module.base_index_age_ok, base_index.base_index_age_ok)
+
 
 if __name__ == "__main__":
     unittest.main()

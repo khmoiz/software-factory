@@ -41,8 +41,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import brief_map  # noqa: E402  (reuse graph_state and run_rc)
 
-# The base index check is shared with the refresh runner: baseline/hooks/base_index.py.
-sys.path.insert(0, os.path.join(HERE, "..", "..", "baseline", "hooks"))
+# The base index check is shared with the refresh runner. baseline/hooks sits at the repo root: two folders up
+# from agent-review-gate/scripts, three from skills/pr-review-gate/scripts. Both copies must stay byte-identical.
+HOOKS = next(
+    (
+        d
+        for d in (
+            os.path.join(HERE, "..", "..", "baseline", "hooks"),
+            os.path.join(HERE, "..", "..", "..", "baseline", "hooks"),
+        )
+        if os.path.isdir(d)
+    ),
+    "",
+)
+sys.path.insert(0, HOOKS)
 from base_index import base_index_age_ok  # noqa: E402
 
 BRIEF_MAP = os.path.join(HERE, "brief_map.py")

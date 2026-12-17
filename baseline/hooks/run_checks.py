@@ -409,8 +409,11 @@ def refresh_main(argv):
         ok, secs, detail = run_check(job, files=matched)
         if ok and check["name"].startswith("base-ast-sync"):
             # `base sync` exits 0 even when its extractor wrote no index: read the index to know.
-            head = subprocess.run(["git", "-C", root, "log", "-1", "--format=%ct"], capture_output=True, text=True)
-            fresh, note = base_index_age_ok(root, float(head.stdout.strip() or 0))
+            try:
+                head = subprocess.run(["git", "-C", root, "log", "-1", "--format=%ct"], capture_output=True, text=True)
+                fresh, note = base_index_age_ok(root, float(head.stdout.strip() or 0))
+            except (OSError, ValueError) as exc:  # a missing git ends this check, not the loop over the next jobs
+                fresh, note = None, f"git log failed: {exc}"
             if fresh is not True:
                 ok, detail = False, f"base index: {note}"
         print(f"{'PASS' if ok else 'FAIL'} {check['name']} {secs:.2f}s")
