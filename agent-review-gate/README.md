@@ -50,7 +50,7 @@ Migration: a record written before `first_pass` existed is replaced by the next 
 
 A repo can give its own review rules to the reviewers. Put them in `.github/reviewer-brief.md` at the repo root.
 
-- `scripts/fill_briefs.py` reads the file from the PR clone and adds it to each brief, under "Repo instructions".
+- `scripts/fill_briefs.py` reads the file from the PR's base branch on GitHub, not from the PR head, and adds it to each brief, under "Repo instructions". A PR cannot change the rules its own reviewers get. No file on the base branch: no part.
 - `scripts/fill_briefs.py` puts the text before the verdict format, quoted as data. The text cannot change the verdict format or the roles.
 - `scripts/fill_briefs.py` uses the first 4000 characters. The brief says when it cuts the text.
 - No file: the brief is the same as before.
