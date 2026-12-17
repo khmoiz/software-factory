@@ -50,8 +50,17 @@ def settings_contexts(text):
         import yaml  # PyYAML: pinned in ci.yml, installed locally for this script
     except ImportError:
         return [], False
+
+    class NoDuplicateKeys(yaml.SafeLoader):
+        # shortcut: refuses a repeated key in any mapping, as js-yaml (the Settings app) does; PyYAML keeps the last one.
+        def construct_mapping(self, node, deep=False):
+            keys = [k.value for k, _ in node.value if k.tag != "tag:yaml.org,2002:merge"]
+            if len(keys) != len(set(keys)):
+                raise yaml.constructor.ConstructorError(None, None, "duplicate key", node.start_mark)
+            return super().construct_mapping(node, deep)
+
     try:
-        data = yaml.safe_load(text)
+        data = yaml.load(text, Loader=NoDuplicateKeys)  # a SafeLoader subclass: no python/object tags are built
     except Exception:  # any load error is a failure: never a file read as having no checks
         return [], False
     names, seen, stack = [], set(), [data]

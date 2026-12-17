@@ -260,6 +260,43 @@ class RequiredChecksTest(unittest.TestCase):
         self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
         self.assertNoMerge(r)
 
+    def test_duplicate_required_status_checks_key_fails_without_merge(self):
+        text = (
+            "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts: [test]\n"
+            "      required_status_checks:\n        contexts: []\n"
+        )
+        r = self.run_with(settings=text)
+        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
+        self.assertNoMerge(r)
+
+    def test_duplicate_contexts_key_fails_without_merge(self):
+        text = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        contexts: [test]\n        contexts: []\n"
+        r = self.run_with(settings=text)
+        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
+        self.assertNoMerge(r)
+
+    def test_duplicate_key_far_from_the_block_fails_without_merge(self):
+        text = "branches:\n  - name: main\n    name: dev\n    protection:\n      required_status_checks:\n        contexts: [test]\n"
+        r = self.run_with(settings=text)
+        self.assertIn("o/r#7 fail: cannot parse .github/settings.yml", r.stdout, r.stdout + r.stderr)
+        self.assertNoMerge(r)
+
+    def test_merge_key_that_carries_the_block_gives_its_names(self):
+        text = (
+            "defaults: &blk\n  required_status_checks:\n    contexts: [test]\nbranches:\n  - name: main\n    <<: *blk\n"
+        )
+        r = self.run_with(settings=text)
+        self.assertIn("o/r#7 required checks from .github/settings.yml: test", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_repo_settings_file_still_gives_its_names(self):
+        text = (Path(__file__).resolve().parents[3] / ".github" / "settings.yml").read_text()
+        self.assertEqual(
+            settings_contexts(text)[0],
+            ["test", "gitleaks", "trufflehog", "drift / drift", "dependency-review / dependency-review"]
+            + ["review-gate", "pr-body / pr-body"],
+        )
+
     def test_checks_form_fails_without_merge(self):
         text = "branches:\n  - name: main\n    protection:\n      required_status_checks:\n        strict: true\n        checks:\n          - context: ci\n"
         r = self.run_with(settings=text, statuses=[["ci", "success"]])
