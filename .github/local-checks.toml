@@ -15,6 +15,12 @@ paths = ["*.py"]
 stage = "pre-commit"
 
 [[checks]]
+name = "argv-membership"
+run = ["mise", "exec", "--", "python3", "baseline/hooks/argv_check.py", "{files}"]
+paths = ["*.py"]
+stage = "pre-commit"
+
+[[checks]]
 name = "gitleaks"
 run = ["mise", "exec", "--", "gitleaks", "git", "--pre-commit", "--staged"]
 paths = ["**"]
