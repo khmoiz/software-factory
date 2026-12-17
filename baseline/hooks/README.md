@@ -9,6 +9,7 @@ Git hooks that run a repo's checks on the owner's machine. The same checks run i
 - `log_decisions.py`: logs `Decision:` trailers to base (post-commit, post-merge). Each sha once.
 - `checks.toml`: example check list for a Rust repo.
 - `checks-ste.toml`: example check for staged Markdown, using `ste-lint.py` (ASD-STE100 structural rules. MIT, from the `asd-ste100` skill by Dustin Yuchen Teng). Stdlib only.
+- `argv_check.py`: check `argv-membership`. Fails a Python file that tests `sys.argv` with `in`, because a membership test ignores unknown arguments. Use `argparse`.
 - `ste-lint.py`: the linter. `--selftest` runs its built-in checks. Hard findings exit 1. It skips blockquotes, fenced code, and text between the ste off and ste on markers (copied or scraped text).
 - `tests/`: unit tests. No network.
 
@@ -77,4 +78,4 @@ The owner's repos are on the free plan. Private repos on the free plan have no b
 - Unit tests: `python3 -m unittest discover baseline/hooks/tests`. They mock graphify, base and git. No real tool runs.
 - Writing check: `python3 baseline/hooks/ste-lint.py baseline/hooks/README.md`
 
-base installs its own post-merge and post-checkout hooks (`base-ast-regen`) in `.git/hooks`. `install.py --force` replaces them, and the `base-ast-sync-*` entries run the same command, so nothing is lost.
+base installs its own post-merge and post-checkout hooks (`base-ast-regen`) in `.git/hooks`. `install.py --force` replaces them, and the `base-ast-sync-*` entries run the same command, so nothing is lost. After a `base-ast-sync-*` job, the refresh reads the index with `base_index.py`, the check `preflight.py` also uses. No index, or an index older than HEAD, logs `FAIL` with the reason. The refresh still never fails git.

@@ -10,6 +10,13 @@ run = ["mise", "exec", "--", "cargo", "fmt", "--check"]
 paths = ["*.rs"]
 stage = "pre-commit"
 
+# Python: a membership test on sys.argv ignores unknown arguments. Fails the commit.
+[[checks]]
+name = "argv-membership"
+run = ["mise", "exec", "--", "python3", "baseline/hooks/argv_check.py", "{files}"]
+paths = ["*.py"]
+stage = "pre-commit"
+
 [[checks]]
 name = "gitleaks"
 run = ["mise", "exec", "--", "gitleaks", "git", "--pre-commit", "--staged"]

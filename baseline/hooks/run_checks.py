@@ -19,6 +19,8 @@ import sys
 import time
 import tomllib
 
+from base_index import base_index_age_ok  # shared with preflight.py; the installer pins the whole checkout
+
 CONFIG = ".github/local-checks.toml"
 RULES = ".github/review-rules.toml"
 # The installer caches the whole factory at one sha, so triage.py sits next to this file's checkout.
@@ -405,6 +407,18 @@ def refresh_main(argv):
         matched = [f for f in files if any(path_matches(f, p) for p in check["paths"])]
         job = {**check, "run": [a.replace("{repo}", root) for a in check["run"]]}  # {repo}: absolute path
         ok, secs, detail = run_check(job, files=matched)
+        if ok and check["name"].startswith("base-ast-sync"):
+            # `base sync` exits 0 even when its extractor wrote no index: read the index to know.
+            try:
+                head = subprocess.run(
+                    ["git", "-C", root, "log", "-1", "--format=%ct"], capture_output=True, text=True, timeout=30
+                )
+                fresh, note = base_index_age_ok(root, float(head.stdout.strip() or 0))
+            # a hung or missing git ends this check only, not the loop over the next jobs
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                fresh, note = None, f"git log failed: {exc}"
+            if fresh is not True:
+                ok, detail = False, f"base index: {note}"
         print(f"{'PASS' if ok else 'FAIL'} {check['name']} {secs:.2f}s")
         if not ok:
             print(detail.rstrip())

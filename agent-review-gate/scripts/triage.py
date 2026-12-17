@@ -32,7 +32,7 @@ LABEL_COLOR = "ededed"
 SMALL_ROLES = ["security", "alignment"]
 SMALL_MODELS = {"security": "opus", "alignment": "haiku"}
 # A PR that changes these files is never small: it could edit the gate that reads its own rules.
-NEVER_SMALL = {"triage.py", "review-rules.toml"}
+NEVER_SMALL = {"triage.py", "review-rules.toml", "local-checks.toml"}
 
 
 def rank(level):
