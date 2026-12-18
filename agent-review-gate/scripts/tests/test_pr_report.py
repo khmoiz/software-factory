@@ -372,6 +372,17 @@ class BaseMergeTests(SandboxTestCase):
         text = run(comments=self.verdicts(), commits=commits, base_merges=found)
         self.assertIn("⚠️ re-review", text)
 
+    def test_merge_adding_file_the_base_lacks_counts_as_push(self):
+        commits = [
+            self.commit("a", "fix(x): real", "2026-12-03T07:00:00Z"),
+            self.commit("m", "Merge branch 'feat/y' into fix/x", "2026-12-03T10:00:00Z", parents=2),
+        ]
+        pr_files = [{"filename": "src/a.rs"}, {"filename": "src/new.py"}]
+        body = json.dumps({"files": [{"filename": "src/new.py"}]})
+        with mock.patch.object(pr_report, "gh_api", return_value=body):
+            found = pr_report.base_merge_shas("o/r", commits, pr_files)
+        self.assertNotIn("m", found)
+
     def test_merge_changing_pr_file_is_stale(self):
         commits = [
             self.commit("a", "fix(x): real", "2026-12-03T07:00:00Z"),
