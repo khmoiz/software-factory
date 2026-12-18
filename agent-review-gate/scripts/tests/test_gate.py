@@ -110,6 +110,7 @@ def gate_run(
     diff: "str | dict" = "",
     pushed=None,
     plan=PLAN,
+    size=(),
 ):
     def api(path, *a, **k):
         # pushed: {sha: created_at of a suite for PR #41} or {sha: [suite, ...]}, the push time the keep reads
@@ -130,6 +131,7 @@ def gate_run(
         mock.patch.object(gate.triage, "build_result", return_value=plan),
         mock.patch.object(gate.triage, "load_rules", return_value={}),
         mock.patch.object(gate.triage, "changed_paths", return_value=[]),
+        mock.patch.object(gate, "size_unmet", return_value=list(size)),
         mock.patch.object(gate.os.path, "isfile", return_value=True),
         contextlib.redirect_stdout(out),
     ):
@@ -766,6 +768,86 @@ class UnmetTests(SandboxTestCase):
         checks = [{"name": "ci / build", "state": "failure", "link": ""}]
         lines = gate.unmet(self.summary("PASS", checks), {}, ["local/checks"], roles_only=True)
         self.assertEqual(lines, [])
+
+
+def size_data(files=(), commits=(), body="Closes #212", base_merges=()):
+    return {
+        "meta": {"body": body},
+        "files": list(files),
+        "commits": list(commits),
+        "base_merges": set(base_merges),
+    }
+
+
+def sized(name, lines):
+    return {"filename": name, "additions": lines, "deletions": 0}
+
+
+def sized_commit(n, ticket=212, parents=1):
+    return {
+        "sha": f"c{n}",
+        "parents": [{"sha": "p"}] * parents,
+        "commit": {"message": f"feat(gate): step {n} (#{ticket})"},
+    }
+
+
+SIZE_RULES = {"size": {"content": ["resources/**"]}}
+
+
+class SizeLimitTests(SandboxTestCase):
+    def test_401_code_lines_fail_and_400_pass(self):
+        self.assertEqual(gate.size_unmet(size_data([sized("src/a.py", 400)]), SIZE_RULES), [])
+        lines = gate.size_unmet(size_data([sized("src/a.py", 401)]), SIZE_RULES)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("401 changed lines of code, limit 400: split the ticket", lines[0])
+
+    def test_lock_and_content_lines_do_not_count(self):
+        files = [sized("src/a.py", 400), sized("Cargo.lock", 900), sized("web/package-lock.json", 900)]
+        self.assertEqual(gate.size_unmet(size_data(files), SIZE_RULES), [])
+        content = gate.size_unmet(size_data([sized("resources/a.md", 900)]), SIZE_RULES)
+        self.assertEqual(content, [])
+
+    def test_31_commits_fail_and_30_pass(self):
+        self.assertEqual(gate.size_unmet(size_data(commits=[sized_commit(i) for i in range(30)]), SIZE_RULES), [])
+        lines = gate.size_unmet(size_data(commits=[sized_commit(i) for i in range(31)]), SIZE_RULES)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("31 commits, limit 30: squash the commits or split the ticket", lines[0])
+
+    def test_merge_of_another_branch_fails_and_base_merge_passes(self):
+        merge = sized_commit(1, parents=2)
+        lines = gate.size_unmet(size_data(commits=[merge]), SIZE_RULES)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("merge commit", lines[0])
+        self.assertEqual(gate.size_unmet(size_data(commits=[merge], base_merges=["c1"]), SIZE_RULES), [])
+
+    def test_commits_for_two_tickets_fail(self):
+        commits = [sized_commit(1, 212), sized_commit(2, 213)]
+        lines = gate.size_unmet(size_data(commits=commits), SIZE_RULES)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("2 tickets (#212, #213), limit 1: split the PR", lines[0])
+
+    def test_code_and_content_together_fail(self):
+        files = [sized("src/a.py", 5), sized("resources/a.md", 5)]
+        lines = gate.size_unmet(size_data(files), SIZE_RULES)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("both code and content", lines[0])
+        self.assertEqual(gate.size_unmet(size_data(files[:1]), SIZE_RULES), [])
+
+    def test_limits_come_from_the_size_table(self):
+        rules = {"size": {"code_lines": 10, "commits": 1}}
+        files, commits = [sized("src/a.py", 11)], [sized_commit(1), sized_commit(2)]
+        self.assertEqual(len(gate.size_unmet(size_data(files, commits), rules)), 2)
+
+    def test_gate_prints_the_size_line_and_fails(self):
+        rc, out = gate_run(pr41(), OK_STATUS, size=["size: 401 changed lines of code, limit 400: split the ticket"])
+        self.assertEqual(rc, 1)
+        self.assertIn("limit 400: split the ticket", out)
+
+    def test_override_does_not_skip_the_size_check(self):
+        extra = [comment(900, "Orchestrator: gate override accepted risk")]
+        rc, out = gate_run(pr41(extra), OK_STATUS, size=["size: 31 commits, limit 30: squash the commits"])
+        self.assertEqual(rc, 1)
+        self.assertIn("limit 30: squash the commits", out)
 
 
 def small_rules_file(test):
