@@ -6,6 +6,7 @@ Review tooling for pull requests: severity triage, a sticky PR status report, an
 
 - `agent-review-gate/scripts/triage.py`: maps changed paths to a review level (S0 to S4) and can set a `sev:S*` label.
   Optional `[small_diff]`: a PR with at most `max_lines` (default 10) changed lines takes only its `reviewers` (default security and alignment); the level still sets QA.
+  Optional `[size]`: the gate refuses a PR with more than `code_lines` (default 400) changed lines of code, more than `commits` (default 30) commits, a merge of a branch other than the base, more than one ticket, or both code and `content` paths (default none). Lock files and content lines do not count; an override does not skip it.
   A PR that changes the rules file, `triage.py` or `local-checks.toml` is never small.
 - `agent-review-gate/scripts/pr_report.py`: builds one sticky status comment from data already on the PR.
 - `agent-review-gate/scripts/heatmap.py`: ranks the changed files a reviewer should read first.
