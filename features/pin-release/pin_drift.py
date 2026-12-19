@@ -8,24 +8,32 @@ Also `factory_ref = "<sha>"  # <tag>` in .github/local-checks.toml, when that fi
 
 Check: exit 1 when two different factory shas exist, and print both.
 Bump: set every factory pin to the new sha and its `# tag` comment to the new tag.
+The bump also writes pr-report.yml again from baseline/workflows, because its triggers live in the caller file.
+Repos: the registered repos that run a release, as a JSON list for pin-release.yml.
 shortcut: regex scan, not a YAML parse; a ref split across lines is missed, so keep one ref per line.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
+import tomllib
 
 SHA = r"[0-9a-f]{40}"
 USES = re.compile(r"khmoiz/software-factory/\S+@(" + SHA + r")")
 REPO_LINE = re.compile(r"repository:\s*khmoiz/software-factory\s*$")
 REF_LINE = re.compile(r"ref:\s*(" + SHA + r")")
 SHA_IN_LINE = re.compile(SHA)
+REPORT = "pr-report.yml"
+REPORT_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "baseline", "workflows", REPORT)
 REF_TOML = re.compile(r'^factory_ref = "(' + SHA + r')"[ \t]*(?:#.*)?$', re.M)
 
 
 def workflow_files(repo):
     wf = os.path.join(repo, ".github", "workflows")
+    if not os.path.isdir(wf):
+        return []  # a private repo without Actions pins the factory in local-checks.toml only
     names = sorted(n for n in os.listdir(wf) if n.endswith((".yml", ".yaml")))
     return [os.path.join(wf, n) for n in names]
 
@@ -81,17 +89,37 @@ def bump_text(text, sha, tag):
     return "".join(lines)
 
 
+def report_text(_old, sha, tag):
+    """The report workflow of this release, pinned to sha."""
+    with open(REPORT_TEMPLATE) as f:
+        return bump_text(f.read(), sha, tag)
+
+
+def released_repos(path):
+    """Repos in projects.toml whose baseline is a release tag."""
+    with open(path, "rb") as f:
+        projects = tomllib.load(f)["project"]
+    return [p["repo"] for p in projects if re.fullmatch(r"v\d+\.\d+\.\d+", p["baseline"])]
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("repo")
+    p.add_argument("repo", help="path of a checkout, or of projects.toml with --repos")
+    p.add_argument("--repos", action="store_true")
     p.add_argument("--bump", action="store_true")
     p.add_argument("--sha")
     p.add_argument("--tag")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
 
+    if args.repos:
+        print(json.dumps(released_repos(args.repo)))
+        return 0
+
     if args.bump:
-        targets = [(path, bump_text) for path in workflow_files(args.repo)]
+        targets = [
+            (path, report_text if os.path.basename(path) == REPORT else bump_text) for path in workflow_files(args.repo)
+        ]
         targets += [(path, bump_ref_text) for path in local_checks(args.repo)]
         for path, rewrite in targets:
             with open(path) as f:

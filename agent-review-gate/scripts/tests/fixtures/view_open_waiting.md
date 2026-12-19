@@ -3,30 +3,38 @@
 
 **feat(view): PR view layout**
 
-**Why** · #18  
-**Size** · 3 files · +69 −7 · 1 commit · open 3 h  
-**Risk** · **S2** product code, set by `src/ui.rs`
+**Why** · #18\
+**Size** · 3 files · 76 changed lines (+69 −7) · 1 commit · open 3 h\
+**Risk** · **S2** product code, set by `src/ui.rs` · Local review rules
 
-| Area | Lines | Share | Files |
-|:--|--:|:--|:--|
-| Product code | +40&nbsp;−6 | `██████████████░░` | `ui.rs` |
-| Tests | +25&nbsp;−0 | `█████████` | `ui_test.rs`&nbsp;(new) |
-| Docs | +4&nbsp;−1 | `██` | `README.md` |
-
-█ added · ░ removed
+Changed lines = additions + deletions. Shares use the total changed lines in the PR.
 
 **Read first** · `src/ui.rs` S2 · `tests/ui_test.rs` S1 · `README.md` S0
 
+**Largest files**
+
+| File | Changed lines | Share of PR churn | Relative size |
+|:--|--:|--:|:--|
+| `src/ui.rs` | 46 | 61% | `██████████████░░` |
+| `tests/ui_test.rs` (new) | 25 | 33% | `█████████` |
+| `README.md` | 5 | 7% | `██` |
+
+█ added · ░ removed · scaled to the largest measured file
+
 ### Review
 
-| Reviewer | Rounds | Now | Open blocker |
-|:--|:--|:--|:--|
-| [ui/ux](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) | 1&nbsp;·&nbsp;✅ | ✅ pass | — |
-| software dev | 0 | ⏳ not run | — |
-| alignment | 0 | ⏳ not run | — |
+**1/3 required reviews pass** · 2 not run
 
-### Evidence
+- [x] [ui/ux](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) · pass
+- [ ] software dev · not run
+- [ ] alignment · not run
 
 **CI** · 1 of 1 checks pass
 
-<sub>head `1234567` · level S2 · reviewers from `review-rules.toml` · updated on each push and comment</sub>
+**Observed** · 2026-12-01 12:30 UTC · head `1234567`
+
+<details><summary>Evidence</summary>
+
+- [ci](https://github.com/khmoiz/loopview/actions/runs/1) · success
+
+</details>
