@@ -327,16 +327,27 @@ def open_blockers(verdict, changes, fixes):
     return [text for n, text in verdict["blockers"] if not reported_fix(n, text, verdict, changes, fixes)]
 
 
-def blocker_log(changes, verdicts, fixes, kept):
+def blocker_log(changes, verdicts, fixes, kept, commits):
     """Every blocker ever raised, with its reported fix and the next PASS of the same role.
 
-    A reported fix is the worker's word. Only the PASS is a reviewer's."""
+    A reported fix is the worker's word. Only a PASS that comes after it, on a head that holds it, is a reviewer's."""
+
+    def position(sha):
+        return next((i for i, c in enumerate(commits) if sha and c["sha"].startswith(sha.lower())), None)
+
+    def confirms(v, after, fixed_at):
+        seen = position(v["head"])
+        too_old = None not in (seen, fixed_at) and seen < fixed_at
+        return v["verdict"] == "PASS" and v["index"] > after and not too_old
+
     log = []
     for verdict in changes:
         history = verdicts[verdict["role"]]
-        passed = next((v for v in history if v["index"] > verdict["index"] and v["verdict"] == "PASS"), None)
         for n, text in verdict["blockers"]:
             fix = reported_fix(n, text, verdict, changes, fixes)
+            sha = FIXED_RE.search(fix[1]).group(1) if fix else None
+            after = fix[0] if fix else verdict["index"]
+            passed = next((v for v in history if confirms(v, after, position(sha))), None)
             log.append(
                 {
                     "role": verdict["role"],
@@ -344,9 +355,7 @@ def blocker_log(changes, verdicts, fixes, kept):
                     "number": n,
                     "text": text,
                     "link": verdict["link"],
-                    "fix": {"sha": FIXED_RE.search(fix[1]).group(1), "link": kept[fix[0]].get("html_url", "")}
-                    if fix
-                    else None,
+                    "fix": {"sha": sha, "link": kept[fix[0]].get("html_url", "")} if fix else None,
                     "passed": passed["link"] if passed else None,
                     "latest": verdict is history[-1],
                 }
@@ -587,7 +596,7 @@ def summarise(
         "blockers": blockers_out,
         "followups": followups,
         "unchecked": unchecked,
-        "blocker_log": blocker_log(changes, verdicts, fixes, kept),
+        "blocker_log": blocker_log(changes, verdicts, fixes, kept, commits),
         "replies": sorted(replies.items(), key=lambda item: item[1][0]),
         "ignored": ignored,
         "bad_titles": [
@@ -641,7 +650,7 @@ def next_action(s):
             "**Orchestrator** checks outcomes before filing tickets.",
         )
     if s["closed"]:
-        return "⚪", "Closed without merge."
+        return "⚪", "Closed without merge. No action remains."
     if s["status"] == "Round cap reached":
         return "🔴", "**Owner** reviews the round cap."
     if s["blockers"]:
@@ -654,7 +663,8 @@ def next_action(s):
     if failing:
         return "🔴", "**Worker** checks CI failures."
     if pending:
-        return "🟡", "Waiting on CI."
+        after = "runs the reviewers" if missing or stale else "checks the gate"
+        return "🟡", f"Waiting on CI. Then the **orchestrator** {after}."
     if any(c["state"] not in ("success", "neutral", "skipped") for c in s["checks"]):
         return "🟡", "CI status is incomplete. **Orchestrator** checks live CI."
     if s["override"]:

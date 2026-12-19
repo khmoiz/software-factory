@@ -511,7 +511,7 @@ class CheckAndFileTests(SandboxTestCase):
         text = run(
             comments=[comment(1, "Security: PASS")], checks=[check(1, "ci", status="in_progress", conclusion=None)]
         )
-        self.assertIn("Waiting on CI.", heading(text))
+        self.assertIn("Waiting on CI. Then the **orchestrator** checks the gate.", heading(text))
         self.assertIn("**CI** · 0 of 1 checks pass", text)
         self.assertIn("[ci](https://example.test/r/1) · running", text)
 
@@ -620,7 +620,7 @@ class CheckAndFileTests(SandboxTestCase):
             meta(), state="closed", closed_at="2026-12-02T00:00:00Z", html_url="https://github.com/owner/repo/pull/1"
         )
         text = pr_report.build_report(m, [], [], [], [], now=pr_report.parse_time("2026-12-03T12:34:00Z"))
-        self.assertEqual(heading(text), "## ⚪ Closed without merge.")
+        self.assertEqual(heading(text), "## ⚪ Closed without merge. No action remains.")
         self.assertIn("· closed 2026-12-02", text)
         self.assertIn("**Observed** · 2026-12-03 12:34 UTC · head `abcdef1`", text)
         self.assertIn("[Live checks](https://github.com/owner/repo/pull/1/checks)", text)
@@ -1006,6 +1006,22 @@ class RecordTests(SandboxTestCase):
         self.assertIn(f"[Passed on a later review]({self.URL}#issuecomment-3)", passed)
         no_fix_line = self.report([asked, self.link(3, "Security: PASS")])
         self.assertNotIn("Reported fixed", no_fix_line)
+
+    def test_a_pass_before_the_fix_or_on_an_older_commit_does_not_confirm_it(self):
+        asked = self.link(1, "Security: CHANGES\nBlocker: one")
+        fix = self.link(3, "Blocker 1 fixed in bbbbbbb")
+        commits = [{"sha": s * 40, "commit": {"message": "feat(x): add thing"}} for s in "abc"]
+        early = self.report([asked, self.link(2, "Security: PASS"), fix], commits=commits)
+        self.assertIn("1 not verified", early)
+        for head, confirmed in (("a", False), ("b", True), ("c", True)):
+            text = self.report([asked, fix, self.link(4, f"Security: PASS\nHead: {head * 40}")], commits=commits)
+            self.assertEqual("1 passed on a later review" in text, confirmed, head)
+
+    def test_the_waiting_state_names_who_acts_next(self):
+        waiting = [check(1, "ci", status="in_progress", conclusion=None)]
+        stale = [self.link(1, "Security: PASS\nHead: " + "f" * 40)]
+        text = heading(self.report(stale, checks=waiting))
+        self.assertIn("Waiting on CI. Then the **orchestrator** runs the reviewers.", text)
 
     def test_another_role_passing_does_not_confirm_a_fix(self):
         text = self.report(
