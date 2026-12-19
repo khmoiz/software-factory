@@ -281,6 +281,7 @@ def expand_label(line):
 
 def quote(text):
     """Neutralise user text: no mentions, no marker or HTML, no table breaks, no fake links or images."""
+    text = text.replace("\\", "\\\\").replace("&", "&amp;")  # first: both can undo the escapes below
     text = text.replace("`", "'").replace("@", "@\u200b")
     text = text.replace("<", "&lt;").replace(">", "&gt;").replace("|", "\\|")
     return text.replace("[", "\\[").replace("]", "\\]").replace("!", "\\!")

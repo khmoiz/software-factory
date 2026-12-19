@@ -1055,6 +1055,11 @@ class LargeReportTests(SandboxTestCase):
         digest = hashlib.sha256(b"src/d/1.py").hexdigest()
         self.assertIn(f"[`src/d/1.py`](https://github.com/o/r/pull/1/files#diff-{digest})", text)
 
+    def test_a_title_cannot_undo_its_escapes(self):
+        self.assertEqual(
+            pr_report.quote("\\[x](https://e.test) &#64;khmoiz"), "\\\\\\[x\\](https://e.test) &amp;#64;khmoiz"
+        )
+
     def test_a_path_shows_its_own_characters_and_cannot_leave_its_code_span(self):
         names = ["src/[id]/+page.svelte", "a|b.py", "x`\n\n# <b>@khmoiz</b>.py"]
         files = [{"filename": n, "additions": 1, "deletions": 1, "status": "modified"} for n in names]
