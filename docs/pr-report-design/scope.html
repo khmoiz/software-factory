@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pull request scope</title>
+<style>
+:root{color-scheme:light;--paper:#f4f5f0;--ink:#17211d;--green:#17634b;--line:#d6ded7;--muted:#4e5e55}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.55 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:clamp(1rem,4vw,3rem)}
+a{color:var(--green);text-underline-offset:.2em}
+:focus-visible{outline:3px solid #226baf;outline-offset:3px}
+h1{font-size:clamp(2.4rem,7vw,4.8rem);line-height:1;letter-spacing:-.055em;margin:1.5rem 0 .75rem}
+h2{line-height:1.2;margin:0 0 .5rem}
+p{margin:.5rem 0 1rem}
+.intro,.caption{color:var(--muted)}
+.filters,.panel{border:1px solid var(--line);border-radius:12px;background:white;padding:clamp(.85rem,3vw,1.5rem)}
+.filters{display:flex;flex-wrap:wrap;align-items:end;gap:1rem;margin:1.5rem 0}
+label{display:grid;gap:.3rem;font-weight:650}
+select{font:inherit;color:inherit;background:white;border:1px solid #83988b;border-radius:6px;padding:.45rem}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:1rem;margin-bottom:1rem}
+.axis,.bin{display:grid;grid-template-columns:5.75rem 1fr 2.4rem;align-items:center;gap:.45rem}
+.axis,.bin,td{font-variant-numeric:tabular-nums}
+.axis div{grid-column:2;display:grid;grid-template-columns:repeat(3,1fr);color:var(--muted);border-bottom:1px solid #83988b;font-size:.8rem}
+.axis span:nth-child(2){text-align:center}
+.axis span:last-child{text-align:right}
+.bin{margin:.55rem 0;font-size:.9rem}
+.bin b{text-align:right}
+.unit{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.track{background:#e9eee9;border-radius:3px;height:.85rem}
+.bar{background:var(--green);height:100%;border-radius:3px}
+.examples-head{display:flex;justify-content:space-between;align-items:start;flex-wrap:wrap;gap:.75rem}
+.scroll{overflow:auto;max-height:28rem;margin-top:1rem}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:.9rem}
+th,td{padding:.5rem;border-bottom:1px solid var(--line)}
+th{position:sticky;top:0;background:white}
+td:first-child a{overflow-wrap:anywhere}
+td:not(:first-child){white-space:nowrap}
+</style>
+<script defer src="scope.js"></script>
+</head>
+<body>
+<main>
+<nav aria-label="Study pages"><a href="index.html">← Compare report layouts</a></nav>
+<h1>Pull request scope</h1>
+<p class="intro">Explore 380 public pull requests from Loopview, Monk and Software Factory. Changed files and lines measure the scope of a change. Neither metric measures quality.</p>
+<p class="intro">Collected 19 Dec 2026 UTC from GitHub GraphQL <code>PullRequest</code> fields <code>changedFiles</code>, <code>additions</code> and <code>deletions</code>. Changed lines = additions + deletions. <a href="https://docs.github.com/en/graphql/reference/pulls#pullrequest">GraphQL field reference</a></p>
+<p class="intro">Live GitHub sources · <a href="https://github.com/khmoiz/loopview/pulls?q=is%3Apr">Loopview (237)</a> · <a href="https://github.com/khmoiz/monk/pulls?q=is%3Apr">Monk (22)</a> · <a href="https://github.com/khmoiz/software-factory/pulls?q=is%3Apr">Software Factory (121)</a>. Each PR link opens Files changed.</p>
+<div class="filters" aria-label="Distribution filters">
+<label>Repository<select id="repo"><option value="">All repositories</option><option value="loopview">Loopview</option><option value="monk">Monk</option><option value="software-factory">Software Factory</option></select></label>
+<label>Changed files<select id="size"><option value="">Any size</option></select></label>
+</div>
+<p id="matches" role="status"></p>
+<p class="caption">Both charts use the same horizontal scale in pull requests. Each row shows an inclusive range or an open-ended range.</p>
+<div class="charts">
+<section class="panel"><h2 id="files-title">Changed files</h2><div id="files"></div></section>
+<section class="panel"><h2 id="churn-title">Changed lines</h2><p class="caption">Additions plus deletions</p><div id="churn"></div></section>
+</div>
+<section class="panel" aria-labelledby="examples">
+<div class="examples-head"><h2 id="examples">Matching pull requests</h2>
+<label>Sort by<select id="sort"><option value="churn">Most changed lines</option><option value="files">Most changed files</option><option value="least">Fewest changed lines</option></select></label></div>
+<div class="scroll" role="region" aria-labelledby="examples" tabindex="0">
+<table aria-labelledby="examples"><thead><tr><th scope="col">Pull request</th><th scope="col">Files</th><th scope="col">Added</th><th scope="col">Deleted</th><th scope="col">Changed lines</th></tr></thead><tbody id="rows"></tbody></table>
+</div>
+</section>
+<p class="caption">Source data comes from local exports of public GitHub PR metadata. GitHub links require a connection.</p>
+<noscript><p>Enable JavaScript to use the charts and filters.</p></noscript>
+</main>
+</body>
+</html>
