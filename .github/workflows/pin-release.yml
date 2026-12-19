@@ -16,18 +16,30 @@ permissions:
   contents: read
 
 jobs:
+  repos:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.registry.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: registry
+        run: echo "list=$(python3 features/pin-release/pin_drift.py baseline/projects.toml --repos)" >> "$GITHUB_OUTPUT"
   bump:
+    needs: repos
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        repo: [loopview, monk]
+        repo: ${{ fromJSON(needs.repos.outputs.list) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          repository: khmoiz/${{ matrix.repo }}
+          repository: ${{ matrix.repo }}
           token: ${{ secrets.FACTORY_BUMP_TOKEN }}
           path: consumer
           persist-credentials: true

@@ -18,7 +18,8 @@ Parsing rules (heuristics, documented so reviewers can check them):
 - Only comments whose `author_association` is OWNER, MEMBER or COLLABORATOR count.
   Other verdicts and overrides are listed as `ignored` and never counted.
 - `Blocker:` lines of a CHANGES verdict are blockers, numbered 1..n in order.
-  The old short label `B:` is accepted too. `Follow-up:` (or `F:`) lines are notes.
+  The old short label `B:` is accepted too. `Follow-up:` (or `F:`) lines are notes and
+  `Not checked:` (or `X:`) lines are gaps. Each label can carry a number: `B2:` is blocker 2.
   Labels are case-sensitive: `blocker:` or `Follow up:` is prose, not a label.
 - Clearing a blocker. A worker line counts only if it contains `fixed in <sha>`.
   Only a CHANGES verdict posted BEFORE that line can be cleared by it.
@@ -36,11 +37,13 @@ Parsing rules (heuristics, documented so reviewers can check them):
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from datetime import datetime, timezone
 
 MARKER = "<!-- pr-report -->"
@@ -50,8 +53,11 @@ GITHUB_BODY_LIMIT = 65000
 PR_NUMBER_RE = re.compile(r"[0-9]{1,9}")
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 VERDICT_RE = re.compile(r"^\s*([A-Za-z][A-Za-z /&-]{0,40}?)\s*:\s*(PASS|CHANGES)[\s.,;!:\u2013\u2014-]*$")
-TAG_LINE_RE = r"^\s*(?:{tags}):\s*(.*\S)\s*$"
-FIXED_RE = re.compile(r"fixed in\s+[0-9a-f]{7,40}", re.IGNORECASE)
+TAG_LINE_RE = r"^\s*(?:{tags})\s?(\d*):\s*(.*\S)\s*$"
+SHORT_LABELS = {"B": "Blocker", "F": "Follow-up", "X": "Not checked"}
+# `B2:` at the start, or `B2` after an optional role name in a fix line.
+SHORT_LABEL_RE = re.compile(r"^(?:([BFX])(\d*)(?=:)|((?:[A-Za-z][A-Za-z /&-]*? (?=B\d+\b.*fixed in))?)B(\d+)\b)")
+FIXED_RE = re.compile(r"fixed in\s+([0-9a-f]{7,40})", re.IGNORECASE)
 # Worker clear line: optional role name, then `Blocker <n>` or `B<n>`. Group 1 is the role, group 2 the number.
 BLOCKER_TAG_RE = re.compile(r"^\s*(?:([A-Za-z][A-Za-z /&-]*?)\s+)?(?:Blocker|B)\s*(\d+)\b", re.IGNORECASE)
 LOCATION_RE = re.compile(r"[\w./-]+\.\w+:\d+")
@@ -136,6 +142,15 @@ def gh_list(path, key=None):
         page += 1
 
 
+def commit_statuses(base, sha):
+    """Newest status of each context on a commit (`local/checks`). [] when the token cannot read statuses."""
+    try:
+        return gh_list(f"{base}/commits/{sha}/status", key="statuses")
+    except GhError as exc:
+        print(f"warning: commit statuses left out: {exc}", file=sys.stderr)
+        return []
+
+
 def fetch(repo, pr):
     base = f"repos/{repo}"
     meta = json.loads(gh_api(f"{base}/pulls/{pr}"))
@@ -154,6 +169,7 @@ def fetch(repo, pr):
         "commits": commits,
         "base_merges": base_merge_shas(repo, commits, files),
         "checks": gh_list(f"{base}/commits/{meta['head']['sha']}/check-runs", key="check_runs"),
+        "statuses": commit_statuses(base, meta["head"]["sha"]),
         "titles": titles,
     }
 
@@ -241,23 +257,41 @@ def verdict_line(body):
     return (m.group(1).strip().lower(), m.group(2)) if m else None
 
 
-def tagged(lines, *tags):
-    """Text of every line that starts with one of `tags` (`Blocker:`, `B:`, ...). Case-sensitive."""
+def numbered(lines, *tags):
+    """(number, text) of every line that starts with one of `tags` (`Blocker:`, `B2:`, ...). Case-sensitive.
+
+    The number is the one on the label, else the position of the line among them."""
     alts = "|".join(re.escape(t) for t in tags)
-    rx = re.compile(TAG_LINE_RE.format(tags=alts))
-    out = []
-    for line in lines:
-        m = rx.match(line)
-        if m:
-            out.append(m.group(1).strip())
-    return out
+    found = [m for m in map(re.compile(TAG_LINE_RE.format(tags=alts)).match, lines) if m]
+    return [(int(m.group(1) or i), m.group(2).strip()) for i, m in enumerate(found, 1)]
+
+
+def tagged(lines, *tags):
+    return [text for _, text in numbered(lines, *tags)]
+
+
+def expand_label(line):
+    """`B2: text` reads `Blocker 2: text`. The source comment keeps its own words."""
+
+    def full(m):
+        if not m.group(1):
+            return f"{m.group(3)}Blocker {m.group(4)}"
+        return SHORT_LABELS[m.group(1)] + (f" {m.group(2)}" if m.group(2) else "")
+
+    return SHORT_LABEL_RE.sub(full, line)
 
 
 def quote(text):
     """Neutralise user text: no mentions, no marker or HTML, no table breaks, no fake links or images."""
+    text = text.replace("\\", "\\\\").replace("&", "&amp;")  # first: both can undo the escapes below
     text = text.replace("`", "'").replace("@", "@\u200b")
     text = text.replace("<", "&lt;").replace(">", "&gt;").replace("|", "\\|")
     return text.replace("[", "\\[").replace("]", "\\]").replace("!", "\\!")
+
+
+def code(text):
+    """User text as a code span. Markdown stays inert in it, and only a backtick or a blank line can end it."""
+    return "`" + re.sub(r"\s", " ", text).replace("`", "'") + "`"
 
 
 def whole_location(loc, text):
@@ -279,19 +313,56 @@ def clears(n, loc, verdict, changes, fix_idx, line):
     return target is verdict
 
 
-def open_blockers(verdict, changes, fixes):
-    """Blockers of one CHANGES verdict that no later fix line clears.
+def reported_fix(n, text, verdict, changes, fixes):
+    """First later (comment index, line) that clears blocker `n` of one CHANGES verdict, else None.
 
     `changes`: every CHANGES verdict dict. `fixes`: (comment index, line) for each worker line with `fixed in`.
     """
-    still_open = []
-    for n, text in enumerate(verdict["blockers"], 1):
-        loc = LOCATION_RE.search(text)
-        loc = loc.group(0) if loc else None
-        later = [(idx, line) for idx, line in fixes if idx > verdict["index"]]
-        if not any(clears(n, loc, verdict, changes, idx, line) for idx, line in later):
-            still_open.append(text)
-    return still_open
+    loc = LOCATION_RE.search(text)
+    loc = loc.group(0) if loc else None
+    later = (f for f in fixes if f[0] > verdict["index"])
+    return next((f for f in later if clears(n, loc, verdict, changes, *f)), None)
+
+
+def open_blockers(verdict, changes, fixes):
+    """Blockers of one CHANGES verdict that no later fix line clears."""
+    return [text for n, text in verdict["blockers"] if not reported_fix(n, text, verdict, changes, fixes)]
+
+
+def blocker_log(changes, verdicts, fixes, kept, commits):
+    """Every blocker ever raised, with its reported fix and the next PASS of the same role.
+
+    A reported fix is the worker's word. Only a PASS that comes after it, on a head that holds it, is a reviewer's."""
+
+    def position(sha):
+        return next((i for i, c in enumerate(commits) if sha and c["sha"].startswith(sha.lower())), None)
+
+    def confirms(v, after, fixed_at):
+        seen = position(v["head"])
+        too_old = None not in (seen, fixed_at) and seen < fixed_at
+        return v["verdict"] == "PASS" and v["index"] > after and not too_old
+
+    log = []
+    for verdict in changes:
+        history = verdicts[verdict["role"]]
+        for n, text in verdict["blockers"]:
+            fix = reported_fix(n, text, verdict, changes, fixes)
+            sha = FIXED_RE.search(fix[1]).group(1) if fix else None
+            after = fix[0] if fix else verdict["index"]
+            passed = next((v for v in history if confirms(v, after, position(sha))), None)
+            log.append(
+                {
+                    "role": verdict["role"],
+                    "round": history.index(verdict) + 1,
+                    "number": n,
+                    "text": text,
+                    "link": verdict["link"],
+                    "fix": {"sha": sha, "link": kept[fix[0]].get("html_url", "")} if fix else None,
+                    "passed": passed["link"] if passed else None,
+                    "latest": verdict is history[-1],
+                }
+            )
+    return log
 
 
 def required_rows(plan, roles):
@@ -301,6 +372,14 @@ def required_rows(plan, roles):
         found = find_role(roles, role)
         rows.append({"role": role, "model": plan["models"][role], "status": found["verdict"] if found else "missing"})
     return rows
+
+
+def roles_left_out(plan):
+    """Roles of the PR's level that a small diff does not need."""
+    if not plan or not plan.get("small_diff"):
+        return []
+    level = next((m for m in plan["matched_levels"] if m["level"] == plan["level"]), {"reviewers": []})
+    return [role for role in level["reviewers"] if role not in plan["reviewers"]]
 
 
 def count_interventions(comments):
@@ -324,8 +403,22 @@ def count_interventions(comments):
     return counts, bad
 
 
-def summarise(meta, comments, files, commits, checks, plan=None, titles=None, now=None, base_merges=frozenset()):
-    """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result."""
+def summarise(
+    meta,
+    comments,
+    files,
+    commits,
+    checks,
+    plan=None,
+    titles=None,
+    now=None,
+    base_merges=frozenset(),
+    *,
+    statuses=(),
+):
+    """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result.
+
+    gate.py reads commit statuses itself, so only the report passes `statuses`."""
     checks = [r for r in checks if check_key(r.get("name", "")) not in IGNORED_CHECKS]
     humans = [c for c in comments if not is_bot(c) and MARKER not in (c.get("body") or "")]
     ignored = []  # untrusted verdicts and overrides: listed, never counted
@@ -348,7 +441,8 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
     override = None  # latest trusted `Orchestrator: gate override <reason>`
     fixes = []  # (index, line) for every worker line with `fixed in`
     orchestrator = []  # (line, link)
-    followups = []  # (role, text, link)
+    replies = {}  # source link -> (timestamp, login, preview)
+    first_review = min((c.get("created_at") or "" for c in kept if verdict_line(c.get("body"))), default=None)
     interventions, bad_kinds = count_interventions(kept)
 
     for idx, c in enumerate(kept):
@@ -357,12 +451,13 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
         found = verdict_line(c.get("body"))
         if found:
             role, verdict = found
-            notes = tagged(lines, "Follow-up", "F")
             record = {
                 "index": idx,
                 "role": role,
                 "verdict": verdict,
-                "blockers": tagged(lines, "Blocker", "B"),
+                "blockers": numbered(lines, "Blocker", "B"),
+                "notes": tagged(lines, "Follow-up", "F"),
+                "unchecked": tagged(lines, "Not checked", "X"),
                 "link": link,
                 "created_at": c.get("created_at"),
                 "head": head_line(lines),
@@ -370,9 +465,15 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
             verdicts.setdefault(role, []).append(record)
             if verdict == "CHANGES":
                 changes.append(record)
-            followups.extend((role, t, link) for t in notes)
         else:
             fixes.extend((idx, ln.strip()) for ln in lines if FIXED_RE.search(ln))
+            at = c.get("created_at") or ""
+            after_review = first_review is not None and (at > first_review or (at == first_review and verdicts))
+            first = next((ln.strip() for ln in lines if ln.strip()), "")
+            if after_review and first and re.fullmatch(r"https://github\.com/[^\s()<>]+#issuecomment-[0-9]+", link):
+                login = (c.get("user") or {}).get("login") or "Unknown author"
+                preview = code(shorten(expand_label(first), 160))
+                replies.setdefault(link, (at, login, preview))
         orchestrator.extend((ln.strip(), link) for ln in lines if ln.strip().startswith("Orchestrator:"))
         for ln in lines:
             m = OVERRIDE_RE.match(ln)
@@ -387,11 +488,15 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
             file=sys.stderr,
         )
     roles = []
+    followups = []
+    unchecked = []
     blockers_out = []
     pushed = last_push(commits, base_merges)
     for role in sorted(verdicts):
         history = verdicts[role]
         latest = history[-1]
+        followups.extend((role, note, latest["link"]) for note in dict.fromkeys(latest["notes"]))
+        unchecked.extend((role, gap, latest["link"]) for gap in dict.fromkeys(latest["unchecked"]))
         open_list = []
         if latest["verdict"] == "CHANGES":
             open_list = open_blockers(latest, changes, fixes)
@@ -410,7 +515,7 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
                 "role": role,
                 "verdict": latest["verdict"],
                 "round": len(history),
-                "trail": [v["verdict"] for v in history],
+                "history": history,
                 "link": latest["link"],
                 "open": open_list,
                 "changes_asked": latest["verdict"] == "CHANGES",
@@ -434,6 +539,10 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
         else:
             state = run.get("conclusion") or "unknown"
         check_rows.append({"name": name, "state": state, "link": run.get("html_url", "")})
+    for st in statuses:
+        if st["context"] not in IGNORED_CHECKS:
+            state = "failure" if st["state"] == "error" else st["state"]
+            check_rows.append({"name": st["context"], "state": state, "link": st.get("target_url") or ""})
 
     max_round = max((r["round"] for r in roles), default=0)
     failed = [c for c in check_rows if c["state"] in FAILED_CONCLUSIONS]
@@ -464,25 +573,33 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
         "title": meta.get("title", ""),
         "created_at": meta.get("created_at"),
         "merged_at": meta.get("merged_at"),
-        "additions": sum(f["additions"] for f in files),
-        "deletions": sum(f["deletions"] for f in files),
-        "changed_files": len(files),
+        "closed": meta.get("state") == "closed" or bool(meta.get("closed_at")),
+        "closed_at": meta.get("closed_at"),
+        "url": meta.get("html_url"),
+        "additions": sum((file_churn(f) or (0, 0))[0] for f in files),
+        "deletions": sum((file_churn(f) or (0, 0))[1] for f in files),
+        "changed_files": meta.get("changed_files", len(files)),
+        "pr_churn": file_churn(meta),
         "commit_count": len(commits),
         "now": now or datetime.now(timezone.utc),
         "tickets": [(n, (titles or {}).get(n)) for n in ticket_numbers(meta.get("body"))],
         "base": meta["base"]["ref"],
-        "head": meta["head"]["sha"][:7],
+        "head": meta["head"]["sha"],
         "level": plan["level"] if plan else None,
         "level_name": (plan.get("means") or plan["name"]) if plan else None,
         "reason": plan.get("reason") if plan else None,
         "level_of": {p: L for L, ps in plan.get("files", {}).items() for p in ps} if plan else {},
         "areas": plan.get("areas", area_table()) if plan else area_table(),
         "required": required,
+        "left_out": roles_left_out(plan),
         "status": status,
         "max_round": max_round,
         "roles": roles,
         "blockers": blockers_out,
         "followups": followups,
+        "unchecked": unchecked,
+        "blocker_log": blocker_log(changes, verdicts, fixes, kept, commits),
+        "replies": sorted(replies.items(), key=lambda item: item[1][0]),
         "ignored": ignored,
         "bad_titles": [
             c["commit"]["message"].splitlines()[0]
@@ -499,8 +616,6 @@ def summarise(meta, comments, files, commits, checks, plan=None, titles=None, no
 
 # ---------- rendering ----------
 
-MARK = {"PASS": "✅", "CHANGES": "❌"}
-
 
 def rank(level):
     return int(level[1:])
@@ -515,49 +630,278 @@ def area_of(path, areas):
     return next((name for name, rx in areas if re.search(rx, path)), "Other")
 
 
+def review_is_stale(row, head):
+    return row["stale"] or bool(row["verdict"] == "PASS" and row["head"] and row["head"] != head)
+
+
 def next_action(s):
     """Icon and one line: what happens next, and who does it."""
     missing = [r["role"] for r in s["required"] if r["status"] not in ("PASS", "CHANGES")]
     # A role that asked for changes must look again once its blockers are cleared, so it is due too.
-    stale = [r["role"] for r in s["roles"] if r["stale"] or (r["changes_asked"] and not r["open"])]
-    failing = [c["name"] for c in s["checks"] if c["state"] not in ("success", "neutral", "skipped", "pending")]
-    pending = [c["name"] for c in s["checks"] if c["state"] == "pending"]
+    stale = [r["role"] for r in s["roles"] if review_is_stale(r, s["head"]) or (r["changes_asked"] and not r["open"])]
+    failing = any(c["state"] in FAILED_CONCLUSIONS for c in s["checks"])
+    pending = any(c["state"] == "pending" for c in s["checks"])
     names = ", ".join(quote(x) for x in missing + stale)
     if s["merged_at"]:
-        links = {r["link"] for r in s["roles"]}
-        nfu = len({(r, x) for r, x, link in s["followups"] if link in links})
-        tail = f" {nfu} follow-ups to file as tickets (**orchestrator**)." if nfu else " Nothing left to do."
-        return "🟣", f"Merged {s['merged_at'][:10]}.{tail}"
-    if s["override"]:
-        return "🟢", f"Owner override ({quote(s['override']['reason'])}). **Orchestrator** merges."
+        n = len(s["followups"])
+        if not (n or s["replies"]):
+            return "🟣", f"Merged {s['merged_at'][:10]}. The reviews left no follow-ups."
+        return (
+            "🟣",
+            f"Merged {s['merged_at'][:10]}. Latest reviews contain {n} nonblocking note{'s' * (n != 1)}. "
+            "**Orchestrator** checks outcomes before filing tickets.",
+        )
+    if s["closed"]:
+        return "⚪", "Closed without merge. No action remains."
     if s["status"] == "Round cap reached":
-        return "🔴", "Round cap reached. **Owner** decides: merge, or split the ticket."
+        return "🔴", "**Owner** reviews the round cap."
     if s["blockers"]:
         n = len(s["blockers"])
-        who = ", ".join(dict.fromkeys(role for role, _, _ in s["blockers"]))
+        who = ", ".join(dict.fromkeys(quote(role) for role, _, _ in s["blockers"]))
         return (
             "🔴",
             f"**Worker** fixes {n} blocker{'s' * (n != 1)} below, then {who} look{'s' * (who.count(',') == 0)} again.",
         )
     if failing:
-        return "🔴", f"**Worker** fixes failing checks: {', '.join(quote(x) for x in failing)}."
+        return "🔴", "**Worker** checks CI failures."
     if pending:
-        waiting = f"Waiting on CI ({', '.join(quote(x) for x in pending)})"
-        return "🟡", waiting + (
-            f", then **orchestrator** runs {len(missing + stale)} reviewers." if missing or stale else "."
-        )
+        after = "runs the reviewers" if missing or stale else "checks the gate"
+        return "🟡", f"Waiting on CI. Then the **orchestrator** {after}."
+    if any(c["state"] not in ("success", "neutral", "skipped") for c in s["checks"]):
+        return "🟡", "CI status is incomplete. **Orchestrator** checks live CI."
+    if s["override"]:
+        return "🟡", "Override recorded. **Orchestrator** checks the gate."
     if missing or stale or s["status"] == "Waiting on review":
         return "🟡", f"**Orchestrator** runs reviewers: {names or 'the required roles'}."
-    return "🟢", "All reviewers pass and CI is green. **Orchestrator** merges."
+    if not s["checks"]:
+        return "🟡", "Reviewers pass. No CI checks observed. **Orchestrator** checks the gate."
+    return "🟡", "Reviewers pass. **Orchestrator** checks the gate."
 
 
 def bar(a, dd, mx, width=16):
-    n = max(1, round((a + dd) / mx * width))
-    na = round(n * a / (a + dd)) if a + dd else 0
+    churn = a + dd
+    if not churn:
+        return ""
+    n = max(1, round(churn / mx * width))
+    na = round(n * a / churn)
     return "`" + "█" * na + "░" * (n - na) + "`"  # code span: monospace, so bar length = line count
 
 
-def render(s):
+def file_churn(record):
+    counts = record.get("additions"), record.get("deletions")
+    if all(type(n) is int and n >= 0 for n in counts):
+        return counts
+    return None
+
+
+def measured_churn(file):
+    counts = file_churn(file)
+    if file.get("binary") or counts is None:
+        return None
+    if counts == (0, 0) and not file.get("patch") and file.get("status") not in ("renamed", "copied"):
+        return None  # The API can report zero for binary files with no line diff.
+    return counts
+
+
+def file_sizes(s):
+    sizes = [(f, measured_churn(f)) for f in s["files"]]
+    sizes.sort(key=lambda item: (item[1] is None, -sum(item[1] or ()), item[0]["filename"]))
+    observed = s["additions"], s["deletions"]
+    complete = len(sizes) == s["changed_files"] and all(counts is not None for _, counts in sizes)
+    totals = s["pr_churn"]
+    if totals is None:
+        totals = observed if complete else None
+    elif any(count > total for count, total in zip(observed, totals)) or (complete and totals != observed):
+        totals = None
+    return sizes, totals
+
+
+def file_link(path, pr_url):
+    label = code(path)
+    # GitHub names each file in the diff view by the sha256 of its path.
+    return review_link(label, f"{pr_url}/files#diff-{hashlib.sha256(path.encode()).hexdigest()}" if pr_url else "")
+
+
+def size_table(sizes, totals, largest, areas=None, pr_url=None):
+    area_header = " Area |" if areas is not None else ""
+    lines = [
+        f"| File | Changed lines | Share of PR churn | Relative size |{area_header}",
+        "|:--|--:|--:|:--|" + (":--|" if areas is not None else ""),
+    ]
+    total = sum(totals or ())
+    for file, counts in sizes:
+        path = file["filename"]
+        label = file_link(path, pr_url).replace("|", "\\|") + (" (new)" if file.get("status") == "added" else "")
+        changed = sum(counts or ())
+        share = "—"
+        if counts is not None and total:
+            percent = 100 * changed / total
+            share = "<1%" if 0 < percent < 1 else f"{percent:.0f}%"
+            if changed < total and share == "100%":
+                share = ">99%"
+        count = str(changed) if counts is not None else "Unavailable"
+        graphic = bar(*counts, largest) if counts is not None else ""
+        area = f" {quote(area_of(path, areas))} |" if areas is not None else ""
+        lines.append(f"| {label} | {count} | {share} | {graphic} |{area}")
+    return lines
+
+
+def review_link(label, link):
+    return f"[{label}]({link})" if link else label
+
+
+def github_pr_url(url, number):
+    pattern = rf"https://github\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/pull/{re.escape(str(number))}/?"
+    if url and re.fullmatch(pattern, url) and url.split("/")[4] not in {".", ".."}:
+        return url.rstrip("/")
+    return None
+
+
+def render_review(s, comments_url):
+    required = [(req["role"], find_role(s["roles"], req["role"])) for req in s["required"]]
+
+    override = s["override"]
+    waived = override and re.match(rf"for all review roles on #{s['number']}\.(?:\s|$)", override["reason"])
+    closed = s["merged_at"] or s["closed"]
+    tally = Counter()
+    shown = {row["role"] for _, row in required if row}
+    rows = required + [(row["role"], row) for row in s["roles"] if row["open"] and row["role"] not in shown]
+    history, items = [], []
+    for role, row in rows:
+        label = quote(row["role"] if row else role)
+        checked = " "
+        if row is None:
+            status = kind = "not run"
+            if waived:
+                status = kind = "skipped by override"
+                if override["link"]:
+                    status += " · " + review_link("Full reason", override["link"])
+        else:
+            label = review_link(label, row["link"])
+            if review_is_stale(row, s["head"]):
+                kind = "stale"
+                status = "⚠️ pass on an older commit · " + ("not repeated" if closed else "re-review")
+            elif row["changes_asked"] and row["history"][-1]["blockers"] and not row["open"]:
+                kind = "stale"
+                status = "⚠️ fixes reported · " + ("not reviewed again" if closed else "re-review")
+            elif row["changes_asked"]:
+                status, kind = "changes requested", "asked for changes"
+            else:
+                checked, status, kind = "x", "pass", "pass"
+            if row["round"] > 1:
+                rounds = [
+                    review_link(f"{i}. {item['verdict'].lower()}", item["link"])
+                    for i, item in enumerate(row["history"], 1)
+                ]
+                history.append(f"- **{quote(row['role'])}** · " + " → ".join(rounds))
+        tally[kind] += (role, row) in required
+        items.append(f"- [{checked}] {label} · {status}")
+        if row:
+            items.extend(f"  - **Blocker** · {quote(blocker)}" for blocker in row["open"])
+    items.extend(f"- {quote(role)} · not required for a small diff" for role in s["left_out"])
+    passed = tally.pop("pass", 0)
+    summary = f"**{passed}/{len(required)} required reviews pass**"
+    if required and passed == len(required) and not s["blockers"]:
+        summary += " · Complete"
+    summary += "".join(f" · {n} {kind}" for kind, n in tally.items() if n)
+    if not s["roles"]:
+        summary += " · " + review_link("PR comments", comments_url)
+    o = ["### Review", "", summary, "", *items]
+    if history:
+        o += ["", "<details><summary>Review history</summary>", "", *history, "", "</details>"]
+    return o + render_blockers(s["blocker_log"], comments_url)
+
+
+def render_blockers(log, pr_url):
+    """Each blocker with what the worker reported and what the reviewer then said, kept apart."""
+    if all(b["latest"] and not b["fix"] for b in log):
+        return []  # the open ones are in the review list
+    rows, tally = [], Counter()
+    for b in log:
+        row = f"- **{quote(b['role'])}** round {b['round']} · {review_link('Blocker ' + str(b['number']), b['link'])}"
+        row += f" · {quote(shorten(b['text'], 300))}"
+        if b["fix"]:
+            sha = f"`{b['fix']['sha'][:7]}`"
+            if pr_url:
+                sha = review_link(sha, f"{pr_url.rsplit('/pull/', 1)[0]}/commit/{b['fix']['sha']}")
+            row += f" · Reported fixed in {sha} ({review_link('comment', b['fix']['link'])})"
+        if b["passed"]:
+            kind, end = "passed on a later review", review_link("Passed on a later review", b["passed"])
+        elif b["fix"]:
+            kind = end = "not verified"
+        elif b["latest"]:
+            kind = end = "open"
+        else:
+            kind = end = "no fix reported"
+        tally[kind] += 1
+        rows.append(f"{row} · {end}")
+    counts = "".join(f" · {n} {kind}" for kind, n in tally.items())
+    return [
+        "",
+        f"<details><summary>Blockers raised · {len(log)}{counts}</summary>",
+        "",
+        *capped(rows, pr_url),
+        "",
+        "</details>",
+    ]
+
+
+def shorten(text, limit):
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def capped(rows, pr_url, limit=5000):
+    """The rows that fit in `limit` characters, then a count of the rest."""
+    out, rows = [], list(rows)
+    for i, row in enumerate(rows):
+        limit -= len(row) + 1
+        if limit < 0:
+            return [*out, f"- {len(rows) - i} more in {review_link('PR comments', pr_url)}."]
+        out.append(row)
+    return out
+
+
+def render_followups(s, pr_url):
+    notes, unchecked, replies = s["followups"], s["unchecked"], s["replies"]
+    if not (notes or unchecked or replies):
+        return []
+    gaps = f" · {len(unchecked)} not checked" if unchecked else ""
+    o = [
+        f"<details><summary>Follow-ups · {len(notes)} nonblocking note{'s' * (len(notes) != 1)}{gaps} · {len(replies)} repl{'y' if len(replies) == 1 else 'ies'}</summary>",
+        "",
+    ]
+    groups = [
+        (
+            "Latest review notes",
+            (
+                f"- **{quote(role)}** · {quote(shorten(note, 800))} · {review_link('Source review', link)}"
+                for role, note, link in notes
+            ),
+        ),
+        (
+            "Not checked by the latest reviews",
+            (
+                f"- **{quote(role)}** · {quote(shorten(gap, 800))} · {review_link('Source review', link)}"
+                for role, gap, link in unchecked
+            ),
+        ),
+        (
+            "Discussion after the first review · reported updates, verification required",
+            (
+                f"- **{quote(login)}** · {preview} · {review_link('Source reply', link)}"
+                for link, (_, login, preview) in replies
+            ),
+        ),
+    ]
+    for label, rows in groups:
+        rows = capped(rows, pr_url)
+        if rows:
+            o += [f"**{label}**", "", *rows, ""]
+    return [*o, "</details>", ""]
+
+
+def render(s, size_reasons=()):
+    pr_url = github_pr_url(s["url"], s["number"])
     icon, nxt = next_action(s)
     o = [MARKER, f"## {icon} {nxt}", ""]
 
@@ -567,100 +911,149 @@ def render(s):
         or "no ticket linked"
     )
     merged = bool(s["merged_at"])
-    end = parse_time(s["merged_at"]) if merged else s["now"]
+    end = parse_time(s["merged_at"] or s["closed_at"]) or s["now"]
+    age = f"open {ago(parse_time(s['created_at']) or end, end)}"
+    if merged:
+        age = f"merged after {ago(parse_time(s['created_at']) or end, end)}"
+    elif s["closed"]:
+        age = f"closed {s['closed_at'][:10]}" if s["closed_at"] else "closed"
+    sizes, totals = file_sizes(s)
+    churn = "Line count unavailable"
+    if totals is not None:
+        count = sum(totals)
+        churn = f"{count} changed line{'s' * (count != 1)} (+{totals[0]} −{totals[1]})"
+    files_source = f" · [Files changed]({pr_url}/files)" if pr_url else ""
+    o += [f"**{quote(s['title'])}**", ""]
+    followups_position = len(o)
     o += [
-        f"**{quote(s['title'])}**",
-        "",
-        f"**Why** · {tickets}  ",
-        f"**Size** · {s['changed_files']} files · +{s['additions']} −{s['deletions']} · "
+        f"**Why** · {tickets}\\",
+        f"**Size** · {s['changed_files']} file{'s' * (s['changed_files'] != 1)} · {churn} · "
         f"{s['commit_count']} commit{'s' * (s['commit_count'] != 1)} · "
-        f"{'merged after ' if merged else 'open '}{ago(parse_time(s['created_at']) or end, end)}  ",
+        f"{age}{files_source}" + ("\\" if s["level"] else ""),
     ]
     if s["level"]:
         risk = f"**Risk** · **{s['level']}** {quote(s['level_name'])}"
         if s["reason"] and s["reason"].get("file"):
-            risk += f", set by `{quote(s['reason']['file'])}`"
-        o.append(risk)
+            risk += f", set by {code(s['reason']['file'])}"
+        o.append(risk + " · Local review rules")
     o.append("")
+    if totals is not None or len(sizes) > 1:
+        size_note = "Changed lines = additions + deletions."
+        if len(sizes) > 1:
+            size_note += " Shares use the total changed lines in the PR."
+        o += [size_note, ""]
 
-    groups = {}
-    for f in s["files"]:
-        g = groups.setdefault(area_of(f["filename"], s["areas"]), {"a": 0, "d": 0, "f": []})
-        g["a"] += f["additions"]
-        g["d"] += f["deletions"]
-        g["f"].append(f)
-    mx = max((g["a"] + g["d"] for g in groups.values()), default=0) or 1
-    o += ["| Area | Lines | Share | Files |", "|:--|--:|:--|:--|"]
-    for name, g in sorted(groups.items(), key=lambda kv: -(kv[1]["a"] + kv[1]["d"])):
-        names = ", ".join(
-            f"`{quote(f['filename'].rsplit('/', 1)[-1])}`" + ("&nbsp;(new)" if f["status"] == "added" else "")
-            for f in g["f"]
-        )
-        o.append(f"| {quote(name)} | +{g['a']}&nbsp;−{g['d']} | {bar(g['a'], g['d'], mx)} | {names} |")
     lv = s["level_of"]
-    first = sorted(s["files"], key=lambda f: (-rank(lv.get(f["filename"], "S0")), -(f["additions"] + f["deletions"])))
-    o += [
-        "",
-        "█ added · ░ removed",
-        "",
-        "**Read first** · " + " · ".join(f"`{quote(f['filename'])}` {lv.get(f['filename'], 'S0')}" for f in first[:3]),
-        "",
-    ]
+    first = sorted(sizes, key=lambda item: -rank(lv.get(item[0]["filename"], "S0")))
+    if first:
+        paths = " · ".join(f"{file_link(f['filename'], pr_url)} {lv.get(f['filename'], 'S0')}" for f, _ in first[:3])
+        o += [f"**Read first** · {paths}", ""]
 
-    # review: one row per required role, rounds with the verdict trail
-    o += ["### Review", "", "| Reviewer | Rounds | Now | Open blocker |", "|:--|:--|:--|:--|"]
-    for req in s["required"]:
-        row = find_role(s["roles"], req["role"])
-        if not row:
-            o.append(f"| {quote(req['role'])} | 0 | ⏳ not run | — |")
-            continue
-        marks = f"{len(row['trail'])}&nbsp;·&nbsp;" + "&nbsp;".join(MARK[v] for v in row["trail"])  # nbsp: no wrap
-        now = "⚠️ re-review" if row["stale"] else MARK[row["verdict"]] + " " + row["verdict"].lower()
-        blocker = "<br>".join(quote(b) for b in row["open"]) or "—"
-        o.append(f"| [{quote(row['role'])}]({row['link']}) | {marks} | {now} | {blocker} |")
-    latest_links = {r["link"] for r in s["roles"]}
-    fu = [(role, text, link) for role, text, link in s["followups"] if link in latest_links]
-    if fu:
-        o += ["", f"<details><summary>{len(fu)} follow-up{'s' * (len(fu) != 1)} (not blocking)</summary>", ""]
-        o += [f"- **{quote(role)}** · {quote(text)} [↗]({link})" for role, text, link in fu]
-        o += ["", "</details>"]
+    if size_reasons and not (merged or s["closed"]):
+        o += ["**⚠️ Oversized PR**", "", *(f"- {quote(reason)}" for reason in size_reasons), ""]
+    override = s["override"]
+    long_override = override and len(override["reason"]) > 160
+    if override:
+        reason = f" · {quote(shorten(override['reason'], 160))}"
+        source = ""
+        if override["link"]:
+            source = " " + review_link("Comment", override["link"])
+        elif pr_url:
+            source = " " + review_link("PR comments", pr_url)
+        o += [f"**Override recorded**{reason}{source}", ""]
+
+    largest = max((sum(counts or ()) for _, counts in sizes), default=0)
+    if len(sizes) > 1:
+        o += ["**Largest files**", "", *size_table(sizes[:3], totals, largest, pr_url=pr_url), ""]
+        if largest:
+            o += ["█ added · ░ removed · scaled to the largest measured file", ""]
+
+    o += render_review(s, pr_url)
     o.append("")
 
     # evidence
-    ok = [c for c in s["checks"] if c["state"] in ("success", "neutral", "skipped")]
-    bad = [c for c in s["checks"] if c not in ok]
-    o += [
-        "### Evidence",
-        "",
-        f"**CI** · {len(ok)} of {len(s['checks'])} checks pass"
-        + (
-            ""
-            if not bad
-            else " · "
-            + " · ".join(f"[{quote(c['name'])}]({c['link']}) {c['state'].replace('pending', 'running')}" for c in bad)
-        ),
-    ]
+    ok = [c for c in s["checks"] if c["state"] == "success"]
+    counts = Counter(c["state"] for c in s["checks"])
+    failed = [c for c in s["checks"] if c["state"] in FAILED_CONCLUSIONS]
+    ci = f"{len(ok)} of {len(s['checks'])} checks pass" if s["checks"] else "No checks observed"
+    for state in ("neutral", "skipped"):
+        if counts[state]:
+            ci += f" · {counts[state]} {state}"
+    if failed:
+        ci += f" · Failed: {quote(failed[0]['name'])}"
+        if len(failed) > 1:
+            ci += f" (+{len(failed) - 1} more)"
+    observed = s["now"].astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    live = f" · [Live checks]({pr_url}/checks)" if pr_url else ""
+    head = code(s["head"][:7])
+    if pr_url and re.fullmatch(r"[0-9a-fA-F]{40}", s["head"]):
+        head = review_link(head, f"{pr_url}/commits/{s['head']}")
+    o += [f"**CI** · {ci}", "", f"**Observed** · {observed} · head {head}{live}", ""]
+    evidence = []
+    if long_override:
+        evidence.append(f"- **Override reason** · {quote(shorten(override['reason'], 800))}")
+    for c in s["checks"]:
+        name = quote(c["name"])
+        link = f"[{name}]({c['link']})" if c["link"] else name
+        evidence.append(f"- {link} · {c['state'].replace('pending', 'running')}")
     if s["ignored"]:
         n = len(s["ignored"])
-        o.append(f"  \n**Ignored** · {n} verdict{'s' * (n != 1)} from untrusted authors")
-    if s.get("bad_titles"):
-        o.append(
-            "  \n**Commit titles** · not Conventional Commits: " + " · ".join(f"`{quote(t)}`" for t in s["bad_titles"])
-        )
-    o += [
-        "",
-        f"<sub>head `{s['head']}` · level {s['level'] or '-'} · reviewers from `review-rules.toml` · "
-        "updated on each push and comment</sub>",
-    ]
+        evidence.append(f"- **Ignored** · {n} verdict{'s' * (n != 1)} from untrusted authors")
+    if s["bad_titles"]:
+        titles = " · ".join(code(t) for t in s["bad_titles"][:10])
+        if len(s["bad_titles"]) > 10:
+            titles += f" · {len(s['bad_titles']) - 10} more"
+        evidence.append(f"- **Commit titles** · Conventional Commits format required · {titles}")
+    if evidence:
+        o += ["<details><summary>Evidence</summary>", "", *evidence, "", "</details>", ""]
 
-    body = "\n".join(o)
+    followups = render_followups(s, pr_url)
+    if followups and sum(len(line) + 1 for line in o + followups) > GITHUB_BODY_LIMIT:
+        source = review_link("PR comments", pr_url)
+        followups = [f"**Follow-ups and replies** · See {source}.", ""]
+    o[followups_position:followups_position] = followups
+    if len(sizes) > 3:
+        o += inventory(s, sizes, totals, largest, pr_url, GITHUB_BODY_LIMIT - sum(len(line) + 1 for line in o))
+    body = "\n".join(o).rstrip("\n")
     if len(body) > GITHUB_BODY_LIMIT:
-        body = body[: GITHUB_BODY_LIMIT - 200] + "\n\n_Report cut: too long for one comment._\n"
+        body = body[: GITHUB_BODY_LIMIT - 200].rsplit("\n", 1)[0]
+        body += "\n\n</details>" * (body.count("<details>") - body.count("</details>"))
+        body += "\n\n_Report cut: too long for one comment._"
     return body
 
 
-def build_report(meta, comments, files, commits, checks, plan=None, titles=None, now=None, base_merges=frozenset()):
-    return render(summarise(meta, comments, files, commits, checks, plan, titles, now, base_merges))
+def inventory(s, sizes, totals, largest, pr_url, room):
+    """The table of all files: with links if they fit, then without, then the largest files that fit."""
+    title = "All changed files" if len(sizes) == s["changed_files"] else "Available changed files"
+    room -= 300  # the lines around the table
+    for url in (pr_url, None):
+        table = size_table(sizes, totals, largest, s["areas"], url)
+        if sum(len(line) + 1 for line in table) <= room:
+            break
+    rest = []
+    while len(table) > 2 and sum(len(line) + 1 for line in table) > room:
+        table = table[: 2 + (len(table) - 2) * 9 // 10]
+        more = len(sizes) - len(table) + 2
+        rest = ["", f"{more} more in {review_link('Files changed', f'{pr_url}/files' if pr_url else '')}."]
+    return [f"<details><summary>{title}</summary>", "", *table, *rest, "", "</details>", ""]
+
+
+def build_report(
+    meta,
+    comments,
+    files,
+    commits,
+    checks,
+    plan=None,
+    titles=None,
+    now=None,
+    base_merges=frozenset(),
+    *,
+    size_reasons=(),
+    statuses=(),
+):
+    summary = summarise(meta, comments, files, commits, checks, plan, titles, now, base_merges, statuses=statuses)
+    return render(summary, size_reasons)
 
 
 # ---------- posting ----------
@@ -718,11 +1111,12 @@ def main(argv=None):
         data = fetch(args.repo, args.pr)
         import triage  # lazy: triage imports this module
 
+        rules = triage.load_rules(rules_path)
         plan = triage.build_result(
             args.pr,
             data["meta"]["base"]["ref"],
             triage.changed_paths(data["files"]),
-            triage.load_rules(rules_path),
+            rules,
             triage.changed_lines(data["files"]),
         )
         body = build_report(
@@ -734,6 +1128,8 @@ def main(argv=None):
             plan,
             data["titles"],
             base_merges=data["base_merges"],
+            size_reasons=triage.size_unmet(data, rules),
+            statuses=data.get("statuses", ()),
         )
         print(body)
         if args.post:

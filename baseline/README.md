@@ -64,6 +64,7 @@ Existing files in the target repo are not overwritten. Resolve them by hand.
 ## How a pin moves
 
 - An action or tool pin moves through a Dependabot PR. Review it and merge it.
+- A factory pin moves with `features/pin-release/pin_drift.py`. The release workflow runs it for each repo in `projects.toml` that runs a release. See its [README](../features/pin-release/README.md).
 - A reviewed PR can also change a pin in this repo. Callers pick up the new sha in their next adoption PR or Dependabot PR.
 - Callers pin the reusable workflows to a full commit sha, not a tag. A tag can move. The sha is the reviewed version. The tag can stay in a comment.
 - Never move a pin to a branch name or a tag alone. Use the full commit sha and keep the tag in a comment.

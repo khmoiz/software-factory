@@ -132,10 +132,10 @@ class RegistryTest(unittest.TestCase):
             projects,
             {
                 "khmoiz/ai-lms": "v0.16.0",
-                "khmoiz/loopview": "none yet",
+                "khmoiz/loopview": "v0.16.0",
                 "khmoiz/software-factory": "self",
                 "khmoiz/job-hunter": "none yet",
-                "khmoiz/monk": "none yet",
+                "khmoiz/monk": "v0.16.0",
             },
         )
 

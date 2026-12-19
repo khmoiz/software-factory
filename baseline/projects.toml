@@ -7,7 +7,7 @@
 repo = "khmoiz/loopview"
 languages = ["rust"]
 private = false
-baseline = "none yet"
+baseline = "v0.16.0"
 board = ""
 
 [[project]]
@@ -28,7 +28,7 @@ board = ""
 repo = "khmoiz/monk"
 languages = ["rust"]
 private = false
-baseline = "none yet"
+baseline = "v0.16.0"
 board = ""
 
 [[project]]

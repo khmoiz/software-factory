@@ -44,6 +44,17 @@ jobs:
 """
 
 
+class RepoListTest(SandboxTestCase):
+    def test_repos_lists_only_repos_on_a_release(self):
+        out = io.StringIO()
+        with tempfile.NamedTemporaryFile("w", suffix=".toml") as f, contextlib.redirect_stdout(out):
+            for repo, baseline in (("o/a", "v0.16.0"), ("o/b", "none yet"), ("o/c", "self")):
+                f.write(f'[[project]]\nrepo = "{repo}"\nbaseline = "{baseline}"\n')
+            f.flush()
+            self.assertEqual(pin_drift.main([f.name, "--repos"]), 0)
+        self.assertEqual(out.getvalue(), '["o/a"]\n')
+
+
 class PinDriftTest(SandboxTestCase):
     def setUp(self):
         super().setUp()
@@ -52,6 +63,26 @@ class PinDriftTest(SandboxTestCase):
         self.repo = os.path.join(self.tmp.name, "repo")
         self.wf = os.path.join(self.repo, ".github", "workflows")
         os.makedirs(self.wf)
+
+    def test_bump_brings_the_report_workflow_of_the_release(self):
+        self.write("pr-report.yml", TRIAGE)
+        with contextlib.redirect_stdout(io.StringIO()):
+            pin_drift.main([self.repo, "--bump", "--sha", NEW, "--tag", "v9.9.9"])
+        text = self.read("pr-report.yml")
+        self.assertIn("workflow_run:", text)
+        self.assertIn(f"ref: {NEW}  # v9.9.9", text)
+        self.assertNotIn("0" * 40, text)
+
+    def test_repo_without_workflows_moves_its_local_checks_pin(self):
+        os.rmdir(self.wf)
+        path = os.path.join(self.repo, ".github", "local-checks.toml")
+        with open(path, "w") as f:
+            f.write(f'factory_ref = "{OLD}"  # v0.11.1\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(pin_drift.main([self.repo, "--bump", "--sha", NEW, "--tag", "v9.9.9"]), 0)
+            self.assertEqual(pin_drift.main([self.repo]), 0)
+        with open(path) as f:
+            self.assertEqual(f.read(), f'factory_ref = "{NEW}"  # v9.9.9\n')
 
     def write(self, name, text):
         with open(os.path.join(self.wf, name), "w") as f:
