@@ -63,6 +63,22 @@ class RunProofTest(SandboxTestCase):
         self.assertIn("list every input the diff newly reads", text)
         self.assertIn("Run at least one input that lacks the newest of them.", text)
 
+    def test_a_finding_needs_a_proof(self):
+        # Issue 226: the owner asked for facts only. A finding with no proof is a guess.
+        skill_copy = os.path.join(
+            os.path.dirname(BRIEF), "..", "..", "skills", "pr-review-gate", "templates", "reviewer-brief.md"
+        )
+        for path in (BRIEF, skill_copy):
+            with open(path) as f:
+                text = f.read()
+            for rule in (
+                "report a blocker or a follow-up only when you proved it.",
+                "The proof is a command with its result, or the `file:line` of this PR that shows the fault.",
+                '"probably", "seems", "might" and "I suspect" mark a guess.',
+                'write it under "Not checked:" with the reason, or leave it out.',
+            ):
+                self.assertIn(rule, text)
+
     def test_brief_names_the_verify_skill(self):
         # Issue #101: each agent found alone how to launch the app and build fixtures.
         with open(BRIEF) as f:
