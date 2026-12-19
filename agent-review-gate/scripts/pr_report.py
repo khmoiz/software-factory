@@ -645,46 +645,48 @@ def next_action(s):
     if s["merged_at"]:
         n = len(s["followups"])
         if not (n or s["replies"]):
-            return "🟣", f"Merged {s['merged_at'][:10]}. The reviews left no follow-ups."
+            return "NOTE", f"Merged {s['merged_at'][:10]}. The reviews left no follow-ups."
         return (
-            "🟣",
+            "NOTE",
             f"Merged {s['merged_at'][:10]}. Latest reviews contain {n} nonblocking note{'s' * (n != 1)}. "
             "**Orchestrator** checks outcomes before filing tickets.",
         )
     if s["closed"]:
-        return "⚪", "Closed without merge. No action remains."
+        return "NOTE", "Closed without merge. No action remains."
     if s["status"] == "Round cap reached":
-        return "🔴", "**Owner** reviews the round cap."
+        return "CAUTION", "**Owner** reviews the round cap."
     if s["blockers"]:
         n = len(s["blockers"])
         who = ", ".join(dict.fromkeys(quote(role) for role, _, _ in s["blockers"]))
         return (
-            "🔴",
+            "CAUTION",
             f"**Worker** fixes {n} blocker{'s' * (n != 1)} below, then {who} look{'s' * (who.count(',') == 0)} again.",
         )
     if failing:
-        return "🔴", "**Worker** checks CI failures."
+        return "CAUTION", "**Worker** checks CI failures."
     if pending:
         after = "runs the reviewers" if (missing or stale) and not s["override"] else "checks the gate"
-        return "🟡", f"Waiting on CI. Then the **orchestrator** {after}."
+        return "IMPORTANT", f"Waiting on CI. Then the **orchestrator** {after}."
     if any(c["state"] not in ("success", "neutral", "skipped") for c in s["checks"]):
-        return "🟡", "CI status is incomplete. **Orchestrator** checks live CI."
+        return "IMPORTANT", "CI status is incomplete. **Orchestrator** checks live CI."
     if s["override"]:
-        return "🟡", "Override recorded. **Orchestrator** checks the gate."
+        return "IMPORTANT", "Override recorded. **Orchestrator** checks the gate."
     if missing or stale or s["status"] == "Waiting on review":
-        return "🟡", f"**Orchestrator** runs reviewers: {names or 'the required roles'}."
+        return "IMPORTANT", f"**Orchestrator** runs reviewers: {names or 'the required roles'}."
     if not s["checks"]:
-        return "🟡", "Reviewers pass. No CI checks observed. **Orchestrator** checks the gate."
-    return "🟡", "Reviewers pass. **Orchestrator** checks the gate."
+        return "IMPORTANT", "Reviewers pass. No CI checks observed. **Orchestrator** checks the gate."
+    return "IMPORTANT", "Reviewers pass. **Orchestrator** checks the gate."
 
 
-def bar(a, dd, mx, width=16):
-    churn = a + dd
+def bar(added, removed, total, width=10):
+    """Squares that GitHub shows in colour: the share of `total` that is added and removed, then the rest."""
+    churn = added + removed
     if not churn:
         return ""
-    n = max(1, round(churn / mx * width))
-    na = round(n * a / churn)
-    return "`" + "█" * na + "░" * (n - na) + "`"  # code span: monospace, so bar length = line count
+    n = max(1, round(churn / total * width))
+    green = round(n * added / churn)
+    squares = "🟩" * green + "🟥" * (n - green) + "⬜" * (width - n)
+    return "\u2060".join(squares)  # word joiners keep the bar on one line
 
 
 def file_churn(record):
@@ -716,34 +718,54 @@ def file_sizes(s):
     return sizes, totals
 
 
-def file_link(path, pr_url):
-    label = code(path)
+def file_link(path, pr_url, name=None):
+    label = code(name or path)
     # GitHub names each file in the diff view by the sha256 of its path.
     return review_link(label, f"{pr_url}/files#diff-{hashlib.sha256(path.encode()).hexdigest()}" if pr_url else "")
 
 
-def size_table(sizes, totals, largest, areas=None, pr_url=None):
-    area_header = " Area |" if areas is not None else ""
-    lines = [
-        f"| File | Changed lines | Share of PR churn | Relative size |{area_header}",
-        "|:--|--:|--:|:--|" + (":--|" if areas is not None else ""),
-    ]
-    total = sum(totals or ())
+def share_of(counts, total):
+    if counts is None or not total:
+        return "—"
+    changed = sum(counts)
+    percent = 100 * changed / total
+    if 0 < percent < 1:
+        return "<1%"
+    return ">99%" if changed < total and percent >= 99.5 else f"{percent:.0f}%"
+
+
+def file_label(file, pr_url):
+    return file_link(file["filename"], pr_url) + (" (new)" if file.get("status") == "added" else "")
+
+
+def file_list(sizes, totals, pr_url, tags):
+    """The main files, one block each, so that a phone shows the whole bar."""
+    total, lines = sum(totals or ()), []
     for file, counts in sizes:
-        path = file["filename"]
-        label = file_link(path, pr_url).replace("|", "\\|") + (" (new)" if file.get("status") == "added" else "")
-        changed = sum(counts or ())
-        share = "—"
-        if counts is not None and total:
-            percent = 100 * changed / total
-            share = "<1%" if 0 < percent < 1 else f"{percent:.0f}%"
-            if changed < total and share == "100%":
-                share = ">99%"
-        count = str(changed) if counts is not None else "Unavailable"
-        graphic = bar(*counts, largest) if counts is not None else ""
-        area = f" {quote(area_of(path, areas))} |" if areas is not None else ""
-        lines.append(f"| {label} | {count} | {share} | {graphic} |{area}")
+        label = file_label(file, pr_url)
+        label += "".join(f" · **{tag}**" for tag, path in tags.items() if path == file["filename"])
+        if counts is None:
+            lines.append(f"- {label}<br>Line count unavailable")
+            continue
+        share = f" · {share_of(counts, total)} of PR" if total else ""
+        line = f"- {label}<br>{sum(counts)} changed{share} · +{counts[0]} / −{counts[1]}"
+        lines.append(line + (f"<br>{bar(*counts, total)}" if total and sum(counts) else ""))
     return lines
+
+
+def size_table(sizes, totals, areas, pr_url=None):
+    total = sum(totals or ())
+    lines = ["| File | Changed lines | Share of PR | 🟩 added · 🟥 removed | Area |", "|:--|--:|--:|:--|:--|"]
+    for file, counts in sizes:
+        count = f"{sum(counts)} (+{counts[0]} −{counts[1]})" if counts is not None else "Unavailable"
+        graphic = bar(*counts, total) if counts is not None and total else ""
+        area = quote(area_of(file["filename"], areas))
+        lines.append(f"| {cell(file_label(file, pr_url))} | {count} | {share_of(counts, total)} | {graphic} | {area} |")
+    return lines
+
+
+def cell(text):
+    return text.replace("|", "\\|")
 
 
 def review_link(label, link):
@@ -902,8 +924,8 @@ def render_followups(s, pr_url):
 
 def render(s, size_reasons=()):
     pr_url = github_pr_url(s["url"], s["number"])
-    icon, nxt = next_action(s)
-    o = [MARKER, f"## {icon} {nxt}", ""]
+    callout, nxt = next_action(s)  # GitHub draws CAUTION in red, IMPORTANT in purple and NOTE in blue
+    o = [MARKER, f"### {quote(s['title'])}", "", f"> [!{callout}]", f"> {nxt}", ""]
 
     # what changed and why
     tickets = (
@@ -921,33 +943,40 @@ def render(s, size_reasons=()):
     churn = "Line count unavailable"
     if totals is not None:
         count = sum(totals)
-        churn = f"{count} changed line{'s' * (count != 1)} (+{totals[0]} −{totals[1]})"
-    files_source = f" · [Files changed]({pr_url}/files)" if pr_url else ""
-    o += [f"**{quote(s['title'])}**", ""]
-    followups_position = len(o)
-    o += [
-        f"**Why** · {tickets}\\",
-        f"**Size** · {s['changed_files']} file{'s' * (s['changed_files'] != 1)} · {churn} · "
-        f"{s['commit_count']} commit{'s' * (s['commit_count'] != 1)} · "
-        f"{age}{files_source}" + ("\\" if s["level"] else ""),
-    ]
-    if s["level"]:
-        risk = f"**Risk** · **{s['level']}** {quote(s['level_name'])}"
-        if s["reason"] and s["reason"].get("file"):
-            risk += f", set by {code(s['reason']['file'])}"
-        o.append(risk + " · Local review rules")
-    o.append("")
-    if totals is not None or len(sizes) > 1:
-        size_note = "Changed lines = additions + deletions."
-        if len(sizes) > 1:
-            size_note += " Shares use the total changed lines in the PR."
-        o += [size_note, ""]
+        churn = f"{count} changed line{'s' * (count != 1)} · +{totals[0]} / −{totals[1]}"
+    o += [f"**Why** · {tickets}", ""]
 
     lv = s["level_of"]
     first = sorted(sizes, key=lambda item: -rank(lv.get(item[0]["filename"], "S0")))
+    facts = {}
+    if s["level"]:
+        facts["Risk"] = f"**{s['level']}** {quote(s['level_name'])}"
+        if s["reason"] and s["reason"].get("file"):
+            facts["Risk"] += f", set by {cell(code(s['reason']['file']))}"
     if first:
-        paths = " · ".join(f"{file_link(f['filename'], pr_url)} {lv.get(f['filename'], 'S0')}" for f, _ in first[:3])
-        o += [f"**Read first** · {paths}", ""]
+        paths = [f["filename"] for f, _ in first[:3]]
+        names = [path.rsplit("/", 1)[-1] for path in paths]
+        # A file name alone fits on a phone. The list below has the full path.
+        facts["Read first"] = "<br>".join(
+            f"{cell(file_link(path, pr_url, name if names.count(name) == 1 else None))} {lv.get(path, 'S0')}"
+            for path, name in zip(paths, names, strict=True)
+        )
+    if facts:
+        o += [f"| {' | '.join(facts)} |", "|" + ":--|" * len(facts), f"| {' | '.join(facts.values())} |", ""]
+
+    ok = [c for c in s["checks"] if c["state"] == "success"]
+    counts = Counter(c["state"] for c in s["checks"])
+    failed = [c for c in s["checks"] if c["state"] in FAILED_CONCLUSIONS]
+    ci = f"{len(ok)} of {len(s['checks'])} checks pass" if s["checks"] else "No checks observed"
+    for state in ("neutral", "skipped"):
+        if counts[state]:
+            ci += f" · {counts[state]} {state}"
+    if failed:
+        ci += f" · Failed: {quote(failed[0]['name'])}"
+        if len(failed) > 1:
+            ci += f" (+{len(failed) - 1} more)"
+    live = f" · [Live checks]({pr_url}/checks)" if pr_url else ""
+    o += [f"**CI** · {ci}{live}", ""]
 
     if size_reasons and not (merged or s["closed"]):
         o += ["**⚠️ Oversized PR**", "", *(f"- {quote(reason)}" for reason in size_reasons), ""]
@@ -962,33 +991,24 @@ def render(s, size_reasons=()):
             source = " " + review_link("PR comments", pr_url)
         o += [f"**Override recorded**{reason}{source}", ""]
 
-    largest = max((sum(counts or ()) for _, counts in sizes), default=0)
-    if len(sizes) > 1:
-        o += ["**Largest files**", "", *size_table(sizes[:3], totals, largest, pr_url=pr_url), ""]
-        if largest:
-            o += ["█ added · ░ removed · scaled to the largest measured file", ""]
-
     o += render_review(s, pr_url)
     o.append("")
 
+    files = f"{s['changed_files']} file{'s' * (s['changed_files'] != 1)} · {churn}"
+    commits = f"{s['commit_count']} commit{'s' * (s['commit_count'] != 1)}"
+    changed = ["### Changed files", "", f"{review_link(files, pr_url and f'{pr_url}/files')} · {commits} · {age}", ""]
+    if sizes:
+        top, tags = sizes[:3], {}
+        if len(sizes) > 1 and sizes[0][1]:
+            tags["Largest"] = sizes[0][0]["filename"]
+            if len({lv.get(f["filename"], "S0") for f, _ in sizes}) > 1:
+                tags["Highest risk"] = first[0][0]["filename"]
+                top += [first[0]] * (first[0] not in top)
+        changed += [*file_list(top, totals, pr_url, tags), ""]
+        if totals and sum(totals):
+            changed += ["🟩 added · 🟥 removed · ⬜ the rest of the PR", ""]
+
     # evidence
-    ok = [c for c in s["checks"] if c["state"] == "success"]
-    counts = Counter(c["state"] for c in s["checks"])
-    failed = [c for c in s["checks"] if c["state"] in FAILED_CONCLUSIONS]
-    ci = f"{len(ok)} of {len(s['checks'])} checks pass" if s["checks"] else "No checks observed"
-    for state in ("neutral", "skipped"):
-        if counts[state]:
-            ci += f" · {counts[state]} {state}"
-    if failed:
-        ci += f" · Failed: {quote(failed[0]['name'])}"
-        if len(failed) > 1:
-            ci += f" (+{len(failed) - 1} more)"
-    observed = s["now"].astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    live = f" · [Live checks]({pr_url}/checks)" if pr_url else ""
-    head = code(s["head"][:7])
-    if pr_url and re.fullmatch(r"[0-9a-fA-F]{40}", s["head"]):
-        head = review_link(head, f"{pr_url}/commits/{s['head']}")
-    o += [f"**CI** · {ci}", "", f"**Observed** · {observed} · head {head}{live}", ""]
     evidence = []
     if long_override:
         evidence.append(f"- **Override reason** · {quote(shorten(override['reason'], 800))}")
@@ -1004,16 +1024,22 @@ def render(s, size_reasons=()):
         if len(s["bad_titles"]) > 10:
             titles += f" · {len(s['bad_titles']) - 10} more"
         evidence.append(f"- **Commit titles** · Conventional Commits format required · {titles}")
+    observed = s["now"].astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    head = code(s["head"][:7])
+    if pr_url and re.fullmatch(r"[0-9a-fA-F]{40}", s["head"]):
+        head = review_link(head, f"{pr_url}/commits/{s['head']}")
+    foot = [f"<sub>Regenerated · {observed} · head {head}</sub>"]
     if evidence:
-        o += ["<details><summary>Evidence</summary>", "", *evidence, "", "</details>", ""]
+        foot = ["<details><summary>Evidence</summary>", "", *evidence, "", "</details>", "", *foot]
 
     followups = render_followups(s, pr_url)
-    if followups and sum(len(line) + 1 for line in o + followups) > GITHUB_BODY_LIMIT:
+    if followups and length(o + changed + foot + followups) > GITHUB_BODY_LIMIT:
         source = review_link("PR comments", pr_url)
         followups = [f"**Follow-ups and replies** · See {source}.", ""]
-    o[followups_position:followups_position] = followups
+    o += followups + changed
     if len(sizes) > 3:
-        o += inventory(s, sizes, totals, largest, pr_url, GITHUB_BODY_LIMIT - sum(len(line) + 1 for line in o))
+        o += inventory(s, sizes, totals, pr_url, GITHUB_BODY_LIMIT - length(o + foot))
+    o += foot
     body = "\n".join(o).rstrip("\n")
     if len(body) > GITHUB_BODY_LIMIT:
         body = body[: GITHUB_BODY_LIMIT - 200].rsplit("\n", 1)[0]
@@ -1022,16 +1048,20 @@ def render(s, size_reasons=()):
     return body
 
 
-def inventory(s, sizes, totals, largest, pr_url, room):
+def length(lines):
+    return sum(len(line) + 1 for line in lines)
+
+
+def inventory(s, sizes, totals, pr_url, room):
     """The table of all files: with links if they fit, then without, then the largest files that fit."""
     title = "All changed files" if len(sizes) == s["changed_files"] else "Available changed files"
     room -= 300  # the lines around the table
     for url in (pr_url, None):
-        table = size_table(sizes, totals, largest, s["areas"], url)
-        if sum(len(line) + 1 for line in table) <= room:
+        table = size_table(sizes, totals, s["areas"], url)
+        if length(table) <= room:
             break
     rest = []
-    while len(table) > 2 and sum(len(line) + 1 for line in table) > room:
+    while len(table) > 2 and length(table) > room:
         table = table[: 2 + (len(table) - 2) * 9 // 10]
         more = len(sizes) - len(table) + 2
         rest = ["", f"{more} more in {review_link('Files changed', f'{pr_url}/files' if pr_url else '')}."]

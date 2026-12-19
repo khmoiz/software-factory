@@ -1,25 +1,16 @@
 <!-- pr-report -->
-## 🔴 **Owner** reviews the round cap.
+### feat(view): PR view layout
 
-**feat(view): PR view layout**
+> [!CAUTION]
+> **Owner** reviews the round cap.
 
-**Why** · #18\
-**Size** · 3 files · 76 changed lines (+69 −7) · 1 commit · open 3 h\
-**Risk** · **S2** product code, set by `src/ui.rs` · Local review rules
+**Why** · #18
 
-Changed lines = additions + deletions. Shares use the total changed lines in the PR.
+| Risk | Read first |
+|:--|:--|
+| **S2** product code, set by `src/ui.rs` | `ui.rs` S2<br>`ui_test.rs` S1<br>`README.md` S0 |
 
-**Read first** · `src/ui.rs` S2 · `tests/ui_test.rs` S1 · `README.md` S0
-
-**Largest files**
-
-| File | Changed lines | Share of PR churn | Relative size |
-|:--|--:|--:|:--|
-| `src/ui.rs` | 46 | 61% | `██████████████░░` |
-| `tests/ui_test.rs` (new) | 25 | 33% | `█████████` |
-| `README.md` | 5 | 7% | `██` |
-
-█ added · ░ removed · scaled to the largest measured file
+**CI** · 1 of 1 checks pass
 
 ### Review
 
@@ -45,12 +36,20 @@ Changed lines = additions + deletions. Shares use the total changed lines in the
 
 </details>
 
-**CI** · 1 of 1 checks pass
+### Changed files
 
-**Observed** · 2026-12-01 12:30 UTC · head `1234567`
+3 files · 76 changed lines · +69 / −7 · 1 commit · open 3 h
+
+- `src/ui.rs` · **Largest** · **Highest risk**<br>46 changed · 61% of PR · +40 / −6<br>🟩⁠🟩⁠🟩⁠🟩⁠🟩⁠🟥⁠⬜⁠⬜⁠⬜⁠⬜
+- `tests/ui_test.rs` (new)<br>25 changed · 33% of PR · +25 / −0<br>🟩⁠🟩⁠🟩⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜
+- `README.md`<br>5 changed · 7% of PR · +4 / −1<br>🟩⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜
+
+🟩 added · 🟥 removed · ⬜ the rest of the PR
 
 <details><summary>Evidence</summary>
 
 - [ci](https://github.com/khmoiz/loopview/actions/runs/1) · success
 
 </details>
+
+<sub>Regenerated · 2026-12-01 12:30 UTC · head `1234567`</sub>
