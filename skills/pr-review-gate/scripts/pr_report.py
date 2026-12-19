@@ -55,7 +55,8 @@ REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 VERDICT_RE = re.compile(r"^\s*([A-Za-z][A-Za-z /&-]{0,40}?)\s*:\s*(PASS|CHANGES)[\s.,;!:\u2013\u2014-]*$")
 TAG_LINE_RE = r"^\s*(?:{tags})\s?(\d*):\s*(.*\S)\s*$"
 SHORT_LABELS = {"B": "Blocker", "F": "Follow-up", "X": "Not checked"}
-SHORT_LABEL_RE = re.compile(r"^(?:([BFX])(\d*)(?=:)|(B)(\d+)\b)")
+# `B2:` at the start, or `B2` after an optional role name in a fix line.
+SHORT_LABEL_RE = re.compile(r"^(?:([BFX])(\d*)(?=:)|((?:[A-Za-z][A-Za-z /&-]*? (?=B\d+\b.*fixed in))?)B(\d+)\b)")
 FIXED_RE = re.compile(r"fixed in\s+([0-9a-f]{7,40})", re.IGNORECASE)
 # Worker clear line: optional role name, then `Blocker <n>` or `B<n>`. Group 1 is the role, group 2 the number.
 BLOCKER_TAG_RE = re.compile(r"^\s*(?:([A-Za-z][A-Za-z /&-]*?)\s+)?(?:Blocker|B)\s*(\d+)\b", re.IGNORECASE)
@@ -273,8 +274,9 @@ def expand_label(line):
     """`B2: text` reads `Blocker 2: text`. The source comment keeps its own words."""
 
     def full(m):
-        number = m.group(2) or m.group(4)
-        return SHORT_LABELS[m.group(1) or m.group(3)] + (f" {number}" if number else "")
+        if not m.group(1):
+            return f"{m.group(3)}Blocker {m.group(4)}"
+        return SHORT_LABELS[m.group(1)] + (f" {m.group(2)}" if m.group(2) else "")
 
     return SHORT_LABEL_RE.sub(full, line)
 

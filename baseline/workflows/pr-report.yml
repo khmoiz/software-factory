@@ -14,7 +14,7 @@ on:
   check_suite:
     types: [completed]
   workflow_run:
-    workflows: [ci, review-gate, pr-body, triage, dependency-review, scorecard, drift, secrets]
+    workflows: [ci, review-gate, pr-body, triage, dependency-review, scorecard, drift, secrets, CodeQL]
     types: [completed]
 
 permissions:

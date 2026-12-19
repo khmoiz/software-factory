@@ -980,6 +980,8 @@ class RecordTests(SandboxTestCase):
         for short, full in {
             "B: a": "Blocker: a",
             "B2 fixed in abc1234": "Blocker 2 fixed in abc1234",
+            "Security B2 fixed in abc1234": "Security Blocker 2 fixed in abc1234",
+            "Vitamin B12 is fine": "Vitamin B12 is fine",
             "F3: b": "Follow-up 3: b",
             "X: c": "Not checked: c",
             "X1 carriage": "X1 carriage",
