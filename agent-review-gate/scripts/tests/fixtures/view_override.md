@@ -8,7 +8,7 @@
 
 | Risk | Read first |
 |:--|:--|
-| **S2** product code, set by `src/ui.rs` | `ui.rs` S2<br>`ui_test.rs` S1<br>`README.md` S0 |
+| **S2** product code, set by `src/ui.rs`<br>Local review rules | `ui.rs` S2<br>`ui_test.rs` S1<br>`README.md` S0 |
 
 **CI** · 1 of 1 checks pass
 
@@ -40,6 +40,8 @@
 - `README.md`<br>5 changed · 7% of PR · +4 / −1<br>🟩⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜⁠⬜
 
 🟩 added · 🟥 removed · ⬜ the rest of the PR
+
+<sub>Changed lines = additions + deletions. Shares use the total changed lines in the PR.</sub>
 
 <details><summary>Evidence</summary>
 

@@ -953,6 +953,7 @@ def render(s, size_reasons=()):
         facts["Risk"] = f"**{s['level']}** {quote(s['level_name'])}"
         if s["reason"] and s["reason"].get("file"):
             facts["Risk"] += f", set by {cell(code(s['reason']['file']))}"
+        facts["Risk"] += "<br>Local review rules"
     if first:
         paths = [f["filename"] for f, _ in first[:3]]
         names = [path.rsplit("/", 1)[-1] for path in paths]
@@ -1007,6 +1008,11 @@ def render(s, size_reasons=()):
         changed += [*file_list(top, totals, pr_url, tags), ""]
         if totals and sum(totals):
             changed += ["🟩 added · 🟥 removed · ⬜ the rest of the PR", ""]
+        if totals is not None or len(sizes) > 1:
+            note = "Changed lines = additions + deletions."
+            if len(sizes) > 1:
+                note += " Shares use the total changed lines in the PR."
+            changed += [f"<sub>{note}</sub>", ""]
 
     # evidence
     evidence = []
@@ -1020,7 +1026,7 @@ def render(s, size_reasons=()):
         n = len(s["ignored"])
         evidence.append(f"- **Ignored** · {n} verdict{'s' * (n != 1)} from untrusted authors")
     if s["bad_titles"]:
-        titles = " · ".join(code(t) for t in s["bad_titles"][:10])
+        titles = " · ".join(code(shorten(t, 160)) for t in s["bad_titles"][:10])
         if len(s["bad_titles"]) > 10:
             titles += f" · {len(s['bad_titles']) - 10} more"
         evidence.append(f"- **Commit titles** · Conventional Commits format required · {titles}")

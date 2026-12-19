@@ -93,7 +93,7 @@ class RealDataTests(SandboxTestCase):
             self.assertIn(f"- [x] [{role}](", text)
         self.assertIn("[1. changes](", text)
         self.assertIn("7 files · 506 changed lines · +479 / −27", text)
-        self.assertIn("| **S3** data or format, set by `src/check.rs` |", text)
+        self.assertIn("| **S3** data or format, set by `src/check.rs`<br>Local review rules |", text)
 
     def test_pr9_cleared_changes_is_due_for_re_review(self):
         text = self.report(9)
@@ -618,6 +618,18 @@ class CheckAndFileTests(SandboxTestCase):
         text = run(files=files)
         self.assertIn("997 changed · >99% of PR", text)
         self.assertIn("3 changed · <1% of PR", text)
+
+    def test_long_commit_titles_do_not_cut_the_last_line(self):
+        commits = [{"sha": "a", "commit": {"message": "x" * 70000}}] * 10
+        text = run(commits=commits)
+        self.assertIn("**Commit titles**", text)
+        self.assertIn("head `", text.splitlines()[-1])
+
+    def test_the_report_says_how_it_counts_lines_and_shares(self):
+        two = [{"filename": n, "status": "modified", "additions": 5, "deletions": 1} for n in ("a", "b")]
+        note = "Changed lines = additions + deletions."
+        self.assertIn(f"<sub>{note} Shares use the total changed lines in the PR.</sub>", run(files=two))
+        self.assertIn(f"<sub>{note}</sub>", run(files=two[:1]))
 
     def test_read_first_uses_the_path_when_two_files_have_the_same_name(self):
         names = ("a/config.yml", "b/config.yml", "c/other|x.yml")
