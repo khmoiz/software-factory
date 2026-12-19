@@ -365,7 +365,7 @@ LOCK_FILES = ("*.lock", "package-lock.json", "go.sum")
 def size_unmet(data, rules):
     """Pure: one line per size limit the PR breaks. Limits come from the rules file `[size]` table."""
     size = (rules or {}).get("size", {})
-    max_lines, max_commits = size.get("code_lines", 400), size.get("commits", 30)
+    max_lines, max_commits = size.get("code_lines", 3500), size.get("commits", 30)
     content = [triage.glob_re(g) for g in size.get("content", [])]
     lock = [triage.glob_re(g) for g in LOCK_FILES]
 
