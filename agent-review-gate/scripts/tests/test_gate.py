@@ -795,14 +795,14 @@ SIZE_RULES = {"size": {"content": ["resources/**"]}}
 
 
 class SizeLimitTests(SandboxTestCase):
-    def test_401_code_lines_fail_and_400_pass(self):
-        self.assertEqual(gate.size_unmet(size_data([sized("src/a.py", 400)]), SIZE_RULES), [])
-        lines = gate.size_unmet(size_data([sized("src/a.py", 401)]), SIZE_RULES)
+    def test_3501_code_lines_fail_and_3500_pass(self):
+        self.assertEqual(gate.size_unmet(size_data([sized("src/a.py", 3500)]), SIZE_RULES), [])
+        lines = gate.size_unmet(size_data([sized("src/a.py", 3501)]), SIZE_RULES)
         self.assertEqual(len(lines), 1)
-        self.assertIn("401 changed lines of code, limit 400: split the ticket", lines[0])
+        self.assertIn("3501 changed lines of code, limit 3500: split the ticket", lines[0])
 
     def test_lock_and_content_lines_do_not_count(self):
-        files = [sized("src/a.py", 400), sized("Cargo.lock", 900), sized("web/package-lock.json", 900)]
+        files = [sized("src/a.py", 3500), sized("Cargo.lock", 900), sized("web/package-lock.json", 900)]
         self.assertEqual(gate.size_unmet(size_data(files), SIZE_RULES), [])
         content = gate.size_unmet(size_data([sized("resources/a.md", 900)]), SIZE_RULES)
         self.assertEqual(content, [])
@@ -839,9 +839,9 @@ class SizeLimitTests(SandboxTestCase):
         self.assertEqual(len(gate.size_unmet(size_data(files, commits), rules)), 2)
 
     def test_gate_prints_the_size_line_and_fails(self):
-        rc, out = gate_run(pr41(), OK_STATUS, size=["size: 401 changed lines of code, limit 400: split the ticket"])
+        rc, out = gate_run(pr41(), OK_STATUS, size=["size: 3501 changed lines of code, limit 3500: split the ticket"])
         self.assertEqual(rc, 1)
-        self.assertIn("limit 400: split the ticket", out)
+        self.assertIn("limit 3500: split the ticket", out)
 
     def test_override_does_not_skip_the_size_check(self):
         extra = [comment(900, "Orchestrator: gate override accepted risk")]

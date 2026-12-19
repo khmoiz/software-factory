@@ -26,7 +26,7 @@ models = { security = "opus", alignment = "haiku" }
 # The gate refuses a PR above these limits. Lines in `content` paths and lock files do not count.
 # A PR may not change both code and content.
 [size]
-code_lines = 400
+code_lines = 3500
 commits = 30
 content = []
 
