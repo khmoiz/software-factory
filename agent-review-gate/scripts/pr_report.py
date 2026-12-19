@@ -665,7 +665,7 @@ def next_action(s):
     if failing:
         return "🔴", "**Worker** checks CI failures."
     if pending:
-        after = "runs the reviewers" if missing or stale else "checks the gate"
+        after = "runs the reviewers" if (missing or stale) and not s["override"] else "checks the gate"
         return "🟡", f"Waiting on CI. Then the **orchestrator** {after}."
     if any(c["state"] not in ("success", "neutral", "skipped") for c in s["checks"]):
         return "🟡", "CI status is incomplete. **Orchestrator** checks live CI."

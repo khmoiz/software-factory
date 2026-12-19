@@ -6,8 +6,10 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -690,9 +692,30 @@ class WorkflowTests(SandboxTestCase):
                     prs = f"github.event.{event}.pull_requests"
                     self.assertIn(f"{prs}[0].number && !{prs}[1]", guard)
                 group = concurrency.split("group: pr-report-", 1)[1].splitlines()[0]
-                number = job.split("PR_NUMBER: ", 1)[1].splitlines()[0]
-                self.assertEqual(group, number)
-                self.assertIn("github.event.workflow_run.pull_requests[0].number", number)
+                ref = job.split("PR_REF: ", 1)[1].splitlines()[0]
+                self.assertEqual(group, ref)
+                self.assertIn("github.event.workflow_run.pull_requests[0].number", ref)
+                # CodeQL runs list no pull request. Only GitHub can start a `dynamic` run, so its branch name is safe.
+                self.assertIn(
+                    "github.event.workflow_run.event == 'dynamic' && github.event.workflow_run.head_branch", ref
+                )
+                self.assertIn(
+                    "event == 'dynamic' && startsWith(github.event.workflow_run.head_branch, 'refs/pull/')", guard
+                )
+                script = textwrap.dedent(job.split("run: |\n", 1)[1])
+                with tempfile.TemporaryDirectory() as empty:
+                    for value, posts in {
+                        "refs/pull/41/head": True,
+                        "refs/pull//head": False,
+                        "refs/pull/41/merge": False,
+                        "refs/pull/41;id/head": False,
+                        "main": False,
+                    }.items():
+                        env = {"PATH": os.environ["PATH"], "PR_REF": value}
+                        out = subprocess.run(
+                            ["bash", "-e", "-c", script], cwd=empty, env=env, capture_output=True, text=True, check=True
+                        ).stdout
+                        self.assertEqual("No pull request number" not in out, posts, value)
                 self.assertIn('pr_report.py "$PR_NUMBER"', job)
 
 
@@ -1024,6 +1047,9 @@ class RecordTests(SandboxTestCase):
         stale = [self.link(1, "Security: PASS\nHead: " + "f" * 40)]
         text = heading(self.report(stale, checks=waiting))
         self.assertIn("Waiting on CI. Then the **orchestrator** runs the reviewers.", text)
+        override = self.link(2, "Orchestrator: gate override accepted risk")
+        text = heading(self.report([*stale, override], checks=waiting))
+        self.assertIn("Waiting on CI. Then the **orchestrator** checks the gate.", text)
 
     def test_another_role_passing_does_not_confirm_a_fix(self):
         text = self.report(

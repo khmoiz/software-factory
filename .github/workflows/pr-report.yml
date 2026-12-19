@@ -5,6 +5,7 @@ name: pr-report
 # No pull_request_target. PR number reaches the script through env and is validated there.
 # Trust: the rules file comes from the PR's base sha (default branch for comment and check events).
 # The gate scripts come from the pinned tag below.
+# GitHub starts CodeQL itself (event `dynamic`). Such a run lists no pull request, but its branch is refs/pull/N/head.
 
 on:
   pull_request:
@@ -35,9 +36,10 @@ jobs:
        (github.event.check_suite.pull_requests[0].number && !github.event.check_suite.pull_requests[1])) &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.pull_requests[0].number && !github.event.workflow_run.pull_requests[1]))
+        ((github.event.workflow_run.pull_requests[0].number && !github.event.workflow_run.pull_requests[1]) ||
+         (github.event.workflow_run.event == 'dynamic' && startsWith(github.event.workflow_run.head_branch, 'refs/pull/')))))
     concurrency:
-      group: pr-report-${{ github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number || github.event.workflow_run.pull_requests[0].number }}
+      group: pr-report-${{ github.event.workflow_run.event == 'dynamic' && github.event.workflow_run.head_branch || format('refs/pull/{0}/head', github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number || github.event.workflow_run.pull_requests[0].number) }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -54,8 +56,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number || github.event.workflow_run.pull_requests[0].number }}
+          PR_REF: ${{ github.event.workflow_run.event == 'dynamic' && github.event.workflow_run.head_branch || format('refs/pull/{0}/head', github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number || github.event.workflow_run.pull_requests[0].number) }}
         run: |
+          PR_NUMBER=${PR_REF#refs/pull/}
+          PR_NUMBER=${PR_NUMBER%/head}
           case "$PR_NUMBER" in
             ''|*[!0-9]*) echo "No pull request number for this event; skipping."; exit 0 ;;
           esac
