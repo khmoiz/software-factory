@@ -23,7 +23,7 @@ Changed lines = additions + deletions. Shares use the total changed lines in the
 
 ### Review
 
-**2/3 required reviews pass**
+**2/3 required reviews pass** · 1 asked for changes
 
 - [x] [ui/ux](https://github.com/khmoiz/loopview/pull/1#issuecomment-10) · pass
 - [ ] [software dev](https://github.com/khmoiz/loopview/pull/1#issuecomment-4) · changes requested
@@ -33,6 +33,15 @@ Changed lines = additions + deletions. Shares use the total changed lines in the
 <details><summary>Review history</summary>
 
 - **software dev** · [1. changes](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) → [2. changes](https://github.com/khmoiz/loopview/pull/1#issuecomment-2) → [3. changes](https://github.com/khmoiz/loopview/pull/1#issuecomment-3) → [4. changes](https://github.com/khmoiz/loopview/pull/1#issuecomment-4)
+
+</details>
+
+<details><summary>Blockers raised · 4 · 3 no fix reported · 1 open</summary>
+
+- **software dev** round 1 · [Blocker 1](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) · src/ui.rs:3 x · no fix reported
+- **software dev** round 2 · [Blocker 1](https://github.com/khmoiz/loopview/pull/1#issuecomment-2) · src/ui.rs:3 x · no fix reported
+- **software dev** round 3 · [Blocker 1](https://github.com/khmoiz/loopview/pull/1#issuecomment-3) · src/ui.rs:3 x · no fix reported
+- **software dev** round 4 · [Blocker 1](https://github.com/khmoiz/loopview/pull/1#issuecomment-4) · src/ui.rs:3 x · open
 
 </details>
 

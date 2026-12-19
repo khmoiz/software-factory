@@ -23,7 +23,7 @@ Changed lines = additions + deletions. Shares use the total changed lines in the
 
 ### Review
 
-**1/3 required reviews pass**
+**1/3 required reviews pass** · 2 not run
 
 - [x] [ui/ux](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) · pass
 - [ ] software dev · not run

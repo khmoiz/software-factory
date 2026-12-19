@@ -3,11 +3,11 @@
 
 **feat(view): PR view layout**
 
-<details><summary>Follow-ups · 0 nonblocking notes · 1 replies</summary>
+<details><summary>Follow-ups · 0 nonblocking notes · 1 reply</summary>
 
 **Discussion after the first review · reported updates, verification required**
 
-- **author** · `B2 (src/ui.rs:40): fixed in abc1234` · [Source reply](https://github.com/khmoiz/loopview/pull/1#issuecomment-2)
+- **author** · `Blocker 2 (src/ui.rs:40): fixed in abc1234` · [Source reply](https://github.com/khmoiz/loopview/pull/1#issuecomment-2)
 
 </details>
 
@@ -31,12 +31,19 @@ Changed lines = additions + deletions. Shares use the total changed lines in the
 
 ### Review
 
-**2/3 required reviews pass**
+**2/3 required reviews pass** · 1 asked for changes
 
 - [ ] [ui/ux](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) · changes requested
   - **Blocker** · src/ui.rs:12 wrong colour.
 - [x] [software dev](https://github.com/khmoiz/loopview/pull/1#issuecomment-3) · pass
 - [x] [ticket alignment](https://github.com/khmoiz/loopview/pull/1#issuecomment-4) · pass
+
+<details><summary>Blockers raised · 2 · 1 open · 1 not verified</summary>
+
+- **ui/ux** round 1 · [Blocker 1](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) · src/ui.rs:12 wrong colour. · open
+- **ui/ux** round 1 · [Blocker 2](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) · src/ui.rs:40 text wraps. · Reported fixed in `abc1234` ([comment](https://github.com/khmoiz/loopview/pull/1#issuecomment-2)) · not verified
+
+</details>
 
 **CI** · 1 of 1 checks pass
 

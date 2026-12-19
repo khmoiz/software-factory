@@ -70,6 +70,20 @@ python3 agent-review-gate/scripts/pr_report.py <pr> --repo OWNER/NAME --rules .g
 - The command needs a token with write access to the PR. Use `gh auth login` or set `GH_TOKEN`.
 - Run the command again after each review round. It edits the sticky comment, so the PR keeps one report.
 
+## What the report shows
+
+A script builds the report from GitHub data. It calls no model. The same data gives the same report.
+
+- The next action and who does it, for an open, failed, overridden, merged or closed PR.
+- Each required review: pass, stale, skipped by an override, or not run. Each round has a link to its comment.
+- Each blocker with its reported fix. The report keeps the fix that the worker reports apart from the later PASS of the same role.
+- The changed lines of each file, with its share, a bar and a link to the diff. The risk level is a separate value.
+- The checks of the head commit, with commit statuses such as `local/checks`.
+
+The report writes the old labels `B:`, `F:` and `X:` in full. `B2:` reads `Blocker 2:`. The source comments stay as they are.
+
+The report runs again when a PR opens, changes, closes, gets a comment or finishes a named workflow. `baseline/workflows/pr-report.yml` holds the names.
+
 ## Trust model
 
 - Scripts come from the pinned gate tag, never from the PR.

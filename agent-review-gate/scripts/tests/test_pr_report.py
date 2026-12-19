@@ -1,9 +1,11 @@
 """Tests for agent-review-gate/scripts/pr_report.py. Run: python3 -m unittest discover agent-review-gate/scripts/tests"""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -92,7 +94,7 @@ class RealDataTests(SandboxTestCase):
     def test_pr9_cleared_changes_is_due_for_re_review(self):
         text = self.report(9)
         self.assertEqual(heading(text), "## 🟡 **Orchestrator** runs reviewers: ui/ux.")
-        self.assertIn(" · ⚠️ re-review", text)
+        self.assertIn(" · ⚠️ fixes reported · re-review", text)
         self.assertIn("**Size** · 8 files", text)
 
 
@@ -119,7 +121,7 @@ class ParsingTests(SandboxTestCase):
             "- [ ] [security](https://example.test/c/1) · changes requested\n  - **Blocker** · src/a.rs:10 bad name.",
             text,
         )
-        self.assertNotIn("src/b.rs:2 other", text)
+        self.assertNotIn("**Blocker** · src/b.rs:2 other", text)
 
     def test_full_word_blocker_label_counts_blockers(self):
         c = [comment(1, "Security: CHANGES\nBlocker: src/a.rs:10 bad name.\nBlocker: src/b.rs:2 other")]
@@ -147,7 +149,7 @@ class ParsingTests(SandboxTestCase):
             comment(2, "Blocker 1 fixed in abc1234"),
         ]
         text = run(comments=c)
-        self.assertNotIn("bad name.", text)
+        self.assertNotIn("**Blocker** · src/a.rs:10 bad name.", text)
         self.assertIn("src/b.rs:2 other", text)
         self.assertIn("**Worker** fixes 1 blocker below", heading(text))
 
@@ -157,7 +159,7 @@ class ParsingTests(SandboxTestCase):
             comment(2, "Blocker1 fixed in abc1234"),
         ]
         text = run(comments=c)
-        self.assertNotIn("bad name.", text)
+        self.assertNotIn("**Blocker** · src/a.rs:10 bad name.", text)
         self.assertNotIn("**Worker** fixes", heading(text))
 
     def test_old_short_labels_still_parse(self):
@@ -166,7 +168,7 @@ class ParsingTests(SandboxTestCase):
             comment(2, "B1 (src/a.rs:10): fixed in abc1234"),
         ]
         text = run(comments=c)
-        self.assertNotIn("bad name.", text)
+        self.assertNotIn("**Blocker** · src/a.rs:10 bad name.", text)
         self.assertNotIn("**Worker** fixes", heading(text))
         self.assertIn("nit", text)
 
@@ -207,7 +209,8 @@ class ParsingTests(SandboxTestCase):
         text = run(comments=[comment(1, f"Orchestrator: gate override {reason}")], checks=[check(1, "ci")])
         self.assertEqual(heading(text), "## 🟡 Override recorded. **Orchestrator** checks the gate.")
         summary = text.split("### Review", 1)[0]
-        self.assertIn("**Override recorded** [Comment](https://example.test/c/1)", summary)
+        self.assertIn("**Override recorded** · accepted risk accepted risk", summary)
+        self.assertIn("[Comment](https://example.test/c/1)", summary)
         evidence = text.split("<details><summary>Evidence</summary>", 1)[1].split("</details>", 1)[0]
         self.assertIn(reason.strip(), evidence)
         self.assertEqual(text.count(reason.strip()), 1)
@@ -242,7 +245,7 @@ class ClearRuleTests(SandboxTestCase):
             comment(3, "Security blocker 1 fixed in abc1234"),
         ]
         text = run(comments=c)
-        self.assertNotIn("sec issue.", text)
+        self.assertNotIn("**Blocker** · sec issue.", text)
         self.assertIn("ui issue.", text)
         self.assertIn("**Worker** fixes 1 blocker below, then ui/ux looks again.", heading(text))
 
@@ -254,7 +257,7 @@ class ClearRuleTests(SandboxTestCase):
         ]
         text = run(comments=c)
         self.assertIn("sec issue.", text)
-        self.assertNotIn("ui issue.", text)
+        self.assertNotIn("**Blocker** · ui issue.", text)
 
     def test_numbered_fix_targets_newest_changes_verdict_before_it(self):
         # Line 3 targets UI/UX blocker 1 (newest CHANGES before it). Line 4 names Security.
@@ -265,8 +268,8 @@ class ClearRuleTests(SandboxTestCase):
             comment(4, "Security blocker 1 fixed in abc1234"),
         ]
         text = run(comments=c)
-        self.assertNotIn("sec issue.", text)
-        self.assertNotIn("ui issue.", text)
+        self.assertNotIn("**Blocker** · sec issue.", text)
+        self.assertNotIn("**Blocker** · ui issue.", text)
 
     def test_fix_line_posted_before_the_verdict_clears_nothing(self):
         c = [
@@ -292,7 +295,7 @@ class ClearRuleTests(SandboxTestCase):
         ]
         text = run(comments=c)
         self.assertIn("ten issue.", text)
-        self.assertNotIn("one issue.", text)
+        self.assertNotIn("**Blocker** · one issue.", text)
 
     def test_file_line_clear_of_a_longer_line_number_keeps_the_shorter(self):
         # Old code: "src/a.rs:10 fixed in" cleared the blocker on src/a.rs:1 (substring match).
@@ -309,7 +312,7 @@ class ClearRuleTests(SandboxTestCase):
             comment(2, "src/a.rs:10 fixed in abc1234"),
         ]
         text = run(comments=c)
-        self.assertNotIn("ten issue.", text)
+        self.assertNotIn("**Blocker** · ten issue.", text)
 
     def test_lowercase_or_mixed_case_labels_are_prose(self):
         c = [
@@ -382,7 +385,7 @@ class BaseMergeTests(SandboxTestCase):
         found, _ = self.base_merges(commits, ["src/a.rs"])
         self.assertEqual(found, set())
         text = run(comments=self.verdicts(), commits=commits, base_merges=found)
-        self.assertIn("⚠️ re-review", text)
+        self.assertIn("⚠️ pass on an older commit · re-review", text)
 
     def test_merge_adding_file_the_base_lacks_counts_as_push(self):
         commits = [
@@ -404,7 +407,7 @@ class BaseMergeTests(SandboxTestCase):
         self.assertEqual(found, set())
         text = run(comments=self.verdicts(), commits=commits, base_merges=found)
         self.assertIn("runs reviewers: security", heading(text))
-        self.assertIn("⚠️ re-review", text)
+        self.assertIn("⚠️ pass on an older commit · re-review", text)
 
     def test_hand_merge_message_does_not_matter(self):
         commits = [
@@ -424,7 +427,7 @@ class BaseMergeTests(SandboxTestCase):
         found, _ = self.base_merges(commits, ["README.md"])
         text = run(comments=self.verdicts(), commits=commits, base_merges=found)
         self.assertIn("runs reviewers: security", heading(text))
-        self.assertIn("⚠️ re-review", text)
+        self.assertIn("⚠️ pass on an older commit · re-review", text)
 
 
 class RequiredRolesTests(SandboxTestCase):
@@ -438,7 +441,7 @@ class RequiredRolesTests(SandboxTestCase):
         self.assertFalse(summary["roles"][0]["stale"])
         text = pr_report.render(summary)
         self.assertIn("**0/1 required reviews pass**", text)
-        self.assertIn("- [ ] [security](https://example.test/c/1) · ⚠️ re-review", text)
+        self.assertIn("- [ ] [security](https://example.test/c/1) · ⚠️ pass on an older commit · re-review", text)
         self.assertNotIn("· Complete", text)
 
     def test_level_and_required_roles_with_missing(self):
@@ -711,6 +714,8 @@ class TitleTests(SandboxTestCase):
             raise pr_report.GhError("gh api failed: 404")
         if "check-runs" in path:
             return json.dumps({"check_runs": []})
+        if "/status?" in path:
+            raise pr_report.GhError("gh api failed: 403")
         return "[]"
 
     def test_fetch_looks_up_each_ticket_once_and_keeps_number_on_error(self):
@@ -723,6 +728,7 @@ class TitleTests(SandboxTestCase):
             if c.args[0].startswith("repos/o/r/issues/") and "comments" not in c.args[0]
         ]
         self.assertEqual(looked_up, ["repos/o/r/issues/18", "repos/o/r/issues/99"])
+        self.assertEqual(data["statuses"], [], "a token with no access to statuses still gets a report")
 
     def test_ticket_line_shows_title_or_number_only(self):
         text = pr_report.build_report(
@@ -785,7 +791,7 @@ class SnapshotTests(SandboxTestCase):
         self.assertLess(report.index("#issuecomment-3"), report.index("#issuecomment-5"))
         self.assertLess(report.index("Follow-ups ·"), report.index("**Why**"))
         self.assertIn("reported updates, verification required", report)
-        self.assertIn("Reported fix '@\u200bowner'", report)
+        self.assertIn("Reported fix '@owner'", report)
         self.assertIn("### Review", report)
         self.assertIn("Review history", report)
         for excluded in (
@@ -920,6 +926,7 @@ class SmallDiffViewTests(SandboxTestCase):
         self.assertIn("- [ ] alignment · not run", body)
         self.assertNotIn("- [ ] UI/UX", body)
         self.assertNotIn("- [ ] software dev", body)
+        self.assertIn("- software dev · not required for a small diff", body)
 
 
 class QuoteLinkTest(SandboxTestCase):
@@ -945,3 +952,133 @@ class VerdictPunctuationTests(SandboxTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CopiesTests(SandboxTestCase):
+    def test_both_copies_of_the_report_scripts_stay_identical(self):
+        root = Path(HERE).parents[2]
+        for name in ("pr_report.py", "triage.py"):
+            with self.subTest(script=name):
+                gate_copy = (root / "agent-review-gate/scripts" / name).read_bytes()
+                self.assertEqual(gate_copy, (root / "skills/pr-review-gate/scripts" / name).read_bytes())
+
+
+class RecordTests(SandboxTestCase):
+    """What the report says about rounds, fixes and gaps comes from the comments, and only from them."""
+
+    URL = "https://github.com/o/r/pull/1"
+
+    def link(self, cid, body):
+        return comment(cid, body) | {"html_url": f"{self.URL}#issuecomment-{cid}"}
+
+    def report(self, comments, **extra):
+        return run(m=meta() | {"html_url": self.URL}, comments=comments, **extra)
+
+    def test_numbered_short_labels_keep_their_number(self):
+        found = pr_report.numbered(["B3: three", "Blocker 5: five", "B: plain", "Blocked: prose"], "Blocker", "B")
+        self.assertEqual(found, [(3, "three"), (5, "five"), (3, "plain")])
+        for short, full in {
+            "B: a": "Blocker: a",
+            "B2 fixed in abc1234": "Blocker 2 fixed in abc1234",
+            "F3: b": "Follow-up 3: b",
+            "X: c": "Not checked: c",
+            "X1 carriage": "X1 carriage",
+            "Fine: d": "Fine: d",
+        }.items():
+            self.assertEqual(pr_report.expand_label(short), full)
+
+    def test_fix_line_clears_the_blocker_with_that_number(self):
+        text = self.report(
+            [self.link(1, "Security: CHANGES\nB3: three\nB5: five"), self.link(2, "B5 fixed in abc1234")]
+        )
+        self.assertIn("**Blocker** · three", text)
+        self.assertNotIn("**Blocker** · five", text)
+
+    def test_reported_fix_and_later_pass_are_two_facts(self):
+        asked = self.link(1, "Security: CHANGES\nBlocker: one")
+        fix = self.link(2, "Blocker 1 fixed in abc1234")
+        reported = self.report([asked, fix])
+        self.assertIn("Blockers raised · 1 · 1 not verified", reported)
+        self.assertIn("Reported fixed in [`abc1234`](https://github.com/o/r/commit/abc1234)", reported)
+        self.assertNotIn("Passed on a later review", reported)
+        passed = self.report([asked, fix, self.link(3, "Security: PASS")])
+        self.assertIn("Blockers raised · 1 · 1 passed on a later review", passed)
+        self.assertIn(f"[Passed on a later review]({self.URL}#issuecomment-3)", passed)
+        no_fix_line = self.report([asked, self.link(3, "Security: PASS")])
+        self.assertNotIn("Reported fixed", no_fix_line)
+
+    def test_another_role_passing_does_not_confirm_a_fix(self):
+        text = self.report(
+            [
+                self.link(1, "Security: CHANGES\nB: one"),
+                self.link(2, "B1 fixed in abc1234"),
+                self.link(3, "AI dev: PASS"),
+            ]
+        )
+        self.assertIn("1 not verified", text)
+
+    def test_changes_with_no_blocker_line_is_not_a_reported_fix(self):
+        text = self.report([self.link(1, "Security: CHANGES\nPlease look at the names.")])
+        self.assertIn("· changes requested", text)
+        self.assertNotIn("fixes reported", text)
+
+    def test_gaps_of_the_latest_review_are_listed(self):
+        text = self.report([self.link(1, "Security: PASS\nX: no live run\nNot checked: the demo")])
+        self.assertIn("0 nonblocking notes · 2 not checked", text)
+        self.assertIn("· no live run ·", text)
+
+    def test_commit_statuses_join_the_checks_but_not_the_gate_status(self):
+        commits = [{"sha": "a", "commit": {"message": "feat(x): add thing"}}]
+        states = [
+            {"context": "local/checks", "state": "error", "target_url": None},
+            {"context": "review-gate", "state": "failure", "target_url": None},
+        ]
+        text = pr_report.build_report(meta(), [], [], commits, [], statuses=states)
+        self.assertIn("0 of 1 checks pass · Failed: local/checks", text)
+        self.assertNotIn("review-gate", text)
+        self.assertIn("**Worker** checks CI failures", heading(text))
+
+    def test_merged_pr_with_nothing_left_says_so(self):
+        done = meta() | {"merged_at": "2026-12-02T00:00:00Z", "state": "closed"}
+        self.assertEqual(heading(run(m=done)), "## 🟣 Merged 2026-12-02. The reviews left no follow-ups.")
+
+
+class LargeReportTests(SandboxTestCase):
+    def files(self, count, width=40):
+        return [
+            {"filename": f"src/{'d' * width}/{i}.py", "additions": i, "deletions": 1, "status": "modified"}
+            for i in range(count)
+        ]
+
+    def test_files_link_to_their_diff(self):
+        text = run(m=meta() | {"html_url": "https://github.com/o/r/pull/1"}, files=self.files(2, 1))
+        digest = hashlib.sha256(b"src/d/1.py").hexdigest()
+        self.assertIn(f"[`src/d/1.py`](https://github.com/o/r/pull/1/files#diff-{digest})", text)
+
+    def test_a_path_shows_its_own_characters_and_cannot_leave_its_code_span(self):
+        names = ["src/[id]/+page.svelte", "a|b.py", "x`\n\n# <b>@khmoiz</b>.py"]
+        files = [{"filename": n, "additions": 1, "deletions": 1, "status": "modified"} for n in names]
+        text = run(files=files)
+        self.assertIn("| `src/[id]/+page.svelte` |", text)
+        self.assertIn("| `a\\|b.py` |", text)
+        self.assertIn("| `x'  # <b>@khmoiz</b>.py` |", text)
+
+    def test_a_large_pr_fits_one_comment_with_complete_markdown(self):
+        for count in (5, 252, 900, 3000):
+            with self.subTest(files=count):
+                m = meta() | {"html_url": "https://github.com/o/r/pull/1", "changed_files": count}
+                text = run(m=m, files=self.files(count))
+                self.assertLessEqual(len(text), pr_report.GITHUB_BODY_LIMIT)
+                self.assertEqual(text.count("<details>"), text.count("</details>"))
+                self.assertNotIn("Report cut", text)
+                table = text.split("All changed files</summary>", 1)[1]
+                rows = table.count("\n| ") - 1
+                more = re.search(r"(\d+) more in \[Files changed\]", table)
+                self.assertEqual(rows + int(more.group(1) if more else 0), count)
+
+    def test_a_cut_report_closes_its_open_sections(self):
+        checks = [check(i, f"job {i} " + "x" * 200) for i in range(400)]
+        text = run(checks=checks)
+        self.assertLessEqual(len(text), pr_report.GITHUB_BODY_LIMIT)
+        self.assertEqual(text.count("<details>"), text.count("</details>"))
+        self.assertIn("Report cut", text)

@@ -1,6 +1,6 @@
 # Pin release
 
-Loopview and monk pin software-factory v0.11.1. No factory fix reaches their CI until the pins move.
+Each repo under the baseline pins a factory release. No factory fix reaches its CI until the pins move.
 
 ## Why
 
@@ -11,7 +11,10 @@ Loopview and monk pin software-factory v0.11.1. No factory fix reaches their CI 
 
 - `pin_drift.py REPO`: lists every factory pin in `.github/workflows/*.yml`. Exits 1 and prints both shas when a repo has two different factory shas.
 - `pin_drift.py REPO --bump --sha SHA --tag TAG [--dry-run]`: sets every factory pin to SHA and its comment to TAG.
-- `.github/workflows/pin-release.yml`: on a factory tag, bumps loopview and monk and opens one PR per repo.
+- The bump also writes `pr-report.yml` again from `baseline/workflows/`. Its triggers live in that file, so a new sha alone does not bring them.
+- A repo with no workflows folder keeps its pin in `.github/local-checks.toml`. The bump sets that pin too.
+- `pin_drift.py baseline/projects.toml --repos`: prints the registered repos that run a release.
+- `.github/workflows/pin-release.yml`: on a factory tag, bumps those repos and opens one PR per repo.
 
 ## Token
 
@@ -19,7 +22,7 @@ The bump PR edits workflow files in another repo. GITHUB_TOKEN cannot do that. T
 
 ## Test
 
-`python3 -m unittest discover -s features/pin-release -p 'test_*.py'`: 5 tests. They fail before `pin_drift.py` exists (1 error on import).
+`python3 -m unittest discover -s features/pin-release -p 'test_*.py'`.
 
 Dry run on clones of loopview and monk (scratch copies, no push): 8 pins each at 5e76a05; the bump lists 8 files; the working tree stays clean.
 

@@ -3,7 +3,7 @@
 
 **feat(view): PR view layout**
 
-<details><summary>Follow-ups · 0 nonblocking notes · 1 replies</summary>
+<details><summary>Follow-ups · 0 nonblocking notes · 1 reply</summary>
 
 **Discussion after the first review · reported updates, verification required**
 
@@ -33,7 +33,7 @@ Changed lines = additions + deletions. Shares use the total changed lines in the
 
 ### Review
 
-**0/3 required reviews pass**
+**0/3 required reviews pass** · 1 asked for changes · 2 not run
 
 - [ ] [ui/ux](https://github.com/khmoiz/loopview/pull/1#issuecomment-1) · changes requested
   - **Blocker** · src/ui.rs:3 x
