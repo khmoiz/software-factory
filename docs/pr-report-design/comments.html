@@ -321,7 +321,7 @@ function card(comment, title, excerptLine) {
   const time = element('time', comment.created_at.replace('T', ' ').replace('Z', ' UTC'));
   time.dateTime = comment.created_at;
   const source = element('a', 'GitHub #' + comment.id);
-  source.href = `https://github.com/khmoiz/loopview/pull/${pr.value}#issuecomment-${comment.id}`;
+  source.href = `https://github.com/khmoiz/loopview/pull/${Number(pr.value)}#issuecomment-${Number(comment.id)}`;
   metadata.append(time, ' · ', source);
   const renderedBody = expandCommentLabels(comment.body);
   const body = element('pre', renderedBody, 'full-body');
